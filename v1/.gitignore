@@ -1,0 +1,14 @@
+node_modules/
+data/
+runs/
+dist/
+bridge/runs/
+bridge/bridge.config.json
+.agents/
+.multica/
+.env
+*.log
+reply.md
+Xingyu-Windows-x64.zip
+.DS_Store
+Thumbs.db

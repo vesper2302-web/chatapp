@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f5fc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121119" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="星语">
+  <meta name="format-detection" content="telephone=no">
+  <title>星语 · XingyuChat</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/styles.css?v=6">
+</head>
+<body>
+  <!-- Auth Screen -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/icon.svg" alt="星语">
+        <div>
+          <h1>星语 · XingyuChat</h1>
+          <p>跨设备实时 AI 协作 · Gemini &amp; ChatGPT</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-auth-tab="register">注册</button>
+        <button type="button" class="auth-tab" data-auth-tab="login">登录</button>
+        <button type="button" class="auth-tab" data-auth-tab="pair">配对码</button>
+      </div>
+
+      <div id="auth-error" class="error-banner hidden"></div>
+
+      <form id="auth-form-register">
+        <div class="field">
+          <label>用户名</label>
+          <input id="reg-username" type="text" required placeholder="例如: qian" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label>昵称</label>
+          <input id="reg-display" type="text" placeholder="聊天中显示的名字">
+        </div>
+        <div class="field">
+          <label>密码</label>
+          <input id="reg-password" type="password" required minlength="4" placeholder="至少 4 位" autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label>设备名称（可选）</label>
+          <input id="reg-device" type="text" placeholder="自动识别">
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">进入星语</button>
+      </form>
+
+      <form id="auth-form-login" class="hidden">
+        <div class="field">
+          <label>用户名</label>
+          <input id="login-username" type="text" required autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label>密码</label>
+          <input id="login-password" type="password" required autocomplete="current-password">
+        </div>
+        <div class="field">
+          <label>设备名称（可选）</label>
+          <input id="login-device" type="text" placeholder="自动识别">
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">登录</button>
+      </form>
+
+      <form id="auth-form-pair" class="hidden">
+        <div class="field">
+          <label>6 位跨设备配对码</label>
+          <input id="pair-code" type="text" required maxlength="8" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="例如: A7K9P2" style="text-transform:uppercase;letter-spacing:0.18em;font-weight:600;">
+        </div>
+        <div class="field">
+          <label>设备名称（可选）</label>
+          <input id="pair-device" type="text" placeholder="例如: iPhone / Mac">
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">配对并登录</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Main App Shell (High-Craft 3-Column Glass & Porcelain Layout) -->
+  <div id="app-shell" class="app-shell hidden">
+    <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+    <div id="sidebar" class="sidebar-shell">
+      <!-- Column 1: Tactile Slim Rail -->
+      <nav class="nav-rail" aria-label="主导航">
+        <div class="rail-top">
+          <button id="me-avatar-btn" type="button" class="rail-avatar-btn" title="跨设备与账号状态">
+            <span id="me-avatar" class="rail-avatar">U</span>
+            <span id="me-online-dot" class="rail-status-dot"></span>
+          </button>
+
+          <div class="rail-group">
+            <button id="rail-chats" type="button" class="rail-btn active" title="消息">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 3C6.48 3 2 6.8 2 11.5c0 2.52 1.29 4.78 3.36 6.33-.16 1.19-.7 2.4-1.45 3.34a.5.5 0 0 0 .45.82c1.82-.2 3.55-.84 4.86-1.69.88.2 1.81.3 2.78.3 5.52 0 10-3.8 10-8.5S17.52 3 12 3Z"/>
+              </svg>
+            </button>
+
+            <button id="btn-open-bots" type="button" class="rail-btn" title="Bot 设置（Gemini &amp; ChatGPT）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="7" width="16" height="12" rx="4"/>
+                <path d="M12 3v4M9 12.5h.01M15 12.5h.01M9.5 16h5"/>
+              </svg>
+            </button>
+
+            <button id="btn-open-nodes" type="button" class="rail-btn" title="算力节点中心">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="6" rx="2.2"/>
+                <rect x="3" y="14" width="18" height="6" rx="2.2"/>
+                <path d="M7 7h.01M7 17h.01"/>
+              </svg>
+            </button>
+
+            <button id="btn-open-devices" type="button" class="rail-btn" title="跨设备扫码与会话管理">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="7" y="2.5" width="10" height="19" rx="2.8"/>
+                <path d="M11 18h2"/>
+              </svg>
+            </button>
+
+            <button id="btn-install-pwa" type="button" class="rail-btn hidden" title="安装为独立应用">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="rail-bottom">
+          <button id="theme-toggle" type="button" class="rail-btn" title="切换浅色 / 星夜深色主题">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/>
+            </svg>
+          </button>
+
+          <button id="btn-logout" type="button" class="rail-btn" title="退出登录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
+            </svg>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Column 2: Conversation List Pane -->
+      <aside class="chat-list-pane">
+        <div class="list-top-bar">
+          <div class="list-search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input id="room-filter-input" type="search" placeholder="搜索会话" autocomplete="off">
+          </div>
+          <div class="list-plus-wrap">
+            <button id="btn-list-plus" type="button" class="icon-square-btn" title="新建或加入房间">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+            </button>
+            <div id="plus-menu" class="popover-menu hidden">
+              <button id="btn-new-room" type="button" class="popover-item">新建群聊房间</button>
+              <button id="btn-join-room" type="button" class="popover-item">通过邀请码加入</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="list-scroll">
+          <div class="list-section-label">AI 角色</div>
+          <div id="bot-rooms-list"></div>
+
+          <div class="list-section-label" style="margin-top:12px;">协作群聊</div>
+          <div id="group-rooms-list"></div>
+
+          <div class="list-section-label" style="margin-top:14px;">
+            <span>在线设备</span>
+            <span id="online-count" class="list-count-tag">0</span>
+          </div>
+          <div id="presence-list" class="presence-list"></div>
+        </div>
+
+        <div class="list-footer-status">
+          <div class="me-mini-meta">
+            <span id="me-name" class="me-mini-name">-</span>
+            <span id="me-device" class="me-mini-dev">-</span>
+          </div>
+          <span id="ws-pill" class="ws-pill" title="点击立即重新连接">连接中</span>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Column 3: Main Chat Stage -->
+    <main class="chat-main">
+      <header class="chat-header top-frost">
+        <div class="chat-header-left">
+          <button id="mobile-menu-btn" type="button" class="mobile-menu-btn" aria-label="打开会话列表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16"/>
+            </svg>
+          </button>
+          <div id="header-room-avatar" class="header-room-avatar">
+            <img src="/icon.svg" alt="">
+          </div>
+          <div class="room-title-stack">
+            <div class="room-title-row">
+              <h2 id="room-title">星语大厅</h2>
+              <span id="room-status-dot" class="header-online-dot" title="已连接"></span>
+            </div>
+            <div class="room-meta-sub">
+              <span id="header-host-subtitle">算力就绪</span>
+              <span id="room-invite-chip" class="invite-chip hidden" title="点击复制房间邀请码"></span>
+            </div>
+          </div>
+          <div id="room-desc" class="hidden"></div>
+        </div>
+
+        <div class="chat-header-right">
+          <div class="bot-avatar-cluster" title="点击配置 Gemini 与 ChatGPT">
+            <button id="badge-gemini" type="button" class="bot-avatar-pill gemini" title="Gemini（点击配置）">
+              <img class="chip-avatar" src="/avatars/gemini.png" alt="Gemini">
+              <span class="chip-dot"></span>
+              <span class="chip-text">Gemini</span>
+            </button>
+            <button id="badge-chatgpt" type="button" class="bot-avatar-pill chatgpt" title="ChatGPT（点击配置）">
+              <img class="chip-avatar" src="/avatars/chatgpt.png" alt="ChatGPT">
+              <span class="chip-dot"></span>
+              <span class="chip-text">ChatGPT</span>
+            </button>
+          </div>
+
+          <span class="header-divider"></span>
+
+          <button id="btn-toggle-search" type="button" class="header-icon-btn" title="搜索聊天记录 (⌘K)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.5-3.5"/>
+            </svg>
+          </button>
+          <button id="btn-export-room" type="button" class="header-icon-btn" title="导出 Markdown 聊天记录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+          </button>
+          <button id="btn-clear-room" type="button" class="header-icon-btn" title="清空当前房间消息">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="search-bar" class="search-bar hidden">
+        <input id="search-input" type="search" placeholder="搜索当前会话中的消息…">
+        <button id="btn-search-go" type="button" class="btn btn-sm btn-primary">搜索</button>
+        <button id="btn-search-reset" type="button" class="btn btn-sm">关闭</button>
+      </div>
+
+      <section id="messages-wrap" class="messages-wrap timeline"></section>
+      <div id="typing-bar" class="typing-bar"></div>
+
+      <!-- Floating Frosted-Glass Composer Dock -->
+      <footer class="composer-wrap">
+        <div class="composer-dock">
+          <div id="mention-menu" class="mention-menu hidden">
+            <button type="button" class="mention-option" data-insert="@gemini ">
+              <span class="mention-opt-left"><img class="chip-avatar" src="/avatars/gemini.png" alt=""><strong>@gemini</strong> · 创意与多模态思考</span>
+              <span class="mention-pill mention-gemini">Gemini</span>
+            </button>
+            <button type="button" class="mention-option" data-insert="@chatgpt ">
+              <span class="mention-opt-left"><img class="chip-avatar" src="/avatars/chatgpt.png" alt=""><strong>@chatgpt</strong> · 严谨推理与工程</span>
+              <span class="mention-pill mention-chatgpt">ChatGPT</span>
+            </button>
+            <button type="button" class="mention-option" data-insert="@both ">
+              <span class="mention-opt-left"><strong>@both</strong> · 双 AI 并行对比</span>
+              <span class="mention-pill mention-both">双AI</span>
+            </button>
+            <button type="button" class="mention-option" data-insert="/debate ">
+              <span class="mention-opt-left"><strong>/debate</strong> · Gemini vs ChatGPT 圆桌辩论</span>
+            </button>
+            <button type="button" class="mention-option" data-insert="/collab ">
+              <span class="mention-opt-left"><strong>/collab</strong> · Gemini 构思 + ChatGPT 落地</span>
+            </button>
+          </div>
+
+          <div id="reply-banner" class="reply-banner hidden">
+            <span id="reply-banner-text"></span>
+            <button id="reply-cancel-btn" type="button" class="msg-action-btn">取消</button>
+          </div>
+
+          <div id="target-bar" class="composer-toolbar">
+            <div class="toolbar-chips">
+              <button type="button" class="target-chip active" data-target="auto">自动 @</button>
+              <button type="button" class="target-chip gemini" data-target="gemini">
+                <img class="mini-chip-avatar" src="/avatars/gemini.png" alt="">Gemini
+              </button>
+              <button type="button" class="target-chip chatgpt" data-target="chatgpt">
+                <img class="mini-chip-avatar" src="/avatars/chatgpt.png" alt="">ChatGPT
+              </button>
+              <button type="button" class="target-chip" data-target="both">双 AI 并行</button>
+              <button type="button" class="target-chip" data-slash="/debate ">圆桌辩论</button>
+              <button type="button" class="target-chip" data-slash="/collab ">双脑协作</button>
+            </div>
+          </div>
+
+          <div class="composer-input-row">
+            <textarea id="composer-input" rows="1" enterkeyhint="send" placeholder="发消息给星语…"></textarea>
+            <button id="btn-send" type="button" class="send-circle-btn" aria-label="发送消息" title="发送 (Enter)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 19V5M5 12l7-7 7 7"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Generic Modal Container (Xingyu.apk shell.js compatible) -->
+  <div id="modal-backdrop" class="modal-backdrop sheet-backdrop hidden">
+    <div class="modal-card sheet-card">
+      <div class="modal-head">
+        <h3 id="modal-title">设置</h3>
+        <button id="modal-close" type="button" class="header-icon-btn" data-close-sheet aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/markdown.js?v=6"></script>
+  <script src="/app.js?v=6"></script>
+</body>
+</html>
