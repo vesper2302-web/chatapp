@@ -1,0 +1,15 @@
+node_modules
+dist
+.npm-cache/
+.conda-pkgs/
+.conda-openteam/
+release/
+.worktrees/
+.private/
+.superpowers/
+.agents/
+skills-lock.json
+*.tgz
+*.log
+.DS_Store
+.idea/

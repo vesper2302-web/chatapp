@@ -1,0 +1,608 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const ANSI_PATTERN = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007|\r/g
+
+export const PROVIDER_DEFAULTS = {
+  chatgpt: {
+    label: 'ChatGPT (GPT)',
+    cliCommand: 'codex',
+    cliOptions: [
+      { command: 'codex', label: 'Codex CLI (OpenAI 本地 CLI)' },
+      { command: 'custom', label: '自定义 CLI 命令' },
+    ],
+    apiBaseUrl: 'https://api.openai.com/v1',
+    apiModel: 'gpt-4.1-mini',
+    webPlaceholder: '可粘贴 ChatGPT 项目/对话链接（如 chatgpt.com/g/g-p-.../c/...），留空用默认',
+  },
+  gemini: {
+    label: 'Gemini',
+    cliCommand: 'agy',
+    cliOptions: [
+      { command: 'agy', label: 'Antigravity CLI (agy · Gemini)' },
+      { command: 'gemini', label: 'Gemini CLI (gemini)' },
+      { command: 'custom', label: '自定义 CLI 命令' },
+    ],
+    apiBaseUrl: 'https://generativelanguage.googleapis.com',
+    apiModel: 'gemini-2.5-flash',
+    webPlaceholder: '可粘贴 Gemini 已开启 Skill 的对话链接（如 gemini.google.com/app/...），留空用默认',
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    cliCommand: 'ollama',
+    cliModel: 'deepseek-r1:latest',
+    cliOptions: [
+      { command: 'ollama', label: 'Ollama CLI (ollama run deepseek-r1)' },
+      { command: 'lms', label: 'LM Studio CLI / 本地服务 (lms)' },
+      { command: 'deepseek', label: 'DeepSeek CLI (deepseek)' },
+      { command: 'opencode', label: 'OpenCode CLI (opencode)' },
+      { command: 'claude', label: 'Claude Code CLI (claude)' },
+      { command: 'custom', label: '自定义 CLI 命令' },
+    ],
+    apiBaseUrl: 'https://api.deepseek.com/v1',
+    apiModel: 'deepseek-chat',
+    webPlaceholder: '可粘贴 DeepSeek 网页对话链接（如 chat.deepseek.com/...），留空用默认',
+  },
+}
+
+let cachedDetection = null
+let cachedAt = 0
+
+export function buildCliEnv(baseEnv = process.env) {
+  const home = homedir()
+  if (process.platform === 'win32') {
+    const sep = ';'
+    const current = String(baseEnv.PATH || baseEnv.Path || '').split(sep).filter(Boolean)
+    const extra = [
+      join(home, 'AppData', 'Roaming', 'npm'),
+      join(home, 'AppData', 'Local', 'agy', 'bin'),
+      join(home, 'AppData', 'Local', 'Programs', 'Ollama'),
+      join(home, '.lmstudio', 'bin'),
+      join(home, '.local', 'bin'),
+      'C:\\Program Files\\nodejs',
+    ]
+    const merged = [...current]
+    for (const dir of extra) {
+      if (!merged.some(item => item.toLowerCase() === dir.toLowerCase()) && existsSync(dir)) {
+        merged.push(dir)
+      }
+    }
+    return { ...baseEnv, PATH: merged.join(sep), NO_COLOR: '1' }
+  }
+
+  const sep = ':'
+  const current = String(baseEnv.PATH || '').split(sep).filter(Boolean)
+  const extra = [
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/usr/local/bin',
+    join(home, '.local', 'bin'),
+    join(home, '.npm-global', 'bin'),
+    join(home, '.volta', 'bin'),
+    join(home, '.fnm', 'current', 'bin'),
+    join(home, '.lmstudio', 'bin'),
+    '/Applications/Antigravity.app/Contents/Resources/app/bin',
+  ]
+  const nvmDir = join(home, '.nvm', 'versions', 'node')
+  try {
+    if (existsSync(nvmDir)) {
+      const latest = readdirSync(nvmDir).filter(d => d.startsWith('v')).sort().reverse()[0]
+      if (latest) extra.unshift(join(nvmDir, latest, 'bin'))
+    }
+  } catch {
+    // ignore nvm scan errors
+  }
+  const merged = [...current]
+  for (const dir of extra) {
+    if (!merged.includes(dir) && existsSync(dir)) merged.push(dir)
+  }
+  return { ...baseEnv, PATH: merged.join(sep), NO_COLOR: '1' }
+}
+
+export function resolveCliBinary(cmd, env = buildCliEnv()) {
+  const clean = String(cmd || '').trim()
+  if (!clean) return null
+  if ((clean.includes('/') || clean.includes('\\')) && existsSync(clean)) return clean
+  try {
+    const finder = process.platform === 'win32' ? 'where.exe' : 'which'
+    const out = execFileSync(finder, [clean], {
+      encoding: 'utf8',
+      timeout: 3500,
+      env,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const lines = out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    if (!lines.length) return null
+    if (process.platform === 'win32') {
+      return (
+        lines.find(p => p.toLowerCase().endsWith('.exe')) ||
+        lines.find(p => p.toLowerCase().endsWith('.cmd')) ||
+        lines.find(p => p.toLowerCase().endsWith('.bat')) ||
+        lines[0]
+      )
+    }
+    return lines[0]
+  } catch {
+    return null
+  }
+}
+
+function probeVersion(binPath, env) {
+  if (!binPath) return ''
+  try {
+    const isWinScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binPath)
+    const out = isWinScript
+      ? execFileSync('cmd.exe', ['/d', '/c', binPath, '--version'], {
+          encoding: 'utf8',
+          timeout: 4000,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : execFileSync(binPath, ['--version'], {
+          encoding: 'utf8',
+          timeout: 4000,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+    return out.replace(ANSI_PATTERN, '').trim().split(/\r?\n/)[0]?.slice(0, 80) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function detectLocalClis({ force = false } = {}) {
+  if (!force && cachedDetection && Date.now() - cachedAt < 30_000) {
+    return cachedDetection
+  }
+  const env = buildCliEnv()
+  const commands = ['codex', 'agy', 'gemini', 'ollama', 'lms', 'deepseek', 'claude', 'opencode']
+  const tools = {}
+  for (const cmd of commands) {
+    const binPath = resolveCliBinary(cmd, env)
+    tools[cmd] = {
+      command: cmd,
+      available: Boolean(binPath),
+      path: binPath || '',
+      version: binPath ? probeVersion(binPath, env) : '',
+    }
+  }
+  cachedDetection = {
+    checkedAt: Date.now(),
+    tools,
+    providers: {
+      chatgpt: {
+        recommendedCli: tools.codex.available ? 'codex' : '',
+        available: tools.codex.available,
+        cli: tools.codex,
+      },
+      gemini: {
+        recommendedCli: tools.agy.available ? 'agy' : (tools.gemini.available ? 'gemini' : ''),
+        available: tools.agy.available || tools.gemini.available,
+        cli: tools.agy.available ? tools.agy : tools.gemini,
+      },
+      deepseek: {
+        recommendedCli: tools.deepseek.available
+          ? 'deepseek'
+          : (tools.lms.available ? 'lms' : (tools.ollama.available ? 'ollama' : (tools.opencode.available ? 'opencode' : ''))),
+        available: tools.deepseek.available || tools.ollama.available || tools.lms.available || tools.opencode.available,
+        cli: tools.deepseek.available ? tools.deepseek : (tools.lms.available ? tools.lms : tools.ollama),
+      },
+    },
+  }
+  cachedAt = Date.now()
+  return cachedDetection
+}
+
+export function splitCommandArgs(raw) {
+  const input = String(raw || '').trim()
+  if (!input) return []
+  const args = []
+  let current = ''
+  let quote = ''
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+      else current += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        args.push(current)
+        current = ''
+      }
+    } else {
+      current += ch
+    }
+  }
+  if (current) args.push(current)
+  return args
+}
+
+export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages = [], userMessage, replyToMessage }) {
+  const partnerNames = roles.filter(r => r.id !== role.id).map(r => r.name).filter(Boolean)
+  const lines = []
+  if (role.systemPrompt && role.systemPrompt.trim()) {
+    lines.push(`【角色设定】\n你是「${role.name}」。${role.systemPrompt.trim()}`)
+  } else {
+    lines.push(`【角色设定】\n你是星语群聊「${chatName || '星语群聊'}」中的成员「${role.name}」。请用自然、真诚、口语化的中文回复，不要输出无关的系统说明或前缀标签。`)
+  }
+  if (partnerNames.length) {
+    lines.push(`当前群聊成员还有：${partnerNames.join('、')}，以及用户（我）。`)
+  }
+  const recent = messages
+    .filter(m => m && m.id !== userMessage?.id && m.status !== 'pending' && m.status !== 'error' && String(m.content || '').trim())
+    .slice(-16)
+  if (recent.length) {
+    lines.push('\n【最近群聊记录】')
+    for (const msg of recent) {
+      const speaker = msg.type === 'user' ? '用户' : (msg.roleName || msg.roleId || '伙伴')
+      lines.push(`${speaker}：${String(msg.content).trim()}`)
+    }
+  }
+  if (replyToMessage && replyToMessage.content) {
+    const refAuthor = replyToMessage.type === 'user' ? '用户' : (replyToMessage.roleName || '伙伴')
+    lines.push(`\n【用户引用的消息】\n${refAuthor}：${String(replyToMessage.content).trim()}`)
+  }
+  const userText = String(userMessage?.content || '').trim()
+  const imageCount = Array.isArray(userMessage?.attachments) ? userMessage.attachments.length : 0
+  lines.push(`\n【用户最新消息】\n${userText || `（用户发送了 ${imageCount} 张图片）`}`)
+  lines.push(`\n请直接以「${role.name}」的身份回复，不要在开头重复自己的名字。`)
+  return lines.join('\n')
+}
+
+export async function runLocalCli({
+  provider = 'chatgpt',
+  cliCommand = '',
+  cliModel = '',
+  cliArgs = '',
+  prompt,
+  runsDir,
+  timeoutMs = 150_000,
+  signal,
+  onChunk,
+}) {
+  const detected = detectLocalClis()
+  const defaultCmd =
+    provider === 'gemini'
+      ? (detected.tools.agy.available ? 'agy' : 'gemini')
+      : provider === 'deepseek'
+        ? (detected.providers.deepseek.recommendedCli || 'ollama')
+        : 'codex'
+
+  const cmdRaw = String(cliCommand || '').trim()
+  const cmdName = !cmdRaw || cmdRaw === 'auto' ? defaultCmd : cmdRaw
+  const lower = cmdName.toLowerCase()
+
+  // Special ergonomic support: LM Studio local server HTTP bridge when user picks `lms`
+  if (lower === 'lms' && !cliArgs.trim()) {
+    const lmsEndpoint = process.env.LMSTUDIO_BASE_URL || 'http://127.0.0.1:1234/v1'
+    try {
+      const check = await fetch(`${lmsEndpoint.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(2000) })
+      if (check.ok) {
+        const data = await check.json().catch(() => ({}))
+        const firstModel = cliModel || data?.data?.[0]?.id || 'deepseek-r1'
+        return await runHttpApi({
+          provider: 'deepseek',
+          apiBaseUrl: lmsEndpoint,
+          apiKey: 'lm-studio',
+          apiModel: firstModel,
+          prompt,
+          timeoutMs,
+          signal,
+          onChunk,
+          providerTag: 'local-cli:lms-http',
+        })
+      }
+    } catch {
+      // Fall through to binary invocation / clear diagnostic below
+    }
+  }
+
+  const env = buildCliEnv()
+  const binPath = resolveCliBinary(cmdName, env)
+  if (!binPath) {
+    throw new Error(`本机未检测到 ${cmdName} CLI。请在电脑安装并登录该工具，或在角色设置中切换为「网页接口」或「HTTP API」。`)
+  }
+
+  const baseRuns = runsDir || join(tmpdir(), 'xingyu-v2-cli-runs')
+  const taskDir = join(baseRuns, `task-${randomUUID().slice(0, 12)}`)
+  mkdirSync(taskDir, { recursive: true })
+  const codexOutFile = join(taskDir, 'codex-last.txt')
+
+  const isAgy = lower === 'agy' || lower.endsWith('\\agy.exe') || lower.endsWith('/agy')
+  const isGeminiCli = lower === 'gemini' || lower.endsWith('\\gemini.cmd') || lower.endsWith('/gemini')
+  const isCodex = lower === 'codex' || lower.endsWith('\\codex.cmd') || lower.endsWith('/codex')
+  const isOllama = lower === 'ollama' || lower.endsWith('\\ollama.exe') || lower.endsWith('/ollama')
+  const isClaude = lower === 'claude'
+  const isOpenCode = lower === 'opencode'
+
+  let args = []
+  let feedStdin = false
+
+  if (cliArgs && cliArgs.trim()) {
+    const templateArgs = splitCommandArgs(cliArgs)
+    let usedPromptPlaceholder = false
+    args = templateArgs.map(token => {
+      if (token.includes('{prompt}')) {
+        usedPromptPlaceholder = true
+        return token.replaceAll('{prompt}', prompt)
+      }
+      if (token.includes('{model}')) {
+        return token.replaceAll('{model}', cliModel || '')
+      }
+      return token
+    }).filter(Boolean)
+    feedStdin = !usedPromptPlaceholder
+  } else if (isAgy) {
+    args = ['--output-format', 'text', '--sandbox', '--disable-slash-commands']
+    if (cliModel) args.push('--model', cliModel)
+    args.push('-p', prompt)
+    feedStdin = false
+  } else if (isGeminiCli) {
+    args = []
+    if (cliModel) args.push('--model', cliModel)
+    args.push('-p', prompt)
+    feedStdin = false
+  } else if (isCodex) {
+    args = [
+      'exec',
+      '--sandbox', 'read-only',
+      '--skip-git-repo-check',
+      '--ephemeral',
+      '-C', taskDir,
+      '-o', codexOutFile,
+    ]
+    if (cliModel) args.push('-m', cliModel)
+    args.push('-')
+    feedStdin = true
+  } else if (isOllama) {
+    const model = cliModel || (provider === 'deepseek' ? 'deepseek-r1:latest' : 'llama3.2')
+    args = ['run', model]
+    feedStdin = true
+  } else if (isClaude) {
+    args = ['-p', prompt, '--output-format', 'text']
+    if (cliModel) args.push('--model', cliModel)
+    feedStdin = false
+  } else if (isOpenCode) {
+    args = ['run', prompt]
+    if (cliModel) args.push('--model', cliModel)
+    feedStdin = false
+  } else {
+    if (cliModel) args.push('--model', cliModel)
+    feedStdin = true
+  }
+
+  const isWinScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binPath)
+  const spawnCmd = isWinScript ? 'cmd.exe' : binPath
+  const spawnArgs = isWinScript ? ['/d', '/c', binPath, ...args] : args
+
+  return new Promise((resolvePromise, rejectPromise) => {
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+
+    const child = spawn(spawnCmd, spawnArgs, {
+      cwd: taskDir,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      env,
+    })
+
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      try {
+        rmSync(taskDir, { recursive: true, force: true })
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+
+    const killChild = () => {
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+        } else if (child.pid) {
+          try { process.kill(-child.pid, 'SIGTERM') } catch { child.kill('SIGTERM') }
+        }
+      } catch {
+        // ignore kill error
+      }
+    }
+
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      killChild()
+      cleanup()
+      rejectPromise(new Error('已停止生成'))
+    }
+
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      killChild()
+      cleanup()
+      rejectPromise(new Error(`${cmdName} CLI 响应超时 (${Math.round(timeoutMs / 1000)}s)`))
+    }, timeoutMs)
+
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    child.stdout.on('data', chunk => {
+      const str = chunk.toString('utf8').replace(ANSI_PATTERN, '')
+      stdout += str
+      if (!isCodex && str) onChunk?.(str)
+    })
+
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString('utf8').replace(ANSI_PATTERN, '')
+    })
+
+    child.on('error', err => {
+      if (settled) return
+      settled = true
+      cleanup()
+      rejectPromise(new Error(`启动 ${cmdName} 失败: ${err.message}`))
+    })
+
+    child.on('close', code => {
+      if (settled) return
+      settled = true
+      let finalText = stdout.trim()
+      if (isCodex && existsSync(codexOutFile)) {
+        const lastMsg = readFileSync(codexOutFile, 'utf8').trim()
+        if (lastMsg) {
+          finalText = lastMsg
+          onChunk?.(lastMsg)
+        }
+      }
+      cleanup()
+      if (code !== 0 && !finalText) {
+        const detail = (stderr || stdout).trim().slice(0, 360)
+        rejectPromise(new Error(`${cmdName} 退出码 ${code}${detail ? `: ${detail}` : ''}`))
+        return
+      }
+      resolvePromise({
+        text: finalText || '（模型未返回正文）',
+        provider: `local-cli:${cmdName}`,
+        model: cliModel || cmdName,
+      })
+    })
+
+    try {
+      if (feedStdin) child.stdin.write(prompt, 'utf8')
+      child.stdin.end()
+    } catch {
+      // ignore early close
+    }
+  })
+}
+
+export async function runHttpApi({
+  provider = 'chatgpt',
+  apiBaseUrl = '',
+  apiKey = '',
+  apiModel = '',
+  prompt,
+  timeoutMs = 120_000,
+  signal,
+  onChunk,
+  providerTag,
+}) {
+  const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.chatgpt
+  const baseUrl = (apiBaseUrl || defaults.apiBaseUrl).trim().replace(/\/+$/, '')
+  const model = (apiModel || defaults.apiModel).trim()
+  const key = (
+    apiKey ||
+    (provider === 'gemini' ? process.env.GEMINI_API_KEY : provider === 'deepseek' ? process.env.DEEPSEEK_API_KEY : process.env.OPENAI_API_KEY) ||
+    ''
+  ).trim()
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('API 请求超时')), timeoutMs)
+  const onParentAbort = () => controller.abort(new Error('已停止生成'))
+  signal?.addEventListener('abort', onParentAbort, { once: true })
+
+  try {
+    const isGeminiRest = provider === 'gemini' && baseUrl.includes('generativelanguage.googleapis.com')
+    if (isGeminiRest) {
+      if (!key) throw new Error('尚未配置 Gemini API Key')
+      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        }),
+        signal: controller.signal,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data?.error?.message || `Gemini API 错误 (HTTP ${res.status})`)
+      }
+      const text = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim()
+      if (text) onChunk?.(text)
+      return { text: text || '（模型未返回正文）', provider: providerTag || 'api:gemini', model }
+    }
+
+    const endpoint = baseUrl.endsWith('/chat/completions')
+      ? baseUrl
+      : baseUrl.endsWith('/v1')
+        ? `${baseUrl}/chat/completions`
+        : `${baseUrl}/v1/chat/completions`
+
+    const headers = { 'Content-Type': 'application/json' }
+    if (key) headers.Authorization = `Bearer ${key}`
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+      }),
+      signal: controller.signal,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data?.error?.message || data?.message || `HTTP API 错误 (${res.status})`)
+    }
+    const text = String(data?.choices?.[0]?.message?.content || '').trim()
+    if (text) onChunk?.(text)
+    return { text: text || '（模型未返回正文）', provider: providerTag || `api:${provider}`, model }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+export async function testBackendHealth({ provider = 'chatgpt', backendMode = 'cli', cliCommand = '', cliModel = '', apiBaseUrl = '', apiKey = '', apiModel = '' }) {
+  if (backendMode === 'cli') {
+    const detected = detectLocalClis({ force: true })
+    const cmd = cliCommand && cliCommand !== 'auto'
+      ? cliCommand
+      : (detected.providers[provider]?.recommendedCli || PROVIDER_DEFAULTS[provider]?.cliCommand || 'codex')
+    const bin = resolveCliBinary(cmd)
+    if (!bin) {
+      return { ok: false, message: `未检测到本地 CLI：${cmd}` }
+    }
+    if (cmd.toLowerCase() === 'lms') {
+      const lmsUrl = (process.env.LMSTUDIO_BASE_URL || 'http://127.0.0.1:1234/v1').replace(/\/+$/, '')
+      try {
+        const res = await fetch(`${lmsUrl}/models`, { signal: AbortSignal.timeout(2500) })
+        if (res.ok) {
+          const body = await res.json().catch(() => ({}))
+          const count = Array.isArray(body?.data) ? body.data.length : 0
+          return { ok: true, message: `LM Studio 本地服务在线（已加载 ${count} 个模型）`, path: bin }
+        }
+      } catch {
+        return { ok: true, message: `已检测到 lms CLI (${bin})，请先运行 lms server start 加载 DeepSeek 模型`, path: bin }
+      }
+    }
+    const info = detected.tools[cmd.toLowerCase()]
+    return {
+      ok: true,
+      message: `本地 CLI 可用：${cmd}${info?.version ? ` (${info.version})` : ''}${cliModel ? ` · 模型 ${cliModel}` : ''}`,
+      path: bin,
+    }
+  }
+
+  if (backendMode === 'api') {
+    const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.chatgpt
+    const baseUrl = (apiBaseUrl || defaults.apiBaseUrl).trim().replace(/\/+$/, '')
+    const hasKey = Boolean((apiKey || '').trim())
+    const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.)/i.test(baseUrl)
+    if (!hasKey && !isLocal) {
+      return { ok: false, message: '请先填写 API Key（本地 Ollama/LM Studio 地址可免 Key）' }
+    }
+    return { ok: true, message: `HTTP API 配置就绪：${baseUrl} · 模型 ${apiModel || defaults.apiModel}` }
+  }
+
+  return { ok: true, message: '已选择网页接口（需电脑端 Edge/Chrome 打开 OpenTeam 扩展）' }
+}

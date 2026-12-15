@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>星语 · 星结停靠预览</title>
+<style>/*styles*/</style>
+<main>
+  <svg id="sky" aria-hidden="true" viewBox="0 0 400 330" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="silk" x1="0" x2=".25" y1="0" y2="1">
+        <stop stop-color="white" stop-opacity=".88"/><stop offset="1" stop-color="#fdf5ff" stop-opacity="0"/>
+      </linearGradient>
+      <path id="spark" d="M0 -9Q1 0 7 0Q1 0 0 9Q-1 0 -7 0Q-1 0 0 -9"/>
+    </defs>
+    <g fill="url(#silk)">
+      <path d="M-20 50C133 225 289 -16 420 70V275H-20Z"/>
+      <path d="M-20 153C83 13 232 268 420 7V265H-20Z"/>
+    </g>
+    <g fill="white"><use href="#spark" x="198" y="32"/><use href="#spark" x="258" y="70"/><use href="#spark" x="380" y="181"/><circle cx="212" cy="44" r="2"/><circle cx="237" cy="24" r="1.5"/></g>
+  </svg>
+  <section id="inbox">
+    <header><img id="mark" alt=""><h1>星语</h1><button class="net"></button><button id="find" aria-label="搜索"></button><button id="add" aria-label="发起群聊"></button></header>
+    <label class="search" hidden><input type="search" placeholder="搜索群聊或伙伴" aria-label="搜索"></label>
+    <nav id="friends" aria-label="伙伴私聊"></nav>
+    <div id="list"></div>
+  </section>
+  <section id="chat" hidden>
+    <header>
+      <button id="back" aria-label="返回"></button>
+      <button id="centerPortrait" aria-label="查看会话成员"></button>
+      <button id="title"></button>
+      <button class="net"></button>
+    </header>
+    <button id="orb" aria-label="星结菜单" aria-expanded="false" title="轻点展开 · 上滑回首页 · 长按选人"><img alt=""></button>
+    <div id="feed"></div>
+    <aside><button id="jump" hidden></button>
+      <div id="bar">
+        <div id="dock"><button id="face" aria-label="表情"></button><textarea rows="1" maxlength="2000" placeholder="说点什么…" aria-label="消息内容"></textarea><button id="send" aria-label="发送"></button></div>
+      </div>
+      <div id="stickers" hidden></div>
+    </aside>
+  </section>
+  <dialog id="sheet"><header><h2></h2><button id="close" aria-label="关闭"></button></header><div id="options"></div></dialog>
+</main>
+<script>/*code*/</script>
+</html>

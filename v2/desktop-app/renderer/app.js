@@ -1,0 +1,800 @@
+(() => {
+  'use strict';
+
+  const STORAGE = {
+    token: 'xingyu_mobile_token_v1',
+    chatId: 'xingyu_desktop_chat_v2',
+    theme: 'xingyu_mobile_theme_v1',
+    font: 'xingyu_mobile_font_v1',
+    fontSize: 'xingyu_mobile_font_size_v1',
+    sequential: 'xingyu_mobile_seq_v1',
+  };
+
+  const state = {
+    token: localStorage.getItem(STORAGE.token) || '',
+    chats: [],
+    chatId: localStorage.getItem(STORAGE.chatId) || '',
+    chat: null,
+    roles: [],
+    messages: [],
+    selectedRoleIds: null, // null => all
+    sequential: localStorage.getItem(STORAGE.sequential) !== '0',
+    replyTo: null,
+    draftImages: [],
+    detected: null,
+    ws: null,
+    eventCursor: 0,
+    status: {},
+  };
+
+  const $ = id => document.getElementById(id);
+
+  function escapeHtml(text) {
+    return String(text ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  }
+
+  function renderMarkdown(text) {
+    const escaped = escapeHtml(text || '');
+    const withCodeBlocks = escaped.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, code) => `<pre><code>${code}</code></pre>`);
+    return withCodeBlocks
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  }
+
+  function siteKind(siteOrName) {
+    const s = String(siteOrName || '').toLowerCase();
+    if (s.includes('chatgpt') || s.includes('gpt') || s.includes('openai')) return 'gpt';
+    if (s.includes('gemini') || s.includes('google')) return 'gemini';
+    if (s.includes('deepseek') || s.includes('深蓝')) return 'deepseek';
+    return 'other';
+  }
+
+  function avatarFor(roleOrSite) {
+    const k = siteKind(typeof roleOrSite === 'string' ? roleOrSite : (roleOrSite?.site || roleOrSite?.name));
+    if (k === 'gpt') return '/avatar-gpt.svg';
+    if (k === 'gemini') return '/avatar-gemini.svg';
+    if (k === 'deepseek') return '/avatar-deepseek.svg';
+    return '/icon.svg';
+  }
+
+  function modeLabel(role) {
+    const mode = role?.backendMode || 'web';
+    if (mode === 'cli') return role?.cliCommand ? `CLI:${role.cliCommand}` : '本地 CLI';
+    if (mode === 'api') return 'HTTP API';
+    return '网页接口';
+  }
+
+  let toastTimer = null;
+  function showToast(msg, ms = 2400) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
+  }
+
+  function consumeHashToken() {
+    const m = (window.location.hash || '').match(/token=([^&]+)/);
+    if (m && m[1]) {
+      state.token = decodeURIComponent(m[1]).trim();
+      localStorage.setItem(STORAGE.token, state.token);
+      try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+    }
+  }
+
+  async function api(path, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
+    if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    const res = await fetch(path, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(STORAGE.theme, theme);
+  }
+
+  function applyFont(font) {
+    document.documentElement.dataset.font = font;
+    localStorage.setItem(STORAGE.font, font);
+    document.querySelectorAll('#fontPills button').forEach(b => b.classList.toggle('active', b.dataset.font === font));
+  }
+
+  function applyFontSize(size) {
+    document.documentElement.dataset.fontSize = size;
+    localStorage.setItem(STORAGE.fontSize, size);
+    document.querySelectorAll('#sizePills button').forEach(b => b.classList.toggle('active', b.dataset.size === size));
+  }
+
+  function updateStatusUI() {
+    const dot = $('connDot');
+    const txt = $('connText');
+    if (state.status.standaloneMode) {
+      dot.className = 'dot ok';
+      txt.textContent = state.status.localCliReady ? '本地 CLI · 在线' : '独立模式 · 在线';
+    } else if (state.status.extensionConnected) {
+      dot.className = 'dot ok';
+      txt.textContent = 'Edge 扩展 · 已连接';
+    } else {
+      dot.className = 'dot err';
+      txt.textContent = '未连接网关';
+    }
+  }
+
+  function renderDetect() {
+    const tools = state.detected?.tools;
+    if (!tools) return;
+    const summaryItems = [
+      ['codex', 'GPT·codex'],
+      ['agy', 'Gemini·agy'],
+      ['gemini', 'Gemini·cli'],
+      ['ollama', 'DS·ollama'],
+      ['lms', 'DS·lms'],
+      ['deepseek', 'DS·cli'],
+    ];
+    $('cliQuickStatus').innerHTML = summaryItems.slice(0, 4).map(([k, label]) => {
+      const ok = Boolean(tools[k]?.available);
+      return `<span class="cli-badge ${ok ? 'ok' : ''}">${ok ? '●' : '○'} ${label}</span>`;
+    }).join('');
+    $('detectPills').innerHTML = summaryItems.map(([k, label]) => {
+      const t = tools[k];
+      const ok = Boolean(t?.available);
+      return `<span class="cli-badge ${ok ? 'ok' : ''}" title="${escapeHtml(t?.path || '未安装')}">${ok ? '✓' : '×'} ${label}${t?.version ? ` (${escapeHtml(t.version.slice(0, 18))})` : ''}</span>`;
+    }).join('');
+  }
+
+  function renderChatList() {
+    const q = ($('chatSearch').value || '').trim().toLowerCase();
+    const list = state.chats.filter(c => !q || (c.name || '').toLowerCase().includes(q));
+    $('chatList').innerHTML = list.map(c => `
+      <button type="button" class="chat-item ${c.id === state.chatId ? 'active' : ''}" data-chat-id="${escapeHtml(c.id)}">
+        <span>${escapeHtml(c.name || c.id)}</span>
+        <span class="chat-item-tag">${c.kind === 'dm' ? '私聊' : '群聊'}</span>
+      </button>
+    `).join('');
+  }
+
+  function getActiveTargetIds() {
+    if (!state.roles.length) return [];
+    if (!state.selectedRoleIds) return state.roles.map(r => r.id);
+    const valid = state.selectedRoleIds.filter(id => state.roles.some(r => r.id === id));
+    return valid.length ? valid : state.roles.map(r => r.id);
+  }
+
+  function renderRoles() {
+    $('roleChipBar').innerHTML = state.roles.map(r => `
+      <button type="button" class="role-chip" data-focus-role="${escapeHtml(r.id)}">
+        <img src="${avatarFor(r)}" alt="${escapeHtml(r.name)}" />
+        <span class="dot ${escapeHtml(r.state || 'ready')}"></span>
+        <span>${escapeHtml(r.name)}</span>
+        <span class="mode-pill">${escapeHtml(modeLabel(r))}</span>
+      </button>
+    `).join('');
+
+    const active = getActiveTargetIds();
+    const allSelected = active.length === state.roles.length;
+    $('targetPills').innerHTML = (state.roles.length > 1
+      ? `<button type="button" class="target-pill ${allSelected ? 'active' : ''}" data-pick-target="all">✦ 全部 (${state.roles.length})</button>`
+      : '') + state.roles.map(r => `
+      <button type="button" class="target-pill ${active.includes(r.id) ? 'active' : ''}" data-pick-target="${escapeHtml(r.id)}">
+        <img src="${avatarFor(r)}" alt="" />
+        <span>${escapeHtml(r.name)}</span>
+      </button>
+    `).join('');
+
+    $('btnRelayMode').textContent = state.sequential ? '⇄ 接力模式' : '⚡ 并行模式';
+
+    const thinking = state.roles.filter(r => r.state === 'thinking' || r.state === 'busy');
+    if (thinking.length) {
+      $('typingRow').classList.remove('hidden');
+      $('typingRow').textContent = `${thinking.map(r => `${r.name} (${modeLabel(r)})`).join('、')} 正在生成回复…`;
+    } else {
+      $('typingRow').classList.add('hidden');
+    }
+  }
+
+  function renderRoleCards() {
+    const cliMap = {
+      chatgpt: [['codex', 'codex (OpenAI 本地 CLI)'], ['custom', '自定义 CLI']],
+      gemini: [['agy', 'agy (Antigravity 本地 CLI)'], ['gemini', 'gemini (Gemini CLI)'], ['custom', '自定义 CLI']],
+      deepseek: [['ollama', 'ollama (ollama run deepseek-r1)'], ['lms', 'lms (LM Studio 本地服务/CLI)'], ['deepseek', 'deepseek CLI'], ['opencode', 'opencode CLI'], ['claude', 'claude CLI'], ['custom', '自定义 CLI']],
+    };
+    $('roleCards').innerHTML = state.roles.map(r => {
+      const siteVal = r.site === 'gemini' || r.site === 'deepseek' ? r.site : 'chatgpt';
+      const backendMode = r.backendMode || 'cli';
+      const choices = cliMap[siteVal] || cliMap.chatgpt;
+      const curCli = r.cliCommand || choices[0][0];
+      const isPreset = choices.some(([v]) => v === curCli && v !== 'custom');
+      const selCli = isPreset ? curCli : 'custom';
+      return `
+        <div class="role-card" data-role-card="${escapeHtml(r.id)}">
+          <div class="role-card-head">
+            <div class="role-card-id">
+              <img src="${avatarFor(r)}" alt="" />
+              <span>${escapeHtml(r.name)}</span>
+            </div>
+            <span class="cli-badge ${r.state === 'ready' ? 'ok' : ''}">${escapeHtml(modeLabel(r))}</span>
+          </div>
+          <label class="field">
+            <span>角色昵称</span>
+            <input type="text" class="f-name" value="${escapeHtml(r.name || '')}" />
+          </label>
+          <label class="field">
+            <span>模型平台</span>
+            <select class="f-site">
+              <option value="chatgpt"${siteVal === 'chatgpt' ? ' selected' : ''}>ChatGPT (GPT)</option>
+              <option value="gemini"${siteVal === 'gemini' ? ' selected' : ''}>Gemini</option>
+              <option value="deepseek"${siteVal === 'deepseek' ? ' selected' : ''}>DeepSeek</option>
+            </select>
+          </label>
+          <div class="field">
+            <span>接口模式</span>
+            <div class="mode-tabs">
+              <button type="button" class="mode-tab${backendMode === 'cli' ? ' active' : ''}" data-mode="cli">本地 CLI</button>
+              <button type="button" class="mode-tab${backendMode === 'web' ? ' active' : ''}" data-mode="web">网页接口</button>
+              <button type="button" class="mode-tab${backendMode === 'api' ? ' active' : ''}" data-mode="api">HTTP API</button>
+            </div>
+            <input type="hidden" class="f-mode" value="${escapeHtml(backendMode)}" />
+          </div>
+
+          <div class="mode-panel${backendMode === 'cli' ? '' : ' hidden'}" data-panel="cli">
+            <label class="field">
+              <span>CLI 工具</span>
+              <select class="f-cli-sel">
+                ${choices.map(([v, l]) => `<option value="${escapeHtml(v)}"${selCli === v ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field${selCli === 'custom' ? '' : ' hidden'}" data-custom-wrap="1">
+              <span>自定义 CLI 路径/命令</span>
+              <input type="text" class="f-cli-custom" value="${escapeHtml(isPreset ? '' : curCli)}" placeholder="deepseek 或完整可执行路径" />
+            </label>
+            <label class="field">
+              <span>CLI 模型名（可选）</span>
+              <input type="text" class="f-cli-model" value="${escapeHtml(r.cliModel || '')}" placeholder="${siteVal === 'deepseek' ? 'deepseek-r1:latest' : '留空使用默认'}" />
+            </label>
+            <label class="field">
+              <span>自定义参数模板（可选，支持 {prompt} {model}）</span>
+              <input type="text" class="f-cli-args" value="${escapeHtml(r.cliArgs || '')}" placeholder="留空按内置预设执行" />
+            </label>
+          </div>
+
+          <div class="mode-panel${backendMode === 'web' ? '' : ' hidden'}" data-panel="web">
+            <label class="field">
+              <span>网页对话 / 项目链接（留空用默认网页）</span>
+              <input type="url" class="f-web-url" value="${escapeHtml(r.siteBinding?.url || '')}" placeholder="https://chatgpt.com/... 或 gemini.google.com/..." />
+            </label>
+          </div>
+
+          <div class="mode-panel${backendMode === 'api' ? '' : ' hidden'}" data-panel="api">
+            <div class="preset-row">
+              <button type="button" class="preset-btn" data-preset="openai">OpenAI</button>
+              <button type="button" class="preset-btn" data-preset="gemini">Gemini</button>
+              <button type="button" class="preset-btn" data-preset="deepseek">DeepSeek</button>
+              <button type="button" class="preset-btn" data-preset="ollama">Ollama</button>
+              <button type="button" class="preset-btn" data-preset="lms">LM Studio</button>
+            </div>
+            <label class="field">
+              <span>Base URL</span>
+              <input type="url" class="f-api-url" value="${escapeHtml(r.apiBaseUrl || '')}" />
+            </label>
+            <label class="field">
+              <span>API Key${r.hasApiKey ? '（已保存）' : ''}</span>
+              <input type="password" class="f-api-key" placeholder="${r.hasApiKey ? '留空保持不变' : '本地服务可留空'}" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>模型名</span>
+              <input type="text" class="f-api-model" value="${escapeHtml(r.apiModel || '')}" />
+            </label>
+          </div>
+
+          <div class="test-msg" data-test-msg="1"></div>
+          <div class="role-card-footer">
+            <button type="button" class="pill-btn subtle small btn-test-role">测试连通</button>
+            <button type="button" class="pill-btn active small btn-save-role">保存切换</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderMessages(scrollBottom = false) {
+    const empty = $('emptyState');
+    const list = $('messageList');
+    empty.classList.toggle('hidden', state.messages.length > 0);
+    list.innerHTML = state.messages.map(m => {
+      const isUser = m.type === 'user';
+      const role = state.roles.find(r => r.id === m.roleId);
+      const kind = isUser ? 'user' : siteKind(role?.site || m.roleName);
+      const time = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      const providerBadge = !isUser && m.provider ? `<span class="msg-provider-tag">${escapeHtml(m.provider)}</span>` : '';
+      const attachmentsHtml = (m.attachments || []).length
+        ? `<div class="msg-images">${m.attachments.map(a => `<img data-att="${escapeHtml(a.id)}" alt="${escapeHtml(a.fileName || 'image')}" />`).join('')}</div>`
+        : '';
+      return `
+        <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''}" data-msg-id="${escapeHtml(m.id)}">
+          ${isUser ? '' : `<img class="msg-avatar" src="${avatarFor(role || m.roleName)}" alt="" />`}
+          <div class="msg-body">
+            <div class="msg-meta">
+              <span>${escapeHtml(isUser ? '我' : (m.roleName || '伙伴'))}</span>
+              ${providerBadge}
+              <span>${time}</span>
+            </div>
+            <div class="bubble">${renderMarkdown(m.content || (m.status === 'streaming' ? '…' : ''))}${attachmentsHtml}</div>
+            <div class="msg-actions">
+              <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
+              <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
+              ${!isUser && m.status === 'error' ? `<button type="button" class="msg-action-btn" data-retry="${escapeHtml(m.id)}">重试</button>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Hydrate authenticated attachment thumbnails
+    list.querySelectorAll('img[data-att]').forEach(async img => {
+      const attId = img.dataset.att;
+      try {
+        const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/attachments/${encodeURIComponent(attId)}`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        img.src = URL.createObjectURL(blob);
+      } catch {}
+    });
+
+    if (scrollBottom) {
+      const tl = $('timeline');
+      tl.scrollTop = tl.scrollHeight;
+    }
+  }
+
+  function upsertMessage(msg) {
+    const idx = state.messages.findIndex(m => m.id === msg.id);
+    if (idx >= 0) state.messages[idx] = { ...state.messages[idx], ...msg };
+    else state.messages.push(msg);
+    state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    renderMessages(true);
+  }
+
+  function connectWs() {
+    if (state.ws) {
+      try { state.ws.close(); } catch {}
+    }
+    if (!state.token || !state.chatId) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/v1/events`);
+    state.ws = ws;
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: state.token })));
+    ws.addEventListener('message', ({ data }) => {
+      let ev;
+      try { ev = JSON.parse(data); } catch { return; }
+      if (ev.type === 'auth.ok') {
+        ws.send(JSON.stringify({ type: 'subscribe', chatId: state.chatId, afterEventId: state.eventCursor }));
+        return;
+      }
+      if (ev.eventId) state.eventCursor = Math.max(state.eventCursor, ev.eventId);
+      if (ev.chatId && ev.chatId !== state.chatId) return;
+      if (ev.type === 'message.created' || ev.type === 'message.updated') upsertMessage(ev.data);
+      else if (ev.type === 'role.updated') {
+        const idx = state.roles.findIndex(r => r.id === ev.data.id);
+        if (idx >= 0) state.roles[idx] = { ...state.roles[idx], ...ev.data };
+        renderRoles();
+      } else if (ev.type === 'chat.updated') {
+        $('chatTitle').textContent = ev.data.name;
+        const c = state.chats.find(x => x.id === ev.data.id);
+        if (c) c.name = ev.data.name;
+        renderChatList();
+      } else if (ev.type === 'resync_required') {
+        void selectChat(state.chatId);
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (state.ws === ws) setTimeout(connectWs, 2500);
+    });
+  }
+
+  async function selectChat(chatId) {
+    state.chatId = chatId;
+    localStorage.setItem(STORAGE.chatId, chatId);
+    state.selectedRoleIds = null;
+    const detail = await api(`/v1/chats/${encodeURIComponent(chatId)}`);
+    state.chat = detail;
+    state.roles = detail.roles || [];
+    state.eventCursor = detail.eventCursor || 0;
+    $('chatTitle').textContent = detail.name || '星语群聊';
+    $('renameInput').value = detail.name || '';
+    renderChatList();
+    renderRoles();
+    renderRoleCards();
+    const history = await api(`/v1/chats/${encodeURIComponent(chatId)}/messages?afterSeq=0&limit=200`);
+    state.messages = history.messages || [];
+    renderMessages(true);
+    connectWs();
+  }
+
+  async function sendMessage() {
+    const input = $('msgInput');
+    const text = input.value.trim();
+    if (!text && !state.draftImages.length) return;
+    const targetRoleIds = getActiveTargetIds();
+    if (!targetRoleIds.length) { showToast('当前群聊没有可用角色'); return; }
+
+    input.value = '';
+    input.style.height = 'auto';
+    updateSendEnabled();
+    const images = state.draftImages.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
+    state.draftImages = [];
+    renderDraftImages();
+    const replyToMessageId = state.replyTo?.id;
+    state.replyTo = null;
+    $('replyBar').classList.add('hidden');
+
+    try {
+      await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          clientMessageId: `desk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          text,
+          targetRoleIds,
+          mode: state.sequential ? 'sequential' : 'parallel',
+          ...(replyToMessageId ? { replyToMessageId } : {}),
+          ...(images.length ? { images } : {}),
+        }),
+      });
+    } catch (err) {
+      showToast(`发送失败：${err.message}`, 3200);
+    }
+  }
+
+  function renderDraftImages() {
+    const wrap = $('draftImages');
+    wrap.classList.toggle('hidden', !state.draftImages.length);
+    wrap.innerHTML = state.draftImages.map((img, i) => `
+      <div class="draft-thumb">
+        <img src="${img.preview}" alt="" />
+        <button type="button" data-rm-img="${i}">×</button>
+      </div>
+    `).join('');
+  }
+
+  function addImageFiles(files) {
+    for (const file of Array.from(files || []).slice(0, 4 - state.draftImages.length)) {
+      if (!file.type.startsWith('image/')) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const base64 = dataUrl.split(',')[1] || '';
+        state.draftImages.push({ name: file.name || 'image.png', mimeType: file.type, dataBase64: base64, preview: dataUrl });
+        renderDraftImages();
+        updateSendEnabled();
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  function updateSendEnabled() {
+    $('btnSend').disabled = !$('msgInput').value.trim() && !state.draftImages.length;
+  }
+
+  function collectRoleForm(card) {
+    const cliSel = card.querySelector('.f-cli-sel').value;
+    return {
+      name: card.querySelector('.f-name').value.trim(),
+      site: card.querySelector('.f-site').value,
+      backendMode: card.querySelector('.f-mode').value,
+      cliCommand: cliSel === 'custom' ? card.querySelector('.f-cli-custom').value.trim() : cliSel,
+      cliModel: card.querySelector('.f-cli-model').value.trim(),
+      cliArgs: card.querySelector('.f-cli-args').value.trim(),
+      apiBaseUrl: card.querySelector('.f-api-url').value.trim(),
+      apiKey: card.querySelector('.f-api-key').value.trim(),
+      apiModel: card.querySelector('.f-api-model').value.trim(),
+      webUrl: card.querySelector('.f-web-url').value.trim(),
+    };
+  }
+
+  async function bootstrap() {
+    consumeHashToken();
+    applyTheme(localStorage.getItem(STORAGE.theme) || 'light');
+    applyFont(localStorage.getItem(STORAGE.font) || 'sans');
+    applyFontSize(localStorage.getItem(STORAGE.fontSize) || 'md');
+
+    if (!state.token) {
+      $('authDialog').showModal();
+      return;
+    }
+    try {
+      state.status = await api('/v1/status');
+      updateStatusUI();
+      state.detected = await api('/v1/backends/detect');
+      renderDetect();
+      const { chats } = await api('/v1/chats');
+      state.chats = chats || [];
+      renderChatList();
+      if (state.chats.length) {
+        const chosen = state.chats.find(c => c.id === state.chatId) || state.chats[0];
+        await selectChat(chosen.id);
+      }
+    } catch (err) {
+      if (err.status === 401) {
+        $('authDialog').showModal();
+      } else {
+        showToast(`连接网关失败：${err.message}`, 3500);
+      }
+    }
+  }
+
+  // Event bindings
+  $('btnTheme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+  $('btnToggleInspector').addEventListener('click', () => document.querySelector('.desktop-shell').classList.toggle('inspector-closed'));
+  $('btnCloseInspector').addEventListener('click', () => document.querySelector('.desktop-shell').classList.add('inspector-closed'));
+  $('btnRefresh').addEventListener('click', () => bootstrap());
+  $('btnRelayMode').addEventListener('click', () => {
+    state.sequential = !state.sequential;
+    localStorage.setItem(STORAGE.sequential, state.sequential ? '1' : '0');
+    renderRoles();
+    showToast(state.sequential ? '已切换为接力模式（后一位能看到前一位回复）' : '已切换为并行模式（同时回复）');
+  });
+  $('btnClearChat').addEventListener('click', async () => {
+    if (!state.chatId || !confirm('确定清空当前群聊记录？')) return;
+    await api(`/v1/chats/${encodeURIComponent(state.chatId)}/clear`, { method: 'POST', body: '{}' });
+    state.messages = [];
+    renderMessages();
+    showToast('已清空记录');
+  });
+  $('chatSearch').addEventListener('input', renderChatList);
+  $('chatList').addEventListener('click', e => {
+    const btn = e.target.closest('[data-chat-id]');
+    if (btn) void selectChat(btn.dataset.chatId);
+  });
+  $('partnerStrip').addEventListener('click', e => {
+    const btn = e.target.closest('[data-quick-chat]');
+    if (!btn) return;
+    const targetId = btn.dataset.quickChat;
+    if (state.chats.some(c => c.id === targetId)) void selectChat(targetId);
+    else showToast('请先在群聊列表选择或新建私聊');
+  });
+  $('roleChipBar').addEventListener('click', e => {
+    const chip = e.target.closest('[data-focus-role]');
+    if (!chip) return;
+    document.querySelector('.desktop-shell').classList.remove('inspector-closed');
+    const card = document.querySelector(`[data-role-card="${CSS.escape(chip.dataset.focusRole)}"]`);
+    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+  $('targetPills').addEventListener('click', e => {
+    const btn = e.target.closest('[data-pick-target]');
+    if (!btn) return;
+    const val = btn.dataset.pickTarget;
+    if (val === 'all') {
+      state.selectedRoleIds = null;
+    } else {
+      const current = getActiveTargetIds();
+      if (current.length === 1 && current[0] === val) state.selectedRoleIds = null;
+      else if (state.selectedRoleIds === null) state.selectedRoleIds = [val];
+      else if (current.includes(val)) state.selectedRoleIds = current.filter(id => id !== val);
+      else state.selectedRoleIds = [...current, val];
+      if (!state.selectedRoleIds?.length || state.selectedRoleIds.length === state.roles.length) state.selectedRoleIds = null;
+    }
+    renderRoles();
+  });
+  $('emptyState').addEventListener('click', e => {
+    const btn = e.target.closest('[data-prompt]');
+    if (!btn) return;
+    $('msgInput').value = btn.dataset.prompt;
+    updateSendEnabled();
+    void sendMessage();
+  });
+  $('msgInput').addEventListener('input', () => {
+    const el = $('msgInput');
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+    updateSendEnabled();
+  });
+  $('msgInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      void sendMessage();
+    }
+  });
+  $('msgInput').addEventListener('paste', e => {
+    const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+    if (files.length) addImageFiles(files);
+  });
+  $('btnSend').addEventListener('click', () => void sendMessage());
+  $('btnAttach').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', e => { addImageFiles(e.target.files); e.target.value = ''; });
+  $('draftImages').addEventListener('click', e => {
+    const btn = e.target.closest('[data-rm-img]');
+    if (!btn) return;
+    state.draftImages.splice(Number(btn.dataset.rmImg), 1);
+    renderDraftImages();
+    updateSendEnabled();
+  });
+  $('btnCancelReply').addEventListener('click', () => { state.replyTo = null; $('replyBar').classList.add('hidden'); });
+  $('messageList').addEventListener('click', async e => {
+    const copyId = e.target.closest('[data-copy]')?.dataset.copy;
+    if (copyId) {
+      const m = state.messages.find(x => x.id === copyId);
+      if (m) { await navigator.clipboard?.writeText(m.content || ''); showToast('已复制'); }
+      return;
+    }
+    const quoteId = e.target.closest('[data-quote]')?.dataset.quote;
+    if (quoteId) {
+      const m = state.messages.find(x => x.id === quoteId);
+      if (m) {
+        state.replyTo = m;
+        $('replyPreview').textContent = `引用 ${m.type === 'user' ? '我' : (m.roleName || '伙伴')}：${(m.content || '').slice(0, 60)}`;
+        $('replyBar').classList.remove('hidden');
+        $('msgInput').focus();
+      }
+      return;
+    }
+    const retryId = e.target.closest('[data-retry]')?.dataset.retry;
+    if (retryId) {
+      const m = state.messages.find(x => x.id === retryId);
+      if (m?.roleId) {
+        await api(`/v1/chats/${encodeURIComponent(state.chatId)}/roles/${encodeURIComponent(m.roleId)}/retry`, {
+          method: 'POST', body: JSON.stringify({ messageId: m.id }),
+        });
+        showToast('已重新发起生成');
+      }
+    }
+  });
+
+  // Inspector events
+  $('btnRedetect').addEventListener('click', async () => {
+    state.detected = await api('/v1/backends/detect?force=1');
+    renderDetect();
+    showToast('已刷新本机 CLI 检测');
+  });
+  $('renameChatForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = $('renameInput').value.trim();
+    if (!name || !state.chatId) return;
+    await api(`/v1/chats/${encodeURIComponent(state.chatId)}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+    showToast('已保存群聊名称');
+  });
+  $('fontPills').addEventListener('click', e => { const b = e.target.closest('[data-font]'); if (b) applyFont(b.dataset.font); });
+  $('sizePills').addEventListener('click', e => { const b = e.target.closest('[data-size]'); if (b) applyFontSize(b.dataset.size); });
+
+  $('roleCards').addEventListener('click', async e => {
+    const card = e.target.closest('[data-role-card]');
+    if (!card) return;
+    const roleId = card.dataset.roleCard;
+    const modeBtn = e.target.closest('[data-mode]');
+    if (modeBtn) {
+      const mode = modeBtn.dataset.mode;
+      card.querySelector('.f-mode').value = mode;
+      card.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === modeBtn));
+      card.querySelectorAll('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== mode));
+      return;
+    }
+    const presetBtn = e.target.closest('[data-preset]');
+    if (presetBtn) {
+      const map = {
+        openai: ['https://api.openai.com/v1', 'gpt-4.1-mini'],
+        gemini: ['https://generativelanguage.googleapis.com', 'gemini-2.5-flash'],
+        deepseek: ['https://api.deepseek.com/v1', 'deepseek-chat'],
+        ollama: ['http://127.0.0.1:11434/v1', 'deepseek-r1:latest'],
+        lms: ['http://127.0.0.1:1234/v1', 'deepseek-r1'],
+      };
+      const pair = map[presetBtn.dataset.preset];
+      if (pair) {
+        card.querySelector('.f-api-url').value = pair[0];
+        card.querySelector('.f-api-model').value = pair[1];
+      }
+      return;
+    }
+    if (e.target.closest('.btn-test-role')) {
+      const f = collectRoleForm(card);
+      const out = card.querySelector('[data-test-msg]');
+      out.className = 'test-msg';
+      out.textContent = '检测中…';
+      try {
+        const res = await api('/v1/backends/test', {
+          method: 'POST',
+          body: JSON.stringify({
+            provider: f.site, backendMode: f.backendMode, cliCommand: f.cliCommand, cliModel: f.cliModel,
+            apiBaseUrl: f.apiBaseUrl, apiKey: f.apiKey, apiModel: f.apiModel,
+          }),
+        });
+        out.className = `test-msg ${res.ok ? 'ok' : 'err'}`;
+        out.textContent = res.message;
+      } catch (err) {
+        out.className = 'test-msg err';
+        out.textContent = err.message;
+      }
+      return;
+    }
+    if (e.target.closest('.btn-save-role')) {
+      const f = collectRoleForm(card);
+      const siteBinding = f.webUrl ? { url: f.webUrl, mode: /\/c\/|\/app\//.test(f.webUrl) ? 'conversation' : 'entry' } : null;
+      const updated = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/roles/${encodeURIComponent(roleId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: f.name, site: f.site, backendMode: f.backendMode, cliCommand: f.cliCommand, cliModel: f.cliModel,
+          cliArgs: f.cliArgs, apiBaseUrl: f.apiBaseUrl, apiKey: f.apiKey || '__UNCHANGED__', apiModel: f.apiModel,
+          promptMode: 'relay', siteBinding,
+        }),
+      });
+      const idx = state.roles.findIndex(r => r.id === roleId);
+      if (idx >= 0) state.roles[idx] = { ...state.roles[idx], ...updated };
+      renderRoles();
+      renderRoleCards();
+      showToast(`已切换 ${updated.name} → ${modeLabel(updated)}`);
+    }
+  });
+
+  $('roleCards').addEventListener('change', e => {
+    const card = e.target.closest('[data-role-card]');
+    if (!card) return;
+    if (e.target.classList.contains('f-cli-sel')) {
+      card.querySelector('[data-custom-wrap]')?.classList.toggle('hidden', e.target.value !== 'custom');
+    }
+    if (e.target.classList.contains('f-site')) {
+      const r = state.roles.find(x => x.id === card.dataset.roleCard);
+      if (r) { r.site = e.target.value; renderRoleCards(); }
+    }
+  });
+
+  // Modals
+  $('btnMobilePair').addEventListener('click', async () => {
+    try {
+      const info = await api('/v1/connection-info');
+      const links = [...(info.lanUrls || []), info.localUrl].filter(Boolean);
+      $('pairLinks').innerHTML = links.map(url => `
+        <div class="pair-row">
+          <code>${escapeHtml(url)}</code>
+          <button type="button" class="pill-btn small active" data-copy-link="${escapeHtml(url)}">复制</button>
+        </div>
+      `).join('');
+      $('pairDialog').showModal();
+    } catch (err) {
+      showToast('获取配对链接失败：' + err.message);
+    }
+  });
+  $('pairLinks').addEventListener('click', async e => {
+    const btn = e.target.closest('[data-copy-link]');
+    if (!btn) return;
+    await navigator.clipboard?.writeText(btn.dataset.copyLink);
+    showToast('已复制手机连接链接');
+  });
+  $('btnClosePair').addEventListener('click', () => $('pairDialog').close());
+
+  $('btnNewGroup').addEventListener('click', () => $('newGroupDialog').showModal());
+  $('btnCloseNewGroup').addEventListener('click', () => $('newGroupDialog').close());
+  $('btnCancelNewGroup').addEventListener('click', () => $('newGroupDialog').close());
+  $('newGroupForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = $('newGroupName').value.trim();
+    if (!name) return;
+    const created = await api('/v1/chats', { method: 'POST', body: JSON.stringify({ name }) });
+    $('newGroupName').value = '';
+    $('newGroupDialog').close();
+    const { chats } = await api('/v1/chats');
+    state.chats = chats || [];
+    await selectChat(created.id);
+    showToast(`已创建群聊「${name}」`);
+  });
+
+  $('authForm').addEventListener('submit', e => {
+    e.preventDefault();
+    state.token = $('authTokenInput').value.trim();
+    localStorage.setItem(STORAGE.token, state.token);
+    $('authDialog').close();
+    void bootstrap();
+  });
+
+  void bootstrap();
+})();

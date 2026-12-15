@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "星语三人群聊",
+  "short_name": "星语群聊",
+  "description": "和琪琪与奈奈在同一个群里日常聊天，三方互见，复用网页账号",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4fc",
+  "theme_color": "#f6f4fc",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

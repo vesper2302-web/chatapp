@@ -1,0 +1,690 @@
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createServer } from 'node:http'
+import { readFile, realpath } from 'node:fs/promises'
+import { homedir, networkInterfaces } from 'node:os'
+import { extname, resolve, relative, isAbsolute } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { DEFAULT_PORT, DEFAULT_TOKEN_PATH, MAX_CONTROL_BYTES, readOrCreateToken, readWebSocketFrames, writeWebSocketFrame } from './openteam-daemon.mjs'
+import { createMobileVoice } from './mobile-voice.mjs'
+import { createDeliveryMonitor } from './delivery-monitor.mjs'
+import { detectLocalClis, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
+import { createLocalChatStore } from './local-store.mjs'
+
+const ATTACHMENT_CHUNK_BYTES = 8 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+const DOWNLOAD_TYPES = new Set([...UPLOAD_TYPES, 'image/avif'])
+
+const mime = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png',
+}
+
+function apiError(status, code, message = code, retryable = false) {
+  return Object.assign(new Error(message), { status, code, retryable })
+}
+
+function authorized(value, token) {
+  if (typeof value !== 'string') return false
+  const supplied = Buffer.from(value)
+  const expected = Buffer.from(token)
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+}
+
+async function jsonBody(request, optional = false) {
+  let size = 0
+  const chunks = []
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > MAX_CONTROL_BYTES) throw apiError(413, 'body_too_large')
+    chunks.push(chunk)
+  }
+  if (!size && optional) return {}
+  let value
+  try { value = JSON.parse(Buffer.concat(chunks).toString()) } catch { throw apiError(400, 'invalid_request') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw apiError(400, 'invalid_request')
+  return value
+}
+
+function readUploads(images) {
+  if (images === undefined) return undefined
+  if (!Array.isArray(images) || images.length > 4) throw apiError(400, 'invalid_images')
+  let total = 0
+  return images.map(image => {
+    if (!image || !UPLOAD_TYPES.has(image.mimeType) || (image.name !== undefined && typeof image.name !== 'string') ||
+        typeof image.dataBase64 !== 'string') throw apiError(400, 'invalid_images')
+    const { name, mimeType, dataBase64 } = image
+    const padding = dataBase64.endsWith('==') ? 2 : dataBase64.endsWith('=') ? 1 : 0
+    const size = dataBase64.length / 4 * 3 - padding
+    total += dataBase64.length
+    if (size > MAX_UPLOAD_BYTES || total > MAX_CONTROL_BYTES - 64 * 1024) throw apiError(413, 'body_too_large')
+    if (!size || dataBase64.length % 4 || /[^A-Za-z0-9+/]/.test(dataBase64.slice(0, dataBase64.length - padding))) throw apiError(400, 'invalid_images')
+    return { name: name?.trim().slice(0, 200), mimeType, dataBase64 }
+  })
+}
+
+function json(response, status, value) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+  response.end(JSON.stringify(value))
+}
+
+function publicRole(role, defaultSite) {
+  const base = {
+    id: role.id, name: role.name, site: role.modelSource === 'external' ? 'external' : role.site ?? role.chatSite ?? defaultSite,
+    state: role.status, promptMode: role.promptMode ?? 'standard', siteBinding: role.siteBinding ?? null,
+    activeMessageId: role.lastPromptMessageId ?? null,
+    ...(role.siteHealth && { siteHealth: role.siteHealth }),
+  }
+  if (role.backendMode !== undefined) {
+    Object.assign(base, {
+      backendMode: role.backendMode,
+      cliCommand: role.cliCommand ?? '',
+      cliModel: role.cliModel ?? '',
+      cliArgs: role.cliArgs ?? '',
+      apiBaseUrl: role.apiBaseUrl ?? '',
+      apiModel: role.apiModel ?? '',
+      hasApiKey: Boolean(role.hasApiKey || role.apiKey),
+      systemPrompt: role.systemPrompt ?? '',
+    })
+  }
+  return base
+}
+
+function publicMessage(message) {
+  return {
+    id: message.id, seq: message.seq, type: message.type === 'user' || message.type === 'assistant' ? message.type : 'system',
+    content: message.content, status: message.status, createdAt: message.createdAt, roleId: message.roleId, roleName: message.roleName,
+    sourceMessageId: message.sourceMessageId, replyToMessageId: message.references?.[0]?.messageId,
+    ...(message.backendMode && { backendMode: message.backendMode }),
+    ...(message.provider && { provider: message.provider }),
+    ...(message.model && { model: message.model }),
+    attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, error }) =>
+      ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, error })),
+  }
+}
+
+function deliveryFor(message, messages) {
+  return {
+    messageId: message.id,
+    deliveries: (message.targetRoleIds ?? []).map(roleId => {
+      const reply = messages.find(item => item.type === 'assistant' && item.status === 'received' &&
+        item.roleId === roleId && item.sourceMessageId === message.id)
+      const status = message.deliveryStatus?.[roleId]
+      const state = reply ? 'replied' : ({
+        pending: 'queued', dispatching: 'queued', sent: 'submitted', received: 'delivery_unknown', error: 'failed',
+        delivery_unknown: 'delivery_unknown',
+      })[status] ?? 'queued'
+      return { roleId, state, ...(reply && { replyMessageId: reply.id }), ...(state === 'failed' && { error: 'delivery_failed' }) }
+    }),
+  }
+}
+
+export async function createMobileGateway(options = {}) {
+  const host = options.host ?? '0.0.0.0'
+  const port = options.port ?? Number(process.env.OPENTEAM_MOBILE_PORT ?? 19310)
+  const token = options.token ?? readOrCreateToken(options.tokenPath ?? resolve(homedir(), '.openteam-mobile-token'))
+  const daemonUrl = `http://127.0.0.1:${options.daemonPort ?? Number(process.env.OPENTEAM_DAEMON_PORT || DEFAULT_PORT)}`
+  const root = resolve(options.staticRoot ?? fileURLToPath(new URL('./mobile-web/', import.meta.url)))
+  const desktopRoot = resolve(options.desktopRoot ?? fileURLToPath(new URL('../../../../desktop-app/renderer/', import.meta.url)))
+  const standalonePolicy = options.standaloneMode ?? false // false | true | 'auto'
+  const localStore = createLocalChatStore({
+    storePath: options.storePath,
+    runsDir: options.runsDir,
+    runLocalCli: options.runLocalCli,
+    runHttpApi: options.runHttpApi,
+  })
+  let usingStandalone = standalonePolicy === true
+  const peers = new Set()
+  const views = new Map()
+  const releasing = new Set()
+  const voice = createMobileVoice(options.voice)
+  await voice.ready
+  const roleView = (chatId, role, defaultSite) => {
+    const override = localStore.getBackendOverride(role.id)
+    const effective = usingStandalone || override ? localStore.decorateRole(role) : role
+    return { ...publicRole(effective, defaultSite), voiceMode: voice.mode(chatId, role.id) }
+  }
+  localStore.onChange((chatId, store) => {
+    if (!usingStandalone) return
+    const chat = store.chatsById[chatId]
+    if (chat) updateView(chat, store)
+  })
+  let lastRelayCheck = 0
+  const initialCursor = Date.now() * 1000
+  let cursor = initialCursor
+  let refreshing
+  const monitor = createDeliveryMonitor(options.traceFile, (chatId, messageId, roleId) =>
+    command('message.resync', { chatId, messageId, roleId }))
+
+  async function daemon(path, payload) {
+    try {
+      const response = await fetch(daemonUrl + path, payload ? {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+        headers: { Authorization: `Bearer ${options.daemonToken ?? (await readFile(options.daemonTokenPath ?? DEFAULT_TOKEN_PATH, 'utf8')).trim()}`, 'Content-Type': 'application/json', 'X-OpenTeam': '1' },
+        body: JSON.stringify(payload),
+      } : { redirect: 'error', signal: AbortSignal.timeout(2500) })
+      return await response.json()
+    } catch {
+      throw apiError(503, 'daemon_unavailable', 'Local OpenTeam daemon is unavailable', true)
+    }
+  }
+
+  async function command(action, payload) {
+    const result = await daemon('/command', { id: randomUUID(), action, payload, timeoutMs: 10_000 })
+    if (result.ok) return result.data
+    const code = result.error?.code ?? 'control_error'
+    const status = ['idempotency_conflict', 'role_busy', 'delivery_unknown'].includes(code) ? 409 : code.endsWith('_not_found') ? 404 :
+      code.startsWith('invalid_') ? 400 : code === 'control_disabled' ? 403 :
+        code === 'body_too_large' || code === 'attachment_too_large' ? 413 : 503
+    throw apiError(status, code, result.error?.message, status === 503)
+  }
+
+  function emit(view, type, chatId, data) {
+    const event = { eventId: ++cursor, type, chatId, data }
+    view.events.push(event)
+    if (view.events.length > 500) view.floor = view.events.shift().eventId
+    let clients = 0
+    for (const peer of peers) if (peer.chatId === chatId) { peer.send(event); clients++ }
+    if (type === 'message.created' || type === 'message.updated') monitor.pushed(data, clients)
+  }
+
+  function updateView(chat, store) {
+    const roles = chat.roleIds.map(id => store.rolesById[id]).filter(Boolean).map(role => roleView(chat.id, role, store.settings.defaultChatSite))
+    const messages = chat.messageIds.map(id => store.messagesById[id]).filter(Boolean)
+    const view = views.get(chat.id) ?? { events: [], floor: initialCursor }
+    const visible = messages.filter(item => item.type !== 'assistant' || item.status !== 'pending')
+    const bySource = new Map()
+    for (const item of visible) {
+      if (!item.sourceMessageId) continue
+      const replies = bySource.get(item.sourceMessageId) ?? []
+      replies.push(item)
+      bySource.set(item.sourceMessageId, replies)
+    }
+    const deliveries = new Map(visible.filter(item => item.type === 'user').map(item => [item.id, deliveryFor(item, bySource.get(item.id) ?? [])]))
+    const byRole = new Map(roles.map(role => [role.id, role]))
+    const visibleById = new Map(visible.map(item => {
+      const role = byRole.get(item.roleId)
+      const previous = view.messages?.get(item.id)
+      const explicit = voice.hasRequest(chat.id, item)
+      const live = Boolean(view.messages && (!previous || previous.status !== 'received'))
+      const canSpeak = voice.eligible(item, role)
+      if (canSpeak && !voice.presentation(chat.id, item) && (live || explicit) && voice.shouldSelect(chat.id, item, role)) {
+        void voice.present(chat.id, item, role, explicit).catch(() => {})
+      }
+      const message = publicMessage(item)
+      if (canSpeak) {
+        message.canSpeak = true
+        if (voice.truncated(item)) message.voiceTruncated = true
+        const presentation = voice.presentation(chat.id, item)
+        if (presentation) message.voice = { state: presentation.state, explicit: presentation.explicit }
+      }
+      return [item.id, message]
+    }))
+    if (view.messages) {
+      if (view.name !== chat.name) emit(view, 'chat.updated', chat.id, { id: chat.id, name: chat.name })
+      for (const id of view.messages.keys()) {
+        if (!store.messagesById[id]) emit(view, 'message.deleted', chat.id, { id })
+      }
+      for (const [id, item] of visibleById) {
+        const previous = view.messages.get(id)
+        if (!previous) emit(view, 'message.created', chat.id, item)
+        else if (JSON.stringify(previous) !== JSON.stringify(item)) emit(view, 'message.updated', chat.id, item)
+      }
+      for (const [id, item] of deliveries) if (JSON.stringify(view.deliveries.get(id)) !== JSON.stringify(item)) emit(view, 'delivery.updated', chat.id, item)
+      for (const role of roles) if (JSON.stringify(view.roles.find(item => item.id === role.id)) !== JSON.stringify(role)) emit(view, 'role.updated', chat.id, role)
+    }
+    Object.assign(view, { name: chat.name, messages: visibleById, deliveries, roles })
+    views.set(chat.id, view)
+    return view
+  }
+
+  async function serveAttachment(response, chatId, attachmentId) {
+    if (usingStandalone) {
+      const localAtt = localStore.getAttachment(attachmentId)
+      if (!localAtt) throw apiError(404, 'attachment_not_found')
+      response.writeHead(200, {
+        'Content-Type': localAtt.mimeType,
+        'Content-Length': localAtt.buffer.length,
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        Vary: 'Authorization',
+      })
+      return response.end(localAtt.buffer)
+    }
+    const readChunk = offset => command('attachment.get', { chatId, attachmentId, offset, length: ATTACHMENT_CHUNK_BYTES })
+    const first = await readChunk(0)
+    const { mimeType, size, fileName } = first ?? {}
+    if (!DOWNLOAD_TYPES.has(mimeType) || !Number.isSafeInteger(size) || size <= 0 || typeof fileName !== 'string') {
+      throw apiError(502, 'invalid_attachment')
+    }
+    const chunks = []
+    for (let offset = 0; offset < size; offset += ATTACHMENT_CHUNK_BYTES) {
+      const part = offset === 0 ? first : await readChunk(offset)
+      const bytes = Buffer.from(part.dataBase64, 'base64')
+      if (bytes.length !== Math.min(size - offset, ATTACHMENT_CHUNK_BYTES)) throw apiError(502, 'invalid_attachment')
+      chunks.push(bytes)
+    }
+    response.writeHead(200, {
+      'Content-Type': mimeType, 'Content-Length': size, 'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff', Vary: 'Authorization',
+    })
+    for (const bytes of chunks) response.write(bytes)
+    response.end()
+  }
+
+  function snapshot() {
+    if (standalonePolicy === true) {
+      usingStandalone = true
+      const store = localStore.getStore()
+      for (const id of views.keys()) {
+        const chat = store.chatsById[id]
+        if (chat) updateView(chat, store)
+        else views.delete(id)
+      }
+      return Promise.resolve({ store, bindings: [] })
+    }
+    if (refreshing) return refreshing
+    refreshing = command('store.get', { diagnostics: true }).then(({ store, bindings, trace }) => {
+      usingStandalone = false
+      // Diagnostics are best effort and must never take the gateway offline.
+      try { monitor.poll(store, trace) } catch { monitor.connection(false) }
+      for (const id of views.keys()) {
+        const chat = store.chatsById[id]
+        if (chat) updateView(chat, store)
+        else views.delete(id)
+      }
+      for (const chatId of store.chatOrder) {
+        const chat = store.chatsById[chatId]
+        if (!chat) continue
+        for (const id of chat.messageIds) {
+          const message = store.messagesById[id]
+          const count = message?.clientReleaseCount
+          if (!count || count >= message.targetRoleIds.length || releasing.has(id)) continue
+          const previousRole = message.targetRoleIds[count - 1]
+          if (message.deliveryStatus?.[previousRole] !== 'received') continue
+          const view = views.get(chatId) ?? updateView(chat, store)
+          const delivery = view.deliveries.get(id)
+          if (delivery?.deliveries[count - 1]?.state !== 'replied' || delivery.deliveries[count]?.state !== 'queued') continue
+          // updateView has already written the reply event to subscribed sockets.
+          releasing.add(id)
+          void command('task.advance', { chatId, messageId: id, count: count + 1 })
+            .catch(() => {}).finally(() => releasing.delete(id))
+        }
+      }
+      return { store, bindings }
+    }).catch(error => {
+      if (standalonePolicy === 'auto') {
+        usingStandalone = true
+        const store = localStore.getStore()
+        for (const id of views.keys()) {
+          const chat = store.chatsById[id]
+          if (chat) updateView(chat, store)
+          else views.delete(id)
+        }
+        return { store, bindings: [] }
+      }
+      monitor.connection(false)
+      throw error
+    }).finally(() => { refreshing = undefined })
+    return refreshing
+  }
+
+  async function serveStatic(url, request, response) {
+    if (!['GET', 'HEAD'].includes(request.method)) throw apiError(405, 'method_not_allowed')
+    const rawName = decodeURIComponent(url.pathname)
+    if (rawName.includes('\\') || rawName.split('/').some(part => part.startsWith('.'))) throw apiError(404, 'not_found')
+    const isDesktopRoute = rawName === '/desktop' || rawName.startsWith('/desktop/')
+    const activeRoot = isDesktopRoute ? desktopRoot : root
+    const name = isDesktopRoute ? (rawName.slice('/desktop'.length) || '/') : rawName
+    const base = await realpath(activeRoot).catch(() => activeRoot)
+    async function readStatic(candidate) {
+      const file = await realpath(resolve(base, candidate))
+      const location = relative(base, file)
+      if (!location || location.startsWith('..') || isAbsolute(location)) throw apiError(404, 'not_found')
+      return { file, content: await readFile(file) }
+    }
+    const requested = '.' + (name === '/' ? '/index.html' : name)
+    const asset = (mime[extname(requested)] ? await readStatic(requested).catch(error => {
+      if (error.status) throw error
+    }) : undefined) ?? await readStatic('index.html').catch(error => {
+      if (error.status) throw error
+      throw apiError(404, 'not_found')
+    })
+    response.writeHead(200, { 'Content-Type': mime[extname(asset.file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' })
+    response.end(request.method === 'HEAD' ? undefined : asset.content)
+  }
+
+  const server = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'http://localhost')
+      const method = request.method
+      if (!url.pathname.startsWith('/v1/')) return await serveStatic(url, request, response)
+      if (method === 'GET' && url.pathname === '/v1/health') return json(response, 200, { ok: true })
+      if (!authorized(request.headers.authorization, `Bearer ${token}`)) throw apiError(401, 'unauthorized')
+      if (method === 'GET' && url.pathname === '/v1/status') {
+        const status = standalonePolicy === true ? undefined : await daemon('/status').catch(() => undefined)
+        const details = status?.extensionConnected ? await snapshot().catch(() => undefined) : undefined
+        if (standalonePolicy === true || (standalonePolicy === 'auto' && !status?.extensionConnected)) {
+          usingStandalone = true
+          const detected = detectLocalClis()
+          return json(response, 200, {
+            daemonConnected: Boolean(status?.ok),
+            extensionConnected: false,
+            browserReady: true,
+            standaloneMode: true,
+            localCliReady: Boolean(detected.providers.chatgpt.available || detected.providers.gemini.available || detected.providers.deepseek.available),
+          })
+        }
+        const active = details?.store.currentChatId
+        const chat = active && details.store.chatsById[active]
+        const browserReady = Boolean(chat && chat.roleIds.length && chat.roleIds.every(id =>
+          details.store.rolesById[id]?.modelSource === 'external' || details.bindings.some(binding => binding.chatId === chat.id && binding.roleId === id && binding.ready)))
+        return json(response, 200, { daemonConnected: Boolean(status?.ok), extensionConnected: Boolean(status?.extensionConnected), browserReady })
+      }
+      if (method === 'GET' && url.pathname === '/v1/backends/detect') {
+        const force = url.searchParams.get('force') === '1'
+        const status = standalonePolicy === true ? undefined : await daemon('/status').catch(() => undefined)
+        return json(response, 200, {
+          ...detectLocalClis({ force }),
+          presets: PROVIDER_DEFAULTS,
+          extensionConnected: Boolean(status?.extensionConnected),
+          standaloneMode: usingStandalone,
+        })
+      }
+      if (method === 'POST' && url.pathname === '/v1/backends/test') {
+        const body = await jsonBody(request)
+        const result = await testBackendHealth(body)
+        return json(response, 200, result)
+      }
+      if (method === 'GET' && url.pathname === '/v1/connection-info') {
+        const actualPort = server.address()?.port ?? port
+        const lanIps = Object.values(networkInterfaces())
+          .flat()
+          .filter(item => item && item.family === 'IPv4' && !item.internal)
+          .map(item => item.address)
+        const encodedToken = encodeURIComponent(token)
+        return json(response, 200, {
+          port: actualPort,
+          localUrl: `http://127.0.0.1:${actualPort}/#token=${encodedToken}`,
+          desktopUrl: `http://127.0.0.1:${actualPort}/desktop/#token=${encodedToken}`,
+          lanUrls: lanIps.map(ip => `http://${ip}:${actualPort}/#token=${encodedToken}`),
+        })
+      }
+      const [, , resource, id, action, itemId, tail, ...extra] = url.pathname.split('/').map(decodeURIComponent)
+      if (resource !== 'chats' || extra.length) throw apiError(404, 'not_found')
+      if (id && action === 'attachments' && itemId && !tail && method === 'GET') return await serveAttachment(response, id, itemId)
+      const { store } = await snapshot()
+      const chat = id && Object.hasOwn(store.chatsById, id) ? store.chatsById[id] : undefined
+      if (!id && method === 'GET' && !action) {
+        return json(response, 200, { chats: store.chatOrder.map(chatId => store.chatsById[chatId]).filter(Boolean).map(({ id, name, kind }) => ({ id, name, ...(kind && { kind }) })) })
+      }
+      if (!id && method === 'POST' && !action) {
+        const body = await jsonBody(request)
+        if (!usingStandalone) {
+          const created = await command('chat.create', { name: body.name })
+          return json(response, 201, { id: created.chat.id, name: created.chat.name })
+        }
+        const created = localStore.createChat({ name: body.name, kind: body.kind, roleTemplates: body.roles })
+        updateView(created, localStore.getStore())
+        return json(response, 201, { id: created.id, name: created.name, kind: created.kind })
+      }
+      if (!chat) throw apiError(404, 'chat_not_found')
+      const view = views.get(id) ?? updateView(chat, store)
+      if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })
+      if (!action && !itemId && !tail && method === 'PATCH') {
+        const { name } = await jsonBody(request)
+        if (typeof name !== 'string' || !name.trim()) throw apiError(400, 'invalid_request')
+        if (usingStandalone) {
+          const updated = localStore.updateChat(id, { name: name.trim() })
+          return json(response, 200, updated)
+        }
+        const updated = await command('chat.update', { chatId: id, name: name.trim() })
+        await refreshing?.catch(() => undefined)
+        await snapshot().catch(() => undefined)
+        return json(response, 200, updated)
+      }
+      if (action === 'activate' && !itemId && !tail && method === 'POST') {
+        if (usingStandalone) {
+          localStore.getStore().currentChatId = id
+          return json(response, 202, { chatId: id, state: 'ready' })
+        }
+        await command('chat.activate', { chatId: id })
+        return json(response, 202, { chatId: id, state: 'loading' })
+      }
+      if (action === 'clear' && !itemId && !tail && method === 'POST') {
+        const { resetPages = false } = await jsonBody(request, true)
+        if (typeof resetPages !== 'boolean') throw apiError(400, 'invalid_request')
+        if (usingStandalone) {
+          localStore.clearChat(id)
+        } else {
+          await command('chat.clear', { chatId: id, resetPages })
+          await refreshing?.catch(() => undefined)
+        }
+        const nextCursor = ++cursor
+        views.set(id, { events: [], floor: nextCursor })
+        for (const peer of peers) if (peer.chatId === id) peer.send({ eventId: nextCursor, type: 'resync_required', chatId: id, data: { cleared: true } })
+        return json(response, 200, { ok: true, chatId: id })
+      }
+      if (action === 'messages' && !itemId && !tail && method === 'GET') {
+        const afterSeq = Number(url.searchParams.get('afterSeq') ?? 0)
+        const limit = Number(url.searchParams.get('limit') ?? 50)
+        if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw apiError(400, 'invalid_request')
+        const page = [...view.messages.values()].filter(item => item.seq > afterSeq).slice(0, limit + 1)
+        const messages = page.slice(0, limit).map(item => item.type === 'user'
+          ? { ...item, deliveries: view.deliveries.get(item.id).deliveries }
+          : item)
+        return json(response, 200, { messages, nextAfterSeq: messages.at(-1)?.seq ?? afterSeq, hasMore: page.length > limit })
+      }
+      if (action === 'messages' && !itemId && !tail && method === 'POST') {
+        const { clientMessageId, text, targetRoleIds, replyToMessageId, mode, voiceRoleIds, images: inputImages } = await jsonBody(request)
+        const images = readUploads(inputImages)
+        if (typeof clientMessageId !== 'string' || !clientMessageId.trim() || typeof text !== 'string' || (!text.trim() && !images?.length) ||
+            !Array.isArray(targetRoleIds) || !targetRoleIds.length || !targetRoleIds.every(id => typeof id === 'string' && id) ||
+            new Set(targetRoleIds).size !== targetRoleIds.length || (mode !== undefined && mode !== 'sequential' && mode !== 'parallel') ||
+            (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
+            (voiceRoleIds !== undefined && (!Array.isArray(voiceRoleIds) || voiceRoleIds.length > targetRoleIds.length ||
+              !voiceRoleIds.every(roleId => targetRoleIds.includes(roleId) && view.roles.some(role => role.id === roleId && ['chatgpt', 'gemini', 'deepseek'].includes(role.site)))))) throw apiError(400, 'invalid_request')
+        if (usingStandalone) {
+          const { message } = localStore.postMessage({
+            chatId: id, clientMessageId, text, targetRoleIds, replyToMessageId, mode: mode || 'sequential', images,
+          })
+          if (voiceRoleIds?.length) voice.request(id, message.id, voiceRoleIds)
+          return json(response, 202, {
+            messageId: message.id,
+            seq: message.seq,
+            ...(message.attachments?.length && { attachments: publicMessage(message).attachments }),
+            deliveries: message.targetRoleIds.map(roleId => ({ roleId, state: 'queued' })),
+          })
+        }
+        const { message } = await monitor.track('post', clientMessageId, undefined, () =>
+          command('task.post', { chatId: id, clientMessageId, content: text, targetRoleIds, replyToMessageId, mode, publishBeforeRelay: true, images }))
+        if (voiceRoleIds?.length) voice.request(id, message.id, voiceRoleIds)
+        return json(response, 202, { messageId: message.id, seq: message.seq,
+          ...(message.attachments?.length && { attachments: publicMessage(message).attachments }),
+          deliveries: message.targetRoleIds.map(roleId => ({ roleId, state: 'queued' })) })
+      }
+      if (action === 'messages' && itemId && tail === 'tts' && method === 'POST') {
+        const item = view.messages.get(itemId)
+        if (!item) throw apiError(404, 'message_not_found')
+        const role = view.roles.find(candidate => candidate.id === item.roleId)
+        const audio = await voice.play(id, item, role)
+        response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': audio.length, 'Cache-Control': 'no-store' })
+        return response.end(audio)
+      }
+      if (action === 'roles' && !itemId && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'extension_mode_only')
+        const body = await jsonBody(request)
+        const created = localStore.addRole(id, body)
+        if (!created) throw apiError(404, 'chat_not_found')
+        return json(response, 201, roleView(id, created, store.settings.defaultChatSite))
+      }
+      if (action === 'roles' && itemId && tail === 'voice' && method === 'PUT') {
+        if (!view.roles.some(role => role.id === itemId && ['chatgpt', 'gemini', 'deepseek'].includes(role.site))) throw apiError(404, 'role_not_found')
+        const { mode } = await jsonBody(request)
+        return json(response, 200, { voiceMode: await voice.setMode(id, itemId, mode) })
+      }
+      if (action === 'messages' && itemId && tail === 'delivery' && method === 'GET') {
+        const delivery = view.deliveries.get(itemId)
+        if (!delivery) throw apiError(404, 'message_not_found')
+        return json(response, 200, delivery)
+      }
+      if (action === 'messages' && itemId && tail === 'resync' && method === 'POST') {
+        const { roleId } = await jsonBody(request)
+        if (typeof roleId !== 'string' || !roleId.trim()) throw apiError(400, 'invalid_request')
+        if (usingStandalone) {
+          const item = view.messages.get(itemId)
+          if (!item) throw apiError(404, 'message_not_found')
+          return json(response, 200, { message: item })
+        }
+        const { message } = await monitor.track('manual', itemId, roleId.trim(), () =>
+          command('message.resync', { chatId: id, messageId: itemId, roleId: roleId.trim() }))
+        return json(response, 200, { message: publicMessage(message) })
+      }
+      if (action === 'roles' && itemId && tail === 'retry' && method === 'POST') {
+        const { messageId } = await jsonBody(request, true)
+        if (messageId !== undefined && (typeof messageId !== 'string' || !messageId.trim())) throw apiError(400, 'invalid_request')
+        if (usingStandalone) {
+          const result = localStore.retryRole(id, itemId, messageId?.trim())
+          return json(response, 202, result)
+        }
+        const result = await monitor.track('retry', messageId, itemId, () =>
+          command('role.retry', { chatId: id, roleId: itemId, ...(messageId && { messageId: messageId.trim() }) }))
+        return json(response, 202, result)
+      }
+      if (action === 'roles' && itemId && !tail && method === 'PATCH') {
+        const body = await jsonBody(request)
+        const { name, promptMode, siteBinding, backendMode, site, cliCommand, cliModel, cliArgs, apiBaseUrl, apiKey, apiModel, systemPrompt } = body
+        if (usingStandalone) {
+          const updatedRole = localStore.updateRole(id, itemId, {
+            name, promptMode, siteBinding, backendMode, site, cliCommand, cliModel, cliArgs, apiBaseUrl, apiKey, apiModel, systemPrompt,
+          })
+          if (!updatedRole) throw apiError(404, 'role_not_found')
+          return json(response, 200, roleView(id, updatedRole, store.settings.defaultChatSite))
+        }
+        if (backendMode !== undefined || site !== undefined || cliCommand !== undefined || cliModel !== undefined || cliArgs !== undefined || apiBaseUrl !== undefined || apiKey !== undefined || apiModel !== undefined || systemPrompt !== undefined) {
+          localStore.setBackendOverride(itemId, { backendMode, site, cliCommand, cliModel, cliArgs, apiBaseUrl, apiKey, apiModel, systemPrompt })
+        }
+        const { role } = await command('role.update', { chatId: id, roleId: itemId, name, promptMode, siteBinding })
+        return json(response, 200, roleView(id, role, store.settings.defaultChatSite))
+      }
+      if (action === 'roles' && itemId && tail === 'new-chat' && method === 'POST') {
+        if (usingStandalone) {
+          const role = localStore.resetRole(id, itemId)
+          if (!role) throw apiError(404, 'role_not_found')
+          return json(response, 200, roleView(id, role, store.settings.defaultChatSite))
+        }
+        const { role } = await command('role.newChat', { chatId: id, roleId: itemId })
+        return json(response, 200, roleView(id, role, store.settings.defaultChatSite))
+      }
+      throw apiError(404, 'not_found')
+    } catch (error) {
+      if (response.headersSent) return response.destroy()
+      const status = error.status ?? (error instanceof URIError ? 400 : 500)
+      json(response, status, { error: { code: error.code && error.status ? error.code : status === 400 ? 'invalid_request' : 'internal_error', message: error.status ? error.message : 'Request failed', retryable: error.retryable ?? status >= 500 } })
+    }
+  })
+
+  server.on('upgrade', (request, socket, head) => {
+    const key = request.headers['sec-websocket-key']
+    if (request.url !== '/v1/events' || request.headers.upgrade?.toLowerCase() !== 'websocket' ||
+        request.headers['sec-websocket-version'] !== '13' || typeof key !== 'string' ||
+        !/^[A-Za-z0-9+/]{22}==$/.test(key)) return socket.destroy()
+    const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    let authenticated = false
+    let subscription = 0
+    const peer = { socket, send: data => writeWebSocketFrame(socket, 1, Buffer.from(JSON.stringify(data))) }
+    const authTimeout = setTimeout(() => socket.destroy(), 5000)
+    peers.add(peer)
+    socket.on('error', () => socket.destroy())
+    socket.on('close', () => { clearTimeout(authTimeout); peers.delete(peer) })
+    readWebSocketFrames(socket, head, async raw => {
+      let message
+      try { message = JSON.parse(raw) } catch { return socket.destroy() }
+      if (!authenticated) {
+        if (message?.type !== 'auth' || !authorized(message.token, token)) return socket.destroy()
+        authenticated = true
+        clearTimeout(authTimeout)
+        return peer.send({ type: 'auth.ok', renderReceipt: true })
+      }
+      if (message?.type === 'rendered' && peer.chatId && peer.chatId === message.chatId) {
+        const item = views.get(peer.chatId)?.messages.get(message.messageId)
+        if (item && peer.lastReceipt !== item.id) {
+          peer.lastReceipt = item.id
+          monitor.rendered(item)
+        }
+        return
+      }
+      if (message?.type !== 'subscribe' || typeof message.chatId !== 'string' ||
+          !Number.isSafeInteger(message.afterEventId) || message.afterEventId < 0) return socket.destroy()
+      const { chatId, afterEventId } = message
+      const current = ++subscription
+      peer.chatId = undefined
+      try {
+        const { store } = await snapshot()
+        if (current !== subscription || socket.destroyed) return
+        const chat = Object.hasOwn(store.chatsById, chatId) && store.chatsById[chatId]
+        if (!chat) throw new Error('chat_not_found')
+        const view = views.get(chatId) ?? updateView(chat, store)
+        if (afterEventId < view.floor || afterEventId > cursor) {
+          peer.send({ eventId: cursor, type: 'resync_required', chatId, data: {} })
+        } else {
+          for (const event of view.events) if (event.eventId > afterEventId) peer.send(event)
+        }
+        peer.chatId = chatId
+      } catch {
+        if (current === subscription) peer.send({ eventId: cursor, type: 'resync_required', chatId, data: {} })
+      }
+    })
+  })
+
+  await new Promise((done, fail) => {
+    server.once('error', fail)
+    server.listen(port, host, () => { server.off('error', fail); done() })
+  })
+  const timer = setInterval(() => {
+    const now = Date.now()
+    if ([...peers].some(peer => peer.chatId) || now - lastRelayCheck >= 1500) {
+      lastRelayCheck = now
+      void snapshot().catch(() => {})
+    }
+  }, options.pollMs ?? 200)
+  timer.unref()
+  return {
+    port: server.address().port, token,
+    close: () => new Promise(done => {
+      clearInterval(timer)
+      for (const peer of peers) peer.socket.destroy()
+      server.close(() => { void monitor.flush().then(done) })
+      server.closeIdleConnections?.()
+    }),
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const args = process.argv.slice(2)
+  const options = {
+    standaloneMode: 'auto',
+    storePath: fileURLToPath(new URL('../../../../data/xingyu-v2-store.json', import.meta.url)),
+    traceFile: fileURLToPath(new URL('../../../../local-logs/delivery.jsonl', import.meta.url)),
+    voice: { configPath: fileURLToPath(new URL('../../../../voice-preview/preferences.json', import.meta.url)) },
+  }
+  for (let index = 0; index < args.length; index += 2) {
+    const [flag, value] = args.slice(index, index + 2)
+    if (!value || !['--host', '--port', '--mode'].includes(flag)) throw new Error('Usage: openteam-mobile-gateway.mjs [--host HOST] [--port PORT] [--mode auto|standalone|extension]')
+    if (flag === '--port') options.port = Number(value)
+    else if (flag === '--mode') options.standaloneMode = value === 'standalone' ? true : value === 'extension' ? false : 'auto'
+    else options.host = value
+  }
+  const gateway = await createMobileGateway(options)
+  const addresses = !options.host || options.host === '0.0.0.0'
+    ? Object.values(networkInterfaces()).flat().filter(address => address.family === 'IPv4' && !address.internal).map(address => address.address)
+    : [options.host]
+  const encoded = encodeURIComponent(gateway.token)
+  console.log(`[Desktop] http://127.0.0.1:${gateway.port}/desktop/#token=${encoded}`)
+  for (const address of addresses.length ? addresses : ['127.0.0.1']) {
+    const formatted = address.includes(':') ? `[${address}]` : address
+    console.log(`http://${formatted}:${gateway.port}/#token=${encoded}`)
+  }
+}
