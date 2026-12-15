@@ -32,7 +32,7 @@ struct ConnectView: View {
                     HStack {
                         Spacer()
                         Button("取消") { onCancel() }
-                            .foregroundColor(Color(red: 0.455, green: 0.341, blue: 0.733))
+                            .foregroundStyle(Color(red: 0.455, green: 0.341, blue: 0.733))
                     }
                     .padding(.horizontal, 20)
                 }
@@ -52,24 +52,24 @@ struct ConnectView: View {
                         .shadow(color: Color(red: 0.52, green: 0.39, blue: 0.86, opacity: 0.28), radius: 14, y: 6)
                     Image(systemName: "sparkles")
                         .font(.system(size: 32, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundStyle(.white)
                 }
 
                 VStack(spacing: 6) {
                     Text("连接星语 v2")
                         .font(.title2.bold())
-                        .foregroundColor(Color(red: 0.122, green: 0.133, blue: 0.200))
+                        .foregroundStyle(Color(red: 0.122, green: 0.133, blue: 0.200))
                     Text("粘贴电脑星语桌面端或终端复制的手机链接，支持局域网 IP、Tailscale 与 HTTPS。")
                         .font(.subheadline)
                         .multilineTextAlignment(.center)
-                        .foregroundColor(Color(red: 0.384, green: 0.400, blue: 0.502))
+                        .foregroundStyle(Color(red: 0.384, green: 0.400, blue: 0.502))
                         .padding(.horizontal, 28)
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
                     SecureField("粘贴完整星语链接（含 #token=...）", text: $inputURL)
                         .textInputAutocapitalization(.never)
-                        .disableAutocorrection(true)
+                        .autocorrectionDisabled(true)
                         .textContentType(.none)
                         .padding(14)
                         .background(Color.white.opacity(0.92))
@@ -82,13 +82,13 @@ struct ConnectView: View {
                     if let origin = previewOrigin {
                         Label("将连接到 \(origin)", systemImage: "checkmark.seal.fill")
                             .font(.footnote)
-                            .foregroundColor(Color(red: 0.133, green: 0.659, blue: 0.463))
+                            .foregroundStyle(Color(red: 0.133, green: 0.659, blue: 0.463))
                     }
 
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.footnote)
-                            .foregroundColor(Color(red: 0.878, green: 0.337, blue: 0.400))
+                            .foregroundStyle(Color(red: 0.878, green: 0.337, blue: 0.400))
                     }
 
                     HStack(spacing: 10) {
@@ -103,7 +103,7 @@ struct ConnectView: View {
                                 .padding(.vertical, 11)
                         }
                         .background(Color.white.opacity(0.85))
-                        .foregroundColor(Color(red: 0.31, green: 0.26, blue: 0.50))
+                        .foregroundStyle(Color(red: 0.31, green: 0.26, blue: 0.50))
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                         Button {
@@ -114,7 +114,7 @@ struct ConnectView: View {
                                 .padding(.vertical, 11)
                         }
                         .background(Color.white.opacity(0.85))
-                        .foregroundColor(Color(red: 0.31, green: 0.26, blue: 0.50))
+                        .foregroundStyle(Color(red: 0.31, green: 0.26, blue: 0.50))
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
 
@@ -123,7 +123,7 @@ struct ConnectView: View {
                     } label: {
                         Text("连接星语群聊")
                             .font(.headline)
-                            .foregroundColor(.white)
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                             .background(

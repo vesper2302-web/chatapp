@@ -14,18 +14,23 @@
   - 原生保存群聊图片至 iPhone 相册（`PHPhotoLibrary`）。
   - 支持摇一摇随时呼出更换入口 / 重连面板。
 
-## 在 macOS / Xcode 中生成并构建
+## 在 macOS / Xcode 中打开并构建
+
+仓库已预生成完整的 `Xingyu.xcodeproj`（含 `Xingyu` App 与 `XingyuTests` 测试 Target、AppIcon 及共享 Scheme），可直接用 Xcode 打开编译运行：
+
 ```bash
 cd v2/ios-client
 
 # 1. 运行 Endpoint 单元测试（Swift Package Manager）
 swift test
 
-# 2. 使用 XcodeGen 生成 Xingyu.xcodeproj（如未安装：brew install xcodegen）
-xcodegen generate
-
-# 3. 使用 Xcode 打开或命令行编译模拟器版本
+# 2. 直接用 Xcode 打开工程
 open Xingyu.xcodeproj
-# 或：
+
+# 3. 命令行编译 iOS 模拟器版本（含测试 Target）
 xcodebuild -project Xingyu.xcodeproj -scheme Xingyu -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Xingyu.xcodeproj -scheme Xingyu -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+
+# 如修改了 project.yml，可使用 XcodeGen 重新生成工程（brew install xcodegen）
+xcodegen generate
 ```

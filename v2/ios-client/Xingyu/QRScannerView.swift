@@ -18,6 +18,7 @@ struct QRScannerView: UIViewControllerRepresentable {
         var onScanned: ((String) -> Void)?
         var onDismiss: (() -> Void)?
         private let session = AVCaptureSession()
+        private let sessionQueue = DispatchQueue(label: "local.xingyu.qr.session")
         private var previewLayer: AVCaptureVideoPreviewLayer?
         private var didEmit = false
 
@@ -25,18 +26,42 @@ struct QRScannerView: UIViewControllerRepresentable {
             super.viewDidLoad()
             view.backgroundColor = .black
 
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized:
+                configureCamera()
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if granted {
+                            self.configureCamera()
+                        } else {
+                            self.showUnavailableLabel("未获得相机权限，请在系统设置中开启或返回手动粘贴链接。")
+                        }
+                    }
+                }
+            case .denied, .restricted:
+                showUnavailableLabel("未获得相机权限，请在系统设置中开启或返回手动粘贴链接。")
+            @unknown default:
+                showUnavailableLabel("当前设备无法调用相机扫码，请返回手动粘贴链接。")
+            }
+
+            addCloseButton()
+        }
+
+        private func configureCamera() {
             guard let device = AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: device),
                   session.canAddInput(input)
             else {
-                showUnavailableLabel()
+                showUnavailableLabel("当前设备无法调用相机扫码，请返回手动粘贴链接。")
                 return
             }
             session.addInput(input)
 
             let output = AVCaptureMetadataOutput()
             guard session.canAddOutput(output) else {
-                showUnavailableLabel()
+                showUnavailableLabel("当前设备无法调用相机扫码，请返回手动粘贴链接。")
                 return
             }
             session.addOutput(output)
@@ -46,9 +71,18 @@ struct QRScannerView: UIViewControllerRepresentable {
             let preview = AVCaptureVideoPreviewLayer(session: session)
             preview.videoGravity = .resizeAspectFill
             preview.frame = view.bounds
-            view.layer.addSublayer(preview)
+            view.layer.insertSublayer(preview, at: 0)
             previewLayer = preview
 
+            let captureSession = session
+            sessionQueue.async {
+                if !captureSession.isRunning {
+                    captureSession.startRunning()
+                }
+            }
+        }
+
+        private func addCloseButton() {
             let closeButton = UIButton(type: .system)
             closeButton.setTitle("关闭", for: .normal)
             closeButton.setTitleColor(.white, for: .normal)
@@ -63,10 +97,6 @@ struct QRScannerView: UIViewControllerRepresentable {
                 closeButton.widthAnchor.constraint(equalToConstant: 72),
                 closeButton.heightAnchor.constraint(equalToConstant: 36),
             ])
-
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                self?.session.startRunning()
-            }
         }
 
         override func viewDidLayoutSubviews() {
@@ -76,16 +106,21 @@ struct QRScannerView: UIViewControllerRepresentable {
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            if session.isRunning { session.stopRunning() }
+            let captureSession = session
+            sessionQueue.async {
+                if captureSession.isRunning {
+                    captureSession.stopRunning()
+                }
+            }
         }
 
         @objc private func handleClose() {
             onDismiss?()
         }
 
-        private func showUnavailableLabel() {
+        private func showUnavailableLabel(_ text: String) {
             let label = UILabel()
-            label.text = "当前设备无法调用相机扫码，请返回手动粘贴链接。"
+            label.text = text
             label.textColor = .white
             label.numberOfLines = 0
             label.textAlignment = .center
@@ -110,7 +145,12 @@ struct QRScannerView: UIViewControllerRepresentable {
                   !code.isEmpty
             else { return }
             didEmit = true
-            session.stopRunning()
+            let captureSession = session
+            sessionQueue.async {
+                if captureSession.isRunning {
+                    captureSession.stopRunning()
+                }
+            }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onScanned?(code)
         }

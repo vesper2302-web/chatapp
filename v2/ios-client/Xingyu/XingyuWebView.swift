@@ -32,7 +32,10 @@ struct XingyuWebView: UIViewRepresentable {
         }
         config.userContentController = controller
 
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = SafeAreaAwareWebView(frame: .zero, configuration: config)
+        webView.onSafeAreaInsetsChanged = { [weak coordinator = context.coordinator] view in
+            coordinator?.pushSafeAreaInsets(to: view)
+        }
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -49,7 +52,7 @@ struct XingyuWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.lastReloadToken != reloadToken || context.coordinator.currentOrigin != endpoint.origin {
+        if context.coordinator.lastReloadToken != reloadToken || context.coordinator.currentEndpoint != endpoint {
             context.coordinator.lastReloadToken = reloadToken
             context.coordinator.load(endpoint: endpoint)
         }
@@ -70,7 +73,7 @@ struct XingyuWebView: UIViewRepresentable {
         weak var webView: WKWebView?
         var currentOrigin: String = ""
         var lastReloadToken: UUID
-        private var currentEndpoint: Endpoint
+        var currentEndpoint: Endpoint
 
         init(_ parent: XingyuWebView) {
             self.parent = parent
@@ -89,7 +92,14 @@ struct XingyuWebView: UIViewRepresentable {
         }
 
         func pushSafeAreaInsets(to webView: WKWebView) {
-            let insets = webView.safeAreaInsets
+            let viewInsets = webView.safeAreaInsets
+            let windowInsets = webView.window?.safeAreaInsets ?? .zero
+            let insets = UIEdgeInsets(
+                top: max(viewInsets.top, windowInsets.top),
+                left: max(viewInsets.left, windowInsets.left),
+                bottom: max(viewInsets.bottom, windowInsets.bottom),
+                right: max(viewInsets.right, windowInsets.right)
+            )
             let js = "window.starInsets?.(\(insets.left),\(insets.top),\(insets.right),\(insets.bottom));"
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
@@ -185,7 +195,11 @@ struct XingyuWebView: UIViewRepresentable {
         ) {
             let alert = UIAlertController(title: "星语", message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "知道了", style: .default) { _ in completionHandler() })
-            topViewController()?.present(alert, animated: true) ?? completionHandler()
+            if let presenter = topViewController() {
+                presenter.present(alert, animated: true)
+            } else {
+                completionHandler()
+            }
         }
 
         func webView(
@@ -197,7 +211,11 @@ struct XingyuWebView: UIViewRepresentable {
             let alert = UIAlertController(title: "星语", message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
             alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
-            topViewController()?.present(alert, animated: true) ?? completionHandler(false)
+            if let presenter = topViewController() {
+                presenter.present(alert, animated: true)
+            } else {
+                completionHandler(false)
+            }
         }
 
         private func topViewController() -> UIViewController? {
@@ -206,6 +224,22 @@ struct XingyuWebView: UIViewRepresentable {
             var top = root
             while let presented = top?.presentedViewController { top = presented }
             return top
+        }
+    }
+}
+
+private final class SafeAreaAwareWebView: WKWebView {
+    var onSafeAreaInsetsChanged: ((WKWebView) -> Void)?
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        onSafeAreaInsetsChanged?(self)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            onSafeAreaInsetsChanged?(self)
         }
     }
 }

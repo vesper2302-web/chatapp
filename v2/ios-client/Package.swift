@@ -11,6 +11,16 @@ let package = Package(
         .target(
             name: "XingyuCore",
             path: "Xingyu",
+            exclude: [
+                "Assets.xcassets",
+                "ConnectView.swift",
+                "ContentView.swift",
+                "Info.plist",
+                "QRScannerView.swift",
+                "XingyuApp.swift",
+                "XingyuWebView.swift",
+                "ios-shell.js",
+            ],
             sources: ["Endpoint.swift"]
         ),
         .testTarget(
