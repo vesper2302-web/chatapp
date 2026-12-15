@@ -118,6 +118,21 @@ html, body {
   padding: 12px;
 }
 
+body.platform-darwin::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  z-index: 10;
+  -webkit-app-region: drag;
+}
+
+body.platform-darwin .desktop-shell {
+  padding-top: 36px;
+}
+
 .desktop-shell.inspector-closed {
   grid-template-columns: 280px minmax(0, 1fr);
 }

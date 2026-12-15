@@ -796,5 +796,11 @@
     void bootstrap();
   });
 
+  if (window.xingyuDesktop?.getPlatform) {
+    window.xingyuDesktop.getPlatform().then(info => {
+      if (info?.platform === 'darwin') document.body.classList.add('platform-darwin');
+    }).catch(() => {});
+  }
+
   void bootstrap();
 })();

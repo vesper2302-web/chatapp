@@ -20,10 +20,11 @@
 - **一键打开星语桌面端窗口**：双击 `Start-Desktop.cmd`（自动检测并启动网关后拉起独立桌面窗口）
 - **停止服务**：双击 `Stop-Xingyu-v2.cmd`
 
-### macOS / Linux 启动
-```bash
-bash start-xingyu-v2.sh
-```
+### macOS 一键启动与桌面应用
+- **双击打开星语桌面端**：双击 `Start-Desktop-Mac.command`（自动补全 Homebrew / nvm / Antigravity / Codex / OpenCode / LM Studio `PATH`，拉起 `19310` 网关并启动 Electron 桌面窗口）
+- **生成 Spotlight / 程序坞应用**：运行 `bash install-mac-app.sh` 生成 `~/Applications/星语.app`（带星结 `.icns` 图标）
+- **仅终端启动网关**：`bash start-xingyu-v2.sh`
+- **停止服务**：双击 `Stop-Xingyu-v2-Mac.command`
 
 ### 目录结构
 - `work/openteam/` — OpenTeam 浏览器扩展 + 升级版混合多接口网关（`local-cli-runner.mjs`、`local-store.mjs`、`openteam-mobile-gateway.mjs`、`mobile-web/`）

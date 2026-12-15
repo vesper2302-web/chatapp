@@ -80,6 +80,9 @@ export function buildCliEnv(baseEnv = process.env) {
     '/opt/homebrew/sbin',
     '/usr/local/bin',
     join(home, '.local', 'bin'),
+    join(home, '.opencode', 'bin'),
+    join(home, '.gemini', 'antigravity-cli', 'bin'),
+    join(home, '.antigravity-ide', 'antigravity-ide', 'bin'),
     join(home, '.npm-global', 'bin'),
     join(home, '.volta', 'bin'),
     join(home, '.fnm', 'current', 'bin'),
@@ -317,8 +320,8 @@ export async function runLocalCli({
   const isGeminiCli = lower === 'gemini' || lower.endsWith('\\gemini.cmd') || lower.endsWith('/gemini')
   const isCodex = lower === 'codex' || lower.endsWith('\\codex.cmd') || lower.endsWith('/codex')
   const isOllama = lower === 'ollama' || lower.endsWith('\\ollama.exe') || lower.endsWith('/ollama')
-  const isClaude = lower === 'claude'
-  const isOpenCode = lower === 'opencode'
+  const isClaude = lower === 'claude' || lower.endsWith('\\claude.exe') || lower.endsWith('/claude')
+  const isOpenCode = lower === 'opencode' || lower.endsWith('\\opencode.exe') || lower.endsWith('/opencode')
 
   let args = []
   let feedStdin = false
@@ -368,8 +371,9 @@ export async function runLocalCli({
     if (cliModel) args.push('--model', cliModel)
     feedStdin = false
   } else if (isOpenCode) {
-    args = ['run', prompt]
+    args = ['run']
     if (cliModel) args.push('--model', cliModel)
+    args.push(prompt)
     feedStdin = false
   } else {
     if (cliModel) args.push('--model', cliModel)
