@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createMobileGateway } from './openteam-mobile-gateway.mjs'
+import { fileURLToPath } from 'node:url'
+import { createMobileGateway, selectReachableLanIps } from './openteam-mobile-gateway.mjs'
 import { buildRoleTranscriptPrompt, splitCommandArgs } from './local-cli-runner.mjs'
 
 const cleanups = []
@@ -174,5 +175,88 @@ describe('v2 local CLI & multi-backend gateway', () => {
     const created = await req('/v1/chats', 'POST', { name: '架构评审室' })
     expect(created.status).toBe(201)
     expect(created.data.name).toBe('架构评审室')
+  })
+
+  it('exposes /v1/version, filters virtual TUN IPs, validates macOS squircle icon, and broadcasts app.update over WS', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'xingyu-v2-upd-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+
+    // Verify Clash TUN (198.18.x) and link-local (169.254.x) are excluded from pairing URLs
+    const filtered = selectReachableLanIps({
+      Clash: [{ family: 'IPv4', internal: false, address: '198.18.0.1' }],
+      LinkLocal: [{ family: 'IPv4', internal: false, address: '169.254.12.34' }],
+      Eth: [{ family: 'IPv4', internal: false, address: '192.168.1.11' }],
+      ZeroTier: [{ family: 'IPv4', internal: false, address: '10.126.219.87' }],
+      Loop: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+    })
+    expect(filtered).toEqual(['10.126.219.87', '192.168.1.11'])
+
+    // Verify macOS squircle icon is 1024x1024 RGBA (PNG IHDR color type 6)
+    const iconBytes = await readFile(fileURLToPath(new URL('./mobile-web/icon-macos.png', import.meta.url)))
+    expect(iconBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(true)
+    expect(iconBytes.readUInt32BE(16)).toBe(1024)
+    expect(iconBytes.readUInt32BE(20)).toBe(1024)
+    expect(iconBytes[25]).toBe(6)
+
+    const gateway = await createMobileGateway({
+      port: 0,
+      host: '127.0.0.1',
+      token: 'v2-push-token',
+      standaloneMode: true,
+      storePath: join(dir, 'store.json'),
+    })
+    cleanups.push(gateway.close)
+
+    const base = `http://127.0.0.1:${gateway.port}`
+    const verRes = await fetch(base + '/v1/version')
+    expect(verRes.status).toBe(200)
+    const ver = await verRes.json()
+    expect(ver.version).toBeTruthy()
+    expect(ver.buildId).toContain(ver.version)
+    expect(ver.hostPlatform).toBe(process.platform)
+
+    const connRes = await fetch(base + '/v1/connection-info', {
+      headers: { Authorization: 'Bearer v2-push-token' },
+    })
+    expect(connRes.status).toBe(200)
+    const conn = await connRes.json()
+    expect(Array.isArray(conn.desktopLanUrls)).toBe(true)
+    expect(conn.lanUrls.some(u => u.includes('198.18.'))).toBe(false)
+
+    // Connect a WS client and confirm auth.ok includes build + POST /v1/updates/notify broadcasts app.update
+    const ws = new WebSocket(`ws://127.0.0.1:${gateway.port}/v1/events`)
+    cleanups.push(() => { try { ws.close() } catch {} })
+    const received = []
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('ws_timeout')), 5000)
+      ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: 'v2-push-token' })))
+      ws.addEventListener('message', ev => {
+        const msg = JSON.parse(String(ev.data))
+        received.push(msg)
+        if (msg.type === 'auth.ok') {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      ws.addEventListener('error', err => { clearTimeout(timer); reject(err) })
+    })
+    expect(received[0].build?.buildId).toBe(ver.buildId)
+
+    const notifyRes = await fetch(base + '/v1/updates/notify', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer v2-push-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: '同步测试推送' }),
+    })
+    expect(notifyRes.status).toBe(200)
+    const notifyJson = await notifyRes.json()
+    expect(notifyJson.ok).toBe(true)
+    expect(notifyJson.notifiedPeers).toBe(1)
+
+    await vi.waitFor(() => {
+      const pushEvent = received.find(e => e.type === 'app.update')
+      expect(pushEvent).toBeTruthy()
+      expect(pushEvent.data.message).toBe('同步测试推送')
+      expect(pushEvent.data.reloadRequired).toBe(true)
+    })
   })
 })

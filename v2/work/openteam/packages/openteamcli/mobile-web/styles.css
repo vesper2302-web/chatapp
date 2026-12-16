@@ -378,6 +378,51 @@ html, body {
   cursor: pointer;
 }
 
+/* Host push-update banner */
+.update-banner {
+  position: relative;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: linear-gradient(135deg, rgba(155, 140, 245, 0.18), rgba(126, 142, 242, 0.14));
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  border-bottom: 1px solid rgba(155, 140, 245, 0.28);
+}
+
+.update-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.update-action {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #a792f8, #8369e2);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.update-close {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
 /* Timeline */
 .timeline {
   position: relative;

@@ -87,6 +87,15 @@
       <button id="btnNoticeAction" class="notice-action hidden" type="button"></button>
     </div>
 
+    <!-- Real-time Host Push Update Banner -->
+    <div id="updateBanner" class="update-banner hidden" role="status">
+      <span id="updateText">✦ 星语有新版本，点击同步最新界面</span>
+      <div class="update-actions">
+        <button id="btnApplyUpdate" class="update-action" type="button">立即同步</button>
+        <button id="btnDismissUpdate" class="update-close" type="button" aria-label="稍后">×</button>
+      </div>
+    </div>
+
     <!-- Main Timeline -->
     <main id="timeline" class="timeline" aria-live="polite">
       <div id="loadOlderWrap" class="load-older-wrap hidden">

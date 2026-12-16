@@ -25,6 +25,9 @@
     ws: null,
     eventCursor: 0,
     status: {},
+    build: null,
+    buildId: '',
+    platformInfo: null,
   };
 
   const $ = id => document.getElementById(id);
@@ -122,16 +125,63 @@
   function updateStatusUI() {
     const dot = $('connDot');
     const txt = $('connText');
+    const hostTag = state.build?.hostPlatform === 'win32'
+      ? `Win 主机`
+      : (state.build?.hostPlatform === 'darwin' ? 'Mac 主机' : '主机');
+    const verTag = state.build?.version ? ` · v${state.build.version}` : '';
     if (state.status.standaloneMode) {
       dot.className = 'dot ok';
-      txt.textContent = state.status.localCliReady ? '本地 CLI · 在线' : '独立模式 · 在线';
+      txt.textContent = state.status.localCliReady ? `${hostTag} · 在线${verTag}` : `${hostTag} · 独立在线${verTag}`;
     } else if (state.status.extensionConnected) {
       dot.className = 'dot ok';
-      txt.textContent = 'Edge 扩展 · 已连接';
+      txt.textContent = `${hostTag} · 扩展在线${verTag}`;
     } else {
       dot.className = 'dot err';
       txt.textContent = '未连接网关';
     }
+  }
+
+  function showUpdateBanner(build) {
+    const banner = $('updateBanner');
+    if (!banner || !build) return;
+    const ver = build.version ? `v${build.version}` : '新版本';
+    const commit = build.commit ? ` (${build.commit})` : '';
+    const msg = build.message ? ` — ${build.message}` : '';
+    $('updateBannerText').textContent = `✦ 主机已推送 ${ver}${commit}${msg}`;
+    banner.classList.remove('hidden');
+    if (window.xingyuDesktop?.syncClientUpdate) {
+      $('btnSyncShell')?.classList.remove('hidden');
+    }
+  }
+
+  async function syncAndReloadUI() {
+    try {
+      if (window.caches && typeof window.caches.keys === 'function') {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map(k => window.caches.delete(k)));
+      }
+    } catch {}
+    if (window.xingyuDesktop?.reloadApp) {
+      await window.xingyuDesktop.reloadApp();
+      return;
+    }
+    const u = new URL(window.location.href);
+    u.searchParams.set('_sync', String(Date.now()));
+    window.location.replace(u.toString());
+  }
+
+  function renderUpdateStatusBox(extra = '') {
+    const box = $('updateStatusBox');
+    if (!box) return;
+    const b = state.build || {};
+    const hostLabel = b.hostName ? `${b.hostName} (${b.hostPlatform === 'win32' ? 'Windows' : (b.hostPlatform || 'Host')})` : location.host;
+    const lines = [
+      `当前主机：${hostLabel}`,
+      `主机版本：v${b.version || '2.1.0'} · 提交 ${b.commit || 'local'}`,
+      `说明：${b.notes || '多端实时同步已就绪'}`,
+    ];
+    if (extra) lines.push('', extra);
+    box.textContent = lines.join('\n');
   }
 
   function renderDetect() {
@@ -387,7 +437,25 @@
       let ev;
       try { ev = JSON.parse(data); } catch { return; }
       if (ev.type === 'auth.ok') {
+        if (ev.build?.buildId) {
+          if (state.buildId && state.buildId !== ev.build.buildId) {
+            showUpdateBanner(ev.build);
+          }
+          state.build = ev.build;
+          state.buildId = ev.build.buildId;
+          updateStatusUI();
+        }
         ws.send(JSON.stringify({ type: 'subscribe', chatId: state.chatId, afterEventId: state.eventCursor }));
+        return;
+      }
+      if (ev.type === 'app.update') {
+        if (ev.data) {
+          state.build = { ...(state.build || {}), ...ev.data };
+          if (ev.data.buildId) state.buildId = ev.data.buildId;
+          updateStatusUI();
+          showUpdateBanner(ev.data);
+          showToast('收到主机推送更新，点击顶部「立即同步刷新」即可同步', 4500);
+        }
         return;
       }
       if (ev.eventId) state.eventCursor = Math.max(state.eventCursor, ev.eventId);
@@ -521,6 +589,12 @@
       return;
     }
     try {
+      const ver = await fetch('/v1/version').then(r => r.ok ? r.json() : null).catch(() => null);
+      if (ver?.buildId) {
+        if (state.buildId && state.buildId !== ver.buildId) showUpdateBanner(ver);
+        state.build = ver;
+        state.buildId = ver.buildId;
+      }
       state.status = await api('/v1/status');
       updateStatusUI();
       state.detected = await api('/v1/backends/detect');
@@ -758,13 +832,20 @@
   $('btnMobilePair').addEventListener('click', async () => {
     try {
       const info = await api('/v1/connection-info');
-      const links = [...(info.lanUrls || []), info.localUrl].filter(Boolean);
-      $('pairLinks').innerHTML = links.map(url => `
+      const mobileLinks = [...(info.lanUrls || []), info.localUrl].filter(Boolean);
+      const desktopLinks = [...(info.desktopLanUrls || [])].filter(Boolean);
+      const renderRows = links => links.map(url => `
         <div class="pair-row">
           <code>${escapeHtml(url)}</code>
           <button type="button" class="pill-btn small active" data-copy-link="${escapeHtml(url)}">复制</button>
         </div>
       `).join('');
+      $('pairLinks').innerHTML =
+        `<div class="pair-section-label">📱 手机端（iPhone / Android / Safari）</div>` +
+        renderRows(mobileLinks) +
+        (desktopLinks.length
+          ? `<div class="pair-section-label">💻 Mac 客户端远程连接地址（填入「主机切换」）</div>` + renderRows(desktopLinks)
+          : '');
       $('pairDialog').showModal();
     } catch (err) {
       showToast('获取配对链接失败：' + err.message);
@@ -774,9 +855,71 @@
     const btn = e.target.closest('[data-copy-link]');
     if (!btn) return;
     await navigator.clipboard?.writeText(btn.dataset.copyLink);
-    showToast('已复制手机连接链接');
+    showToast('已复制连接链接');
   });
   $('btnClosePair').addEventListener('click', () => $('pairDialog').close());
+
+  // Push update & sync controls
+  $('btnSyncReload')?.addEventListener('click', () => void syncAndReloadUI());
+  $('btnDismissUpdate')?.addEventListener('click', () => $('updateBanner')?.classList.add('hidden'));
+  async function triggerShellSync() {
+    if (!window.xingyuDesktop?.syncClientUpdate) return;
+    showToast('正在同步本机客户端壳与图标…', 4000);
+    const res = await window.xingyuDesktop.syncClientUpdate();
+    if (res?.ok) showToast(res.message || '客户端已同步更新', 3500);
+    else showToast(res?.error || '客户端同步未完成，请稍后重试', 4000);
+  }
+  $('btnSyncShell')?.addEventListener('click', () => void triggerShellSync());
+  $('btnModalSyncShell')?.addEventListener('click', () => void triggerShellSync());
+  $('btnHostSettings')?.addEventListener('click', () => {
+    void window.xingyuDesktop?.openHostSettings?.();
+  });
+  $('btnUpdateSync')?.addEventListener('click', () => {
+    renderUpdateStatusBox();
+    $('updateDialog').showModal();
+  });
+  $('btnCloseUpdate')?.addEventListener('click', () => $('updateDialog').close());
+  $('btnCheckUpdates')?.addEventListener('click', async () => {
+    renderUpdateStatusBox('正在检查 GitHub 远端更新…');
+    try {
+      const res = await api('/v1/updates/check', { method: 'POST', body: '{}' });
+      if (!res.ok) {
+        renderUpdateStatusBox(`检查失败：${res.error || '请检查网络连接'}`);
+        return;
+      }
+      if (res.hasUpdate) {
+        renderUpdateStatusBox(`发现 ${res.behindCount} 个新提交！\n远端：${res.remoteCommit} — ${res.latestMessage}\n点击「主机拉取并推送全部设备」即可同步更新。`);
+      } else {
+        renderUpdateStatusBox(`主机代码已是最新 (${res.currentCommit})。\n如需让在线的 Mac/手机重新加载最新资源，可点击「仅推送刷新到 Mac / 手机」。`);
+      }
+    } catch (err) {
+      renderUpdateStatusBox(`检查失败：${err.message}`);
+    }
+  });
+  $('btnApplyHostUpdate')?.addEventListener('click', async () => {
+    renderUpdateStatusBox('主机正在拉取最新代码并广播通知 Mac / 手机…');
+    try {
+      const res = await api('/v1/updates/apply', { method: 'POST', body: '{}' });
+      state.build = res.build || state.build;
+      if (res.build?.buildId) state.buildId = res.build.buildId;
+      updateStatusUI();
+      renderUpdateStatusBox(
+        `已完成同步！\n主机当前版本：v${res.build?.version} (${res.build?.commit})\n已实时推送给 ${res.notifiedPeers ?? 0} 台在线设备（Mac / 手机）。`
+      );
+      showToast(`已推送更新给 ${res.notifiedPeers ?? 0} 台在线设备`, 3500);
+    } catch (err) {
+      renderUpdateStatusBox(`拉取失败：${err.message}`);
+    }
+  });
+  $('btnNotifyClients')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/v1/updates/notify', { method: 'POST', body: JSON.stringify({ message: '主机已推送最新同步通知' }) });
+      renderUpdateStatusBox(`已向 ${res.notifiedPeers ?? 0} 台在线客户端（Mac / iPhone / Android）推送更新横幅！`);
+      showToast(`已推送更新通知给 ${res.notifiedPeers ?? 0} 台设备`);
+    } catch (err) {
+      renderUpdateStatusBox(`推送失败：${err.message}`);
+    }
+  });
 
   $('btnNewGroup').addEventListener('click', () => $('newGroupDialog').showModal());
   $('btnCloseNewGroup').addEventListener('click', () => $('newGroupDialog').close());
@@ -804,7 +947,12 @@
 
   if (window.xingyuDesktop?.getPlatform) {
     window.xingyuDesktop.getPlatform().then(info => {
+      state.platformInfo = info;
       if (info?.platform === 'darwin') document.body.classList.add('platform-darwin');
+      $('btnHostSettings')?.classList.remove('hidden');
+      if (window.xingyuDesktop?.syncClientUpdate) {
+        $('btnModalSyncShell')?.classList.remove('hidden');
+      }
     }).catch(() => {});
   }
 

@@ -1,7 +1,7 @@
 'use strict'
-const { app, BrowserWindow, Menu, Tray, shell, nativeImage, ipcMain } = require('electron')
+const { app, BrowserWindow, Menu, Tray, shell, nativeImage, ipcMain, dialog } = require('electron')
 const { spawn } = require('node:child_process')
-const { existsSync, readdirSync, readFileSync } = require('node:fs')
+const { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
@@ -9,9 +9,53 @@ const http = require('node:http')
 const GATEWAY_PORT = Number(process.env.XINGYU_PORT || 19310)
 const GATEWAY_HOST = process.env.XINGYU_HOST || '0.0.0.0'
 const TOKEN_PATH = path.join(homedir(), '.openteam-mobile-token')
+const CONFIG_PATH = path.join(homedir(), '.xingyu-desktop-config.json')
 const GATEWAY_ENTRY = path.resolve(__dirname, '../work/openteam/packages/openteamcli/openteam-mobile-gateway.mjs')
+const ICON_MACOS = path.resolve(__dirname, '../work/openteam/packages/openteamcli/mobile-web/icon-macos.png')
 const ICON_512 = path.resolve(__dirname, '../work/openteam/packages/openteamcli/mobile-web/icon-512.png')
 const ICON_192 = path.resolve(__dirname, '../work/openteam/packages/openteamcli/mobile-web/icon-192.png')
+const CONNECT_HTML = path.resolve(__dirname, 'connect.html')
+const UPDATE_MAC_SCRIPT = path.resolve(__dirname, '../Update-Mac-Client.command')
+const UPDATE_WIN_SCRIPT = path.resolve(__dirname, '../Update-Xingyu-v2.cmd')
+
+function readHostConfig() {
+  const envRemote = (process.env.XINGYU_REMOTE_URL || '').trim()
+  if (envRemote) {
+    return { mode: 'remote', remoteUrl: envRemote }
+  }
+  try {
+    if (existsSync(CONFIG_PATH)) {
+      const parsed = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'))
+      if (parsed && typeof parsed === 'object') {
+        const mode = parsed.mode === 'remote' ? 'remote' : 'local'
+        const remoteUrl = typeof parsed.remoteUrl === 'string' ? parsed.remoteUrl.trim() : ''
+        return { mode, remoteUrl }
+      }
+    }
+  } catch {
+    // ignore malformed config
+  }
+  return { mode: 'local', remoteUrl: '' }
+}
+
+function saveHostConfig(next) {
+  const normalized = {
+    mode: next?.mode === 'remote' ? 'remote' : 'local',
+    remoteUrl: typeof next?.remoteUrl === 'string' ? next.remoteUrl.trim() : '',
+    updatedAt: Date.now(),
+  }
+  mkdirSync(path.dirname(CONFIG_PATH), { recursive: true })
+  writeFileSync(CONFIG_PATH, JSON.stringify(normalized, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
+  return normalized
+}
+
+function normalizeDesktopTargetUrl(rawUrl) {
+  const u = new URL(rawUrl.trim())
+  if (!['http:', 'https:'].includes(u.protocol)) throw new Error('仅支持 http:// 或 https:// 地址')
+  const hash = u.hash || ''
+  const origin = u.origin
+  return `${origin}/desktop/${hash}`
+}
 
 function buildDesktopEnv() {
   if (process.platform === 'win32') return { ...process.env }
@@ -37,9 +81,7 @@ function buildDesktopEnv() {
       const latest = readdirSync(nvmDir).filter(d => d.startsWith('v')).sort().reverse()[0]
       if (latest) extra.unshift(path.join(nvmDir, latest, 'bin'))
     }
-  } catch {
-    // ignore nvm scan errors
-  }
+  } catch {}
   const merged = [...current]
   for (const dir of extra) {
     if (!merged.includes(dir) && existsSync(dir)) merged.push(dir)
@@ -84,7 +126,7 @@ function checkGatewayHealth() {
   })
 }
 
-async function ensureGatewayRunning() {
+async function ensureLocalGatewayRunning() {
   if (await checkGatewayHealth()) return
   const env = buildDesktopEnv()
   const nodeBin = resolveNodeBin(env)
@@ -100,18 +142,76 @@ async function ensureGatewayRunning() {
   }
 }
 
-function buildDesktopUrl() {
+function buildTargetUrl(cfg = readHostConfig()) {
+  if (cfg.mode === 'remote' && cfg.remoteUrl) {
+    try {
+      return normalizeDesktopTargetUrl(cfg.remoteUrl)
+    } catch {
+      return null
+    }
+  }
   const token = readToken()
   return `http://127.0.0.1:${GATEWAY_PORT}/desktop/${token ? `#token=${encodeURIComponent(token)}` : ''}`
 }
 
+async function loadConfiguredDestination() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const cfg = readHostConfig()
+  if (cfg.mode === 'local') {
+    await ensureLocalGatewayRunning()
+  }
+  const target = buildTargetUrl(cfg)
+  if (!target) {
+    await mainWindow.loadFile(CONNECT_HTML)
+    return
+  }
+  try {
+    await mainWindow.loadURL(target)
+  } catch {
+    await mainWindow.loadFile(CONNECT_HTML)
+  }
+}
+
+function openConnectScreen() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.show()
+  mainWindow.focus()
+  void mainWindow.loadFile(CONNECT_HTML)
+}
+
+function triggerClientUpdate() {
+  if (process.platform === 'darwin' && existsSync(UPDATE_MAC_SCRIPT)) {
+    const env = buildDesktopEnv()
+    const child = spawn('/bin/bash', [UPDATE_MAC_SCRIPT, '--relaunch'], {
+      env,
+      detached: true,
+      stdio: 'ignore',
+    })
+    child.unref()
+    isQuitting = true
+    setTimeout(() => app.quit(), 400)
+    return { ok: true, message: '正在后台同步 Mac 客户端并重启…' }
+  }
+  if (process.platform === 'win32' && existsSync(UPDATE_WIN_SCRIPT)) {
+    shell.openPath(UPDATE_WIN_SCRIPT)
+    return { ok: true, message: '已打开 Windows 更新脚本。' }
+  }
+  return { ok: false, message: '未找到本地客户端更新脚本。' }
+}
+
 function setupAppMenu() {
-  if (process.platform !== 'darwin') return
+  const isMac = process.platform === 'darwin'
   const template = [
-    {
+    ...(isMac ? [{
       label: '星语',
       submenu: [
         { role: 'about', label: '关于星语' },
+        { type: 'separator' },
+        { label: '主机连接设置…', accelerator: 'Command+,', click: () => openConnectScreen() },
+        { label: '同步客户端更新…', click: () => {
+          const res = triggerClientUpdate()
+          if (!res.ok) dialog.showMessageBox({ message: res.message })
+        }},
         { type: 'separator' },
         { role: 'hide', label: '隐藏星语' },
         { role: 'hideOthers', label: '隐藏其他' },
@@ -119,7 +219,7 @@ function setupAppMenu() {
         { type: 'separator' },
         { label: '退出星语', accelerator: 'Command+Q', click: () => { isQuitting = true; app.quit() } },
       ],
-    },
+    }] : []),
     {
       label: '编辑',
       submenu: [
@@ -130,6 +230,15 @@ function setupAppMenu() {
         { role: 'copy', label: '复制' },
         { role: 'paste', label: '粘贴' },
         { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { label: '刷新同步', accelerator: 'CmdOrCtrl+R', click: () => void loadConfiguredDestination() },
+        { label: '主机连接设置…', accelerator: isMac ? 'Command+Shift+H' : 'Ctrl+,', click: () => openConnectScreen() },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '切换全屏' },
       ],
     },
     {
@@ -149,12 +258,12 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 820,
-    minWidth: 900,
+    minWidth: 920,
     minHeight: 620,
-    title: '星语桌面端 · Xingyu v2',
+    title: '星语 · Xingyu v2',
     backgroundColor: '#f3f3f7',
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
-    ...(isMac ? { trafficLightPosition: { x: 14, y: 12 } } : {}),
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -164,7 +273,13 @@ function createWindow() {
   })
 
   if (!isMac) mainWindow.setMenuBarVisibility(false)
-  mainWindow.loadURL(buildDesktopUrl())
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL) => {
+    if (errorCode === -3) return // ABORTED
+    if (validatedURL && validatedURL.startsWith('http')) {
+      void mainWindow.loadFile(CONNECT_HTML)
+    }
+  })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
@@ -181,14 +296,17 @@ function createWindow() {
 
 function createTray() {
   const iconSize = process.platform === 'darwin' ? 18 : 20
-  const icon = existsSync(ICON_192)
-    ? nativeImage.createFromPath(ICON_192).resize({ width: iconSize, height: iconSize })
+  const traySrc = existsSync(ICON_MACOS) ? ICON_MACOS : ICON_192
+  const icon = existsSync(traySrc)
+    ? nativeImage.createFromPath(traySrc).resize({ width: iconSize, height: iconSize })
     : nativeImage.createEmpty()
   tray = new Tray(icon)
-  tray.setToolTip('星语桌面端 · GPT / Gemini / DeepSeek')
+  tray.setToolTip('星语 · GPT / Gemini / DeepSeek / DSH')
   const menu = Menu.buildFromTemplate([
     { label: '显示星语桌面端', click: () => { mainWindow?.show(); mainWindow?.focus() } },
-    { label: '在浏览器打开手机端预览', click: () => shell.openExternal(buildDesktopUrl().replace('/desktop/', '/')) },
+    { label: '刷新同步', click: () => void loadConfiguredDestination() },
+    { label: '主机连接设置…', click: () => openConnectScreen() },
+    { label: '同步客户端更新…', click: () => triggerClientUpdate() },
     { type: 'separator' },
     { label: '退出星语', click: () => { isQuitting = true; app.quit() } },
   ])
@@ -196,21 +314,41 @@ function createTray() {
   tray.on('double-click', () => { mainWindow?.show(); mainWindow?.focus() })
 }
 
-ipcMain.handle('xingyu:platform', () => ({ platform: process.platform, version: app.getVersion(), port: GATEWAY_PORT }))
+ipcMain.handle('xingyu:platform', () => {
+  const cfg = readHostConfig()
+  return { platform: process.platform, version: app.getVersion(), port: GATEWAY_PORT, mode: cfg.mode, remoteUrl: cfg.remoteUrl }
+})
+ipcMain.handle('xingyu:getHostConfig', () => readHostConfig())
+ipcMain.handle('xingyu:setHostConfig', async (_event, next) => {
+  if (next?.mode === 'remote') {
+    normalizeDesktopTargetUrl(next.remoteUrl || '')
+  }
+  const saved = saveHostConfig(next)
+  await loadConfiguredDestination()
+  return saved
+})
+ipcMain.handle('xingyu:openHostSettings', () => { openConnectScreen(); return true })
+ipcMain.handle('xingyu:syncClientUpdate', () => triggerClientUpdate())
+ipcMain.handle('xingyu:reloadApp', async () => { await loadConfiguredDestination(); return true })
 
 app.setName('星语')
 
 app.whenReady().then(async () => {
-  if (process.platform === 'darwin' && app.dock && existsSync(ICON_512)) {
-    try { app.dock.setIcon(nativeImage.createFromPath(ICON_512)) } catch {}
+  const dockIconPath = existsSync(ICON_MACOS) ? ICON_MACOS : ICON_512
+  if (process.platform === 'darwin' && app.dock && existsSync(dockIconPath)) {
+    try { app.dock.setIcon(nativeImage.createFromPath(dockIconPath)) } catch {}
   }
   setupAppMenu()
-  await ensureGatewayRunning()
   createWindow()
   createTray()
+  await loadConfiguredDestination()
   app.on('activate', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) createWindow()
-    else mainWindow.show()
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow()
+      void loadConfiguredDestination()
+    } else {
+      mainWindow.show()
+    }
   })
 })
 

@@ -1,19 +1,99 @@
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
-import { homedir, networkInterfaces } from 'node:os'
+import { homedir, hostname, networkInterfaces } from 'node:os'
 import { extname, resolve, relative, isAbsolute } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { DEFAULT_PORT, DEFAULT_TOKEN_PATH, MAX_CONTROL_BYTES, readOrCreateToken, readWebSocketFrames, writeWebSocketFrame } from './openteam-daemon.mjs'
 import { createMobileVoice } from './mobile-voice.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
 import { detectLocalClis, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
 
+const execFileAsync = promisify(execFile)
 const ATTACHMENT_CHUNK_BYTES = 8 * 1024 * 1024
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 const UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 const DOWNLOAD_TYPES = new Set([...UPLOAD_TYPES, 'image/avif'])
+
+export function selectReachableLanIps(ifaces = networkInterfaces()) {
+  const ips = Object.values(ifaces)
+    .flat()
+    .filter(item => item && item.family === 'IPv4' && !item.internal)
+    .map(item => item.address)
+    .filter(ip => !ip.startsWith('169.254.') && !ip.startsWith('198.18.') && !ip.startsWith('198.19.'))
+  const unique = [...new Set(ips)]
+  const rank = ip => {
+    if (ip.startsWith('10.')) return 0 // ZeroTier / private corporate LAN (often cross-network reachable)
+    if (ip.startsWith('100.')) return 1 // Tailscale CGNAT
+    if (ip.startsWith('192.168.')) return 2 // Home / Office LAN
+    if (ip.startsWith('172.')) return 3
+    return 4
+  }
+  return unique.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+}
+
+function readGitShortCommit(cwd) {
+  try {
+    let gitPath = resolve(cwd, '.git')
+    if (!existsSync(gitPath)) return 'local'
+    if (statSync(gitPath).isFile()) {
+      const pointer = readFileSync(gitPath, 'utf8').trim()
+      const match = pointer.match(/^gitdir:\s*(.+)$/i)
+      if (!match) return 'local'
+      gitPath = resolve(cwd, match[1].trim())
+    }
+    const head = readFileSync(resolve(gitPath, 'HEAD'), 'utf8').trim()
+    if (/^[0-9a-f]{7,40}$/i.test(head)) return head.slice(0, 7)
+    const refMatch = head.match(/^ref:\s*(.+)$/)
+    if (!refMatch) return 'local'
+    const refName = refMatch[1].trim()
+    const commonDirFile = resolve(gitPath, 'commondir')
+    const commonDir = existsSync(commonDirFile)
+      ? resolve(gitPath, readFileSync(commonDirFile, 'utf8').trim())
+      : gitPath
+    for (const base of [gitPath, commonDir]) {
+      const refPath = resolve(base, refName)
+      if (existsSync(refPath)) {
+        const sha = readFileSync(refPath, 'utf8').trim()
+        if (/^[0-9a-f]{7,40}$/i.test(sha)) return sha.slice(0, 7)
+      }
+    }
+    const packedPath = resolve(commonDir, 'packed-refs')
+    if (existsSync(packedPath)) {
+      for (const line of readFileSync(packedPath, 'utf8').split(/\r?\n/)) {
+        if (!line || line.startsWith('#') || line.startsWith('^')) continue
+        const [sha, ref] = line.trim().split(/\s+/)
+        if (ref === refName && /^[0-9a-f]{7,40}$/i.test(sha)) return sha.slice(0, 7)
+      }
+    }
+    return 'local'
+  } catch {
+    return 'local'
+  }
+}
+
+function loadBuildInfo({ versionFile, repoRoot, startedAt, pushSeq = 0 }) {
+  let meta = { version: '2.1.0', notes: '' }
+  try {
+    const parsed = JSON.parse(readFileSync(versionFile, 'utf8'))
+    if (parsed && typeof parsed === 'object') meta = { ...meta, ...parsed }
+  } catch {}
+  const commit = readGitShortCommit(repoRoot)
+  const suffix = pushSeq > 0 ? `.r${pushSeq}` : ''
+  return {
+    version: String(meta.version || '2.1.0'),
+    commit,
+    buildId: `${meta.version || '2.1.0'}+${commit}${suffix}`,
+    notes: String(meta.notes || ''),
+    hostName: hostname(),
+    hostPlatform: process.platform,
+    startedAt,
+  }
+}
 
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -127,6 +207,11 @@ export async function createMobileGateway(options = {}) {
   const daemonUrl = `http://127.0.0.1:${options.daemonPort ?? Number(process.env.OPENTEAM_DAEMON_PORT || DEFAULT_PORT)}`
   const root = resolve(options.staticRoot ?? fileURLToPath(new URL('./mobile-web/', import.meta.url)))
   const desktopRoot = resolve(options.desktopRoot ?? fileURLToPath(new URL('../../../../desktop-app/renderer/', import.meta.url)))
+  const versionFile = resolve(options.versionFile ?? fileURLToPath(new URL('../../../../version.json', import.meta.url)))
+  const repoRoot = resolve(options.repoRoot ?? fileURLToPath(new URL('../../../../../', import.meta.url)))
+  const startedAt = new Date().toISOString()
+  let pushSeq = 0
+  let buildInfo = loadBuildInfo({ versionFile, repoRoot, startedAt, pushSeq })
   const standalonePolicy = options.standaloneMode ?? false // false | true | 'auto'
   const localStore = createLocalChatStore({
     storePath: options.storePath,
@@ -187,6 +272,27 @@ export async function createMobileGateway(options = {}) {
     let clients = 0
     for (const peer of peers) if (peer.chatId === chatId) { peer.send(event); clients++ }
     if (type === 'message.created' || type === 'message.updated') monitor.pushed(data, clients)
+  }
+
+  function broadcastGlobal(type, data) {
+    const event = { eventId: ++cursor, type, data }
+    let notifiedPeers = 0
+    for (const peer of peers) {
+      if (peer.authenticated) {
+        peer.send(event)
+        notifiedPeers++
+      }
+    }
+    return { eventId: event.eventId, notifiedPeers }
+  }
+
+  async function runGit(args, timeout = 20_000) {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd: repoRoot,
+      timeout,
+      windowsHide: true,
+    })
+    return String(stdout || '').trim()
   }
 
   function updateView(chat, store) {
@@ -361,6 +467,7 @@ export async function createMobileGateway(options = {}) {
       const method = request.method
       if (!url.pathname.startsWith('/v1/')) return await serveStatic(url, request, response)
       if (method === 'GET' && url.pathname === '/v1/health') return json(response, 200, { ok: true })
+      if (method === 'GET' && url.pathname === '/v1/version') return json(response, 200, buildInfo)
       if (!authorized(request.headers.authorization, `Bearer ${token}`)) throw apiError(401, 'unauthorized')
       if (method === 'GET' && url.pathname === '/v1/status') {
         const status = standalonePolicy === true ? undefined : await daemon('/status').catch(() => undefined)
@@ -399,17 +506,84 @@ export async function createMobileGateway(options = {}) {
       }
       if (method === 'GET' && url.pathname === '/v1/connection-info') {
         const actualPort = server.address()?.port ?? port
-        const lanIps = Object.values(networkInterfaces())
-          .flat()
-          .filter(item => item && item.family === 'IPv4' && !item.internal)
-          .map(item => item.address)
+        const lanIps = selectReachableLanIps()
         const encodedToken = encodeURIComponent(token)
         return json(response, 200, {
           port: actualPort,
+          hostName: buildInfo.hostName,
+          hostPlatform: buildInfo.hostPlatform,
+          build: buildInfo,
           localUrl: `http://127.0.0.1:${actualPort}/#token=${encodedToken}`,
           desktopUrl: `http://127.0.0.1:${actualPort}/desktop/#token=${encodedToken}`,
           lanUrls: lanIps.map(ip => `http://${ip}:${actualPort}/#token=${encodedToken}`),
+          desktopLanUrls: lanIps.map(ip => `http://${ip}:${actualPort}/desktop/#token=${encodedToken}`),
         })
+      }
+      if (method === 'POST' && url.pathname === '/v1/updates/check') {
+        try {
+          await runGit(['fetch', 'origin', 'main'], 20_000)
+          const currentCommit = await runGit(['rev-parse', '--short', 'HEAD'], 5_000)
+          const remoteCommit = await runGit(['rev-parse', '--short', 'origin/main'], 5_000)
+          const behindCount = Number(await runGit(['rev-list', '--count', 'HEAD..origin/main'], 5_000)) || 0
+          const latestMessage = await runGit(['log', '-1', '--pretty=%s', 'origin/main'], 5_000)
+          return json(response, 200, {
+            ok: true,
+            hasUpdate: behindCount > 0,
+            behindCount,
+            currentCommit,
+            remoteCommit,
+            latestMessage,
+            build: buildInfo,
+          })
+        } catch (error) {
+          return json(response, 200, {
+            ok: false,
+            hasUpdate: false,
+            error: error?.message || '无法连接 Git 远端仓库',
+            build: buildInfo,
+          })
+        }
+      }
+      if (method === 'POST' && url.pathname === '/v1/updates/notify') {
+        const body = await jsonBody(request, true)
+        pushSeq += 1
+        buildInfo = loadBuildInfo({ versionFile, repoRoot, startedAt, pushSeq })
+        const message = typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim().slice(0, 140)
+          : (buildInfo.notes || '主机已推送最新界面与功能更新')
+        const { notifiedPeers } = broadcastGlobal('app.update', {
+          ...buildInfo,
+          message,
+          reloadRequired: true,
+          pushedAt: new Date().toISOString(),
+        })
+        return json(response, 200, { ok: true, notifiedPeers, build: buildInfo })
+      }
+      if (method === 'POST' && url.pathname === '/v1/updates/apply') {
+        const body = await jsonBody(request, true)
+        const previousCommit = buildInfo.commit
+        try {
+          await runGit(['pull', '--ff-only', 'origin', 'main'], 35_000)
+          pushSeq += 1
+          buildInfo = loadBuildInfo({ versionFile, repoRoot, startedAt, pushSeq })
+          const updated = buildInfo.commit !== previousCommit
+          const message = typeof body.message === 'string' && body.message.trim()
+            ? body.message.trim().slice(0, 140)
+            : (updated ? `已同步新版本 ${buildInfo.version} (${buildInfo.commit})` : '已是最新版本，已通知各端刷新')
+          const { notifiedPeers } = broadcastGlobal('app.update', {
+            ...buildInfo,
+            updated,
+            message,
+            reloadRequired: true,
+            pushedAt: new Date().toISOString(),
+          })
+          return json(response, 200, { ok: true, updated, previousCommit, notifiedPeers, build: buildInfo })
+        } catch (error) {
+          return json(response, 500, {
+            ok: false,
+            error: { code: 'update_apply_failed', message: error?.message || 'git pull 失败，请检查工作区状态' },
+          })
+        }
       }
       const [, , resource, id, action, itemId, tail, ...extra] = url.pathname.split('/').map(decodeURIComponent)
       if (resource !== 'chats' || extra.length) throw apiError(404, 'not_found')
@@ -605,8 +779,9 @@ export async function createMobileGateway(options = {}) {
       if (!authenticated) {
         if (message?.type !== 'auth' || !authorized(message.token, token)) return socket.destroy()
         authenticated = true
+        peer.authenticated = true
         clearTimeout(authTimeout)
-        return peer.send({ type: 'auth.ok', renderReceipt: true })
+        return peer.send({ type: 'auth.ok', renderReceipt: true, build: buildInfo })
       }
       if (message?.type === 'rendered' && peer.chatId && peer.chatId === message.chatId) {
         const item = views.get(peer.chatId)?.messages.get(message.messageId)
@@ -679,7 +854,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   }
   const gateway = await createMobileGateway(options)
   const addresses = !options.host || options.host === '0.0.0.0'
-    ? Object.values(networkInterfaces()).flat().filter(address => address.family === 'IPv4' && !address.internal).map(address => address.address)
+    ? selectReachableLanIps()
     : [options.host]
   const encoded = encodeURIComponent(gateway.token)
   console.log(`[Desktop] http://127.0.0.1:${gateway.port}/desktop/#token=${encoded}`)

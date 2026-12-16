@@ -76,8 +76,12 @@
       <div class="sidebar-footer">
         <div id="cliQuickStatus" class="cli-quick-status"></div>
         <div class="footer-btns">
-          <button id="btnMobilePair" class="pill-btn subtle" type="button">📱 手机连接</button>
+          <button id="btnMobilePair" class="pill-btn subtle" type="button">📱 多端连接</button>
           <button id="btnToggleInspector" class="pill-btn active" type="button">⚙️ 接口切换</button>
+        </div>
+        <div class="footer-btns">
+          <button id="btnUpdateSync" class="pill-btn subtle small" type="button">🔄 更新与推送</button>
+          <button id="btnHostSettings" class="pill-btn subtle small hidden" type="button">🔗 主机切换</button>
         </div>
       </div>
     </aside>
@@ -95,6 +99,18 @@
           <button id="btnRefresh" class="icon-btn" type="button" title="刷新同步">↻</button>
         </div>
       </header>
+
+      <div id="updateBanner" class="update-banner hidden" role="status">
+        <div class="update-banner-left">
+          <span class="dot ok"></span>
+          <span id="updateBannerText">✦ 主机已推送新版本，点击同步最新界面</span>
+        </div>
+        <div class="update-banner-actions">
+          <button id="btnSyncReload" class="pill-btn active small" type="button">立即同步刷新</button>
+          <button id="btnSyncShell" class="pill-btn subtle small hidden" type="button">同步客户端壳</button>
+          <button id="btnDismissUpdate" class="mini-close" type="button" aria-label="稍后">×</button>
+        </div>
+      </div>
 
       <div id="timeline" class="timeline">
         <div id="emptyState" class="empty-state hidden">
@@ -177,14 +193,30 @@
     </aside>
   </div>
 
-  <!-- Mobile Pairing Modal -->
+  <!-- Mobile & Mac Pairing Modal -->
   <dialog id="pairDialog" class="modal-dialog">
     <div class="modal-head">
-      <h3>📱 iPhone / Android 手机连接</h3>
+      <h3>📱 手机与 Mac 客户端连接</h3>
       <button id="btnClosePair" class="mini-close" type="button">×</button>
     </div>
-    <p class="modal-desc">手机与电脑连在同一 Wi-Fi（或 Tailscale）下，在 iPhone 原生客户端、Android 客户端或 Safari 打开下面链接即可自动配对：</p>
+    <p class="modal-desc">所有角色与 Agent 均在当前主机运行。手机（iPhone / Android / Safari）或 Mac 客户端只需连接下面地址即可共用同一主机：</p>
     <div id="pairLinks" class="pair-links"></div>
+  </dialog>
+
+  <!-- Push Update & Sync Modal -->
+  <dialog id="updateDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>🔄 推送更新与多端同步</h3>
+      <button id="btnCloseUpdate" class="mini-close" type="button">×</button>
+    </div>
+    <p class="modal-desc">Windows 主机更新代码后，可直接向所有在线的 Mac 桌面端与手机端推送实时更新提示，各端一键同步最新界面与功能。</p>
+    <div id="updateStatusBox" class="update-status-box">正在读取主机版本信息…</div>
+    <div class="update-modal-actions">
+      <button id="btnCheckUpdates" class="pill-btn subtle" type="button">检查 GitHub 更新</button>
+      <button id="btnApplyHostUpdate" class="pill-btn active" type="button">主机拉取并推送全部设备</button>
+      <button id="btnNotifyClients" class="pill-btn subtle" type="button">仅推送刷新到 Mac / 手机</button>
+      <button id="btnModalSyncShell" class="pill-btn subtle hidden" type="button">同步本机桌面壳与图标</button>
+    </div>
   </dialog>
 
   <!-- Create Group Dialog -->

@@ -52,6 +52,7 @@
     },
     sending: false,
     stickToBottom: true,
+    buildId: '',
   };
 
   const $ = (id) => document.getElementById(id);
@@ -72,6 +73,10 @@
     noticeBanner: $('noticeBanner'),
     noticeText: $('noticeText'),
     btnNoticeAction: $('btnNoticeAction'),
+    updateBanner: $('updateBanner'),
+    updateText: $('updateText'),
+    btnApplyUpdate: $('btnApplyUpdate'),
+    btnDismissUpdate: $('btnDismissUpdate'),
     timeline: $('timeline'),
     loadOlderWrap: $('loadOlderWrap'),
     btnLoadOlder: $('btnLoadOlder'),
@@ -457,6 +462,29 @@
     $('noticeDetail').textContent = '';
     el.noticeBanner.classList.add('hidden');
   }
+
+  function showUpdateBanner(build) {
+    if (!el.updateBanner || !build) return;
+    const ver = build.version ? `v${build.version}` : '新版本';
+    const msg = build.message ? ` · ${build.message}` : '';
+    if (el.updateText) el.updateText.textContent = `✦ 主机已推送 ${ver}${msg}`;
+    el.updateBanner.classList.remove('hidden');
+  }
+
+  async function applyClientReload() {
+    try {
+      if (window.caches && typeof window.caches.keys === 'function') {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map(k => window.caches.delete(k)));
+      }
+    } catch {}
+    const u = new URL(window.location.href);
+    u.searchParams.set('_sync', String(Date.now()));
+    window.location.replace(u.toString());
+  }
+
+  if (el.btnApplyUpdate) el.btnApplyUpdate.addEventListener('click', () => void applyClientReload());
+  if (el.btnDismissUpdate) el.btnDismissUpdate.addEventListener('click', () => el.updateBanner?.classList.add('hidden'));
 
   // Ordered roles (GPT first by default, swappable)
   function getOrderedRoles() {
@@ -2160,12 +2188,25 @@
       if (frame.type === 'auth.ok') {
         state.wsAuthed = true;
         ws.renderReceipt = frame.renderReceipt === true;
+        if (frame.build?.buildId) {
+          if (state.buildId && state.buildId !== frame.build.buildId) {
+            showUpdateBanner(frame.build);
+          }
+          state.buildId = frame.build.buildId;
+        }
         ws.send(JSON.stringify({
           type: 'subscribe',
           chatId: state.chatId,
           afterEventId: state.eventCursor,
         }));
         updateConnectionUI();
+        return;
+      }
+
+      if (frame.type === 'app.update') {
+        if (frame.data?.buildId) state.buildId = frame.data.buildId;
+        showUpdateBanner(frame.data || {});
+        showToast('主机已推送新版本，点顶部「立即同步」更新', 4500);
         return;
       }
 

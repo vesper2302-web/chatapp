@@ -1,0 +1,5 @@
+{
+  "version": "2.1.0",
+  "channel": "main",
+  "notes": "Windows 主机 + Mac 远程客户端架构、Apple HIG macOS 圆角图标与 UI 适配、DSH CLI 角色与实时推送更新同步"
+}
