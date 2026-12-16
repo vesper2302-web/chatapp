@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="星语群聊" />
-  <title>星语群聊 · GPT / Gemini / DeepSeek</title>
+  <title>星语群聊 · GPT / Gemini / DeepSeek / DSH</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -104,9 +104,11 @@
           <span class="orbit-node gemini"><img src="/avatar-gemini.png" alt="Gemini" class="avatar-img" /></span>
           <span class="orbit-star">✦</span>
           <span class="orbit-node deepseek"><img src="/avatar-deepseek.svg" alt="DeepSeek" class="avatar-img" /></span>
+          <span class="orbit-star">✦</span>
+          <span class="orbit-node dsh"><img src="/avatar-dsh.svg" alt="DSH" class="avatar-img" /></span>
         </div>
         <h2>今晚想和伙伴们聊点什么？</h2>
-        <p>支持 GPT、Gemini、DeepSeek 本地 CLI / 网页接口 / HTTP API 自由切换。点输入框左侧头像可选谁回复，接力时后一位会自动读到前一位的话。</p>
+        <p>支持 GPT、Gemini、DeepSeek 与 DSH CLI（DeepSeek Harness）本地 CLI / 网页接口 / HTTP API 自由切换。点输入框左侧头像可选谁回复，接力时后一位会自动读到前一位的话。</p>
         <div class="quick-starters">
           <button class="starter-chip" type="button" data-prompt="我们来做个小测试：请你们各自随便说一个暗号词，我看看下一轮你们能不能互相认出来。">测试三方互见</button>
           <button class="starter-chip" type="button" data-prompt="我今天有点纠结晚饭吃什么，你们俩商量一下给我推荐一个吧。">日常闲聊开场</button>
@@ -231,7 +233,7 @@
           </label>
           <button id="btnSaveChatName" class="pill-btn active" type="submit">保存名称</button>
         </form>
-        <p class="sheet-hint">每个角色都可以独立切换 <strong>本地 CLI</strong>（codex / agy / ollama / lms）、<strong>网页接口</strong>（ChatGPT / Gemini / DeepSeek 网页）或 <strong>HTTP API</strong>，保存后立即生效。</p>
+        <p class="sheet-hint">每个角色都可以独立切换 <strong>本地 CLI</strong>（codex / agy / dsh / ollama / lms）、<strong>网页接口</strong>（ChatGPT / Gemini / DeepSeek 网页）或 <strong>HTTP API</strong>，保存后立即生效。</p>
         <div id="cliDetectSummary" class="cli-detect-summary"></div>
         <div id="roleSettingsList" class="role-settings-list"></div>
 

@@ -100,17 +100,20 @@ describe('v2 local CLI & multi-backend gateway', () => {
     expect(detected.status).toBe(200)
     expect(detected.data.tools).toHaveProperty('codex')
     expect(detected.data.tools).toHaveProperty('agy')
+    expect(detected.data.tools).toHaveProperty('dsh')
     expect(detected.data.tools).toHaveProperty('ollama')
     expect(detected.data.tools).toHaveProperty('lms')
 
-    // Default seeded chats include main group with GPT, Gemini, DeepSeek
+    // Default seeded chats include main group with GPT, Gemini, DeepSeek, DSH + 4 DM rooms
     const chats = await req('/v1/chats')
-    expect(chats.data.chats.length).toBeGreaterThanOrEqual(4)
+    expect(chats.data.chats.length).toBeGreaterThanOrEqual(5)
+    expect(chats.data.chats.some(c => c.id === 'chat-dm-dsh')).toBe(true)
     const mainChat = await req('/v1/chats/chat-star-main')
     const roles = mainChat.data.roles
-    expect(roles.map(r => r.site)).toEqual(['chatgpt', 'gemini', 'deepseek'])
+    expect(roles.map(r => r.site)).toEqual(['chatgpt', 'gemini', 'deepseek', 'dsh'])
 
-    const [gptRole, geminiRole, deepseekRole] = roles
+    const [gptRole, geminiRole, deepseekRole, dshRole] = roles
+    expect(dshRole).toMatchObject({ name: 'DSH', site: 'dsh', cliCommand: 'dsh', cliModel: 'headless' })
 
     // Switch GPT -> CLI (codex), Gemini -> CLI (agy), DeepSeek -> HTTP API
     const p1 = await req(`/v1/chats/chat-star-main/roles/${gptRole.id}`, 'PATCH', {
@@ -131,11 +134,11 @@ describe('v2 local CLI & multi-backend gateway', () => {
     expect(p3.status).toBe(200)
     expect(p3.data).toMatchObject({ backendMode: 'api', apiModel: 'deepseek-chat', hasApiKey: true })
 
-    // Send a sequential relay message to all 3 roles
+    // Send a sequential relay message to all 4 roles including DSH
     const sent = await req('/v1/chats/chat-star-main/messages', 'POST', {
       clientMessageId: 'turn-1',
-      text: '请三位依次打招呼',
-      targetRoleIds: [gptRole.id, geminiRole.id, deepseekRole.id],
+      text: '请四位依次打招呼',
+      targetRoleIds: [gptRole.id, geminiRole.id, deepseekRole.id, dshRole.id],
       mode: 'sequential',
     })
     expect(sent.status).toBe(202)
@@ -143,16 +146,18 @@ describe('v2 local CLI & multi-backend gateway', () => {
     await vi.waitFor(async () => {
       const hist = await req('/v1/chats/chat-star-main/messages?afterSeq=0&limit=50')
       const replies = hist.data.messages.filter(m => m.type === 'assistant' && m.status === 'received')
-      expect(replies).toHaveLength(3)
+      expect(replies).toHaveLength(4)
     })
 
-    // Verify sequential context relay: Gemini saw GPT's reply, DeepSeek saw both!
-    expect(cliCalls).toHaveLength(2)
+    // Verify sequential context relay: Gemini saw GPT's reply, DeepSeek saw Gemini, DSH saw DeepSeek!
+    expect(cliCalls).toHaveLength(3)
     expect(cliCalls[0]).toMatchObject({ provider: 'chatgpt', cliCommand: 'codex' })
     expect(cliCalls[1]).toMatchObject({ provider: 'gemini', cliCommand: 'agy' })
     expect(cliCalls[1].prompt).toContain('[CLI:chatgpt/codex] 回复收到')
     expect(apiCalls).toHaveLength(1)
     expect(apiCalls[0].prompt).toContain('[CLI:gemini/agy] 回复收到')
+    expect(cliCalls[2]).toMatchObject({ provider: 'dsh', cliCommand: 'dsh', cliModel: 'headless' })
+    expect(cliCalls[2].prompt).toContain('[API:deepseek/deepseek-chat] 深度分析完成')
 
     // Switch GPT from CLI -> Web mode dynamically and verify persisted
     const switchedToWeb = await req(`/v1/chats/chat-star-main/roles/${gptRole.id}`, 'PATCH', {

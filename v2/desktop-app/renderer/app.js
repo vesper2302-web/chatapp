@@ -47,6 +47,7 @@
 
   function siteKind(siteOrName) {
     const s = String(siteOrName || '').toLowerCase();
+    if (s === 'dsh' || s.includes('dsh') || s.includes('harness')) return 'dsh';
     if (s.includes('chatgpt') || s.includes('gpt') || s.includes('openai')) return 'gpt';
     if (s.includes('gemini') || s.includes('google')) return 'gemini';
     if (s.includes('deepseek') || s.includes('深蓝')) return 'deepseek';
@@ -58,6 +59,7 @@
     if (k === 'gpt') return '/avatar-gpt.svg';
     if (k === 'gemini') return '/avatar-gemini.svg';
     if (k === 'deepseek') return '/avatar-deepseek.svg';
+    if (k === 'dsh') return '/avatar-dsh.svg';
     return '/icon.svg';
   }
 
@@ -138,9 +140,11 @@
     const summaryItems = [
       ['codex', 'GPT·codex'],
       ['agy', 'Gemini·agy'],
-      ['gemini', 'Gemini·cli'],
+      ['dsh', 'DSH·cli'],
+      ['opencode', 'DS·opencode'],
       ['ollama', 'DS·ollama'],
       ['lms', 'DS·lms'],
+      ['gemini', 'Gemini·cli'],
       ['deepseek', 'DS·cli'],
     ];
     $('cliQuickStatus').innerHTML = summaryItems.slice(0, 4).map(([k, label]) => {
@@ -208,10 +212,11 @@
     const cliMap = {
       chatgpt: [['codex', 'codex (OpenAI 本地 CLI)'], ['custom', '自定义 CLI']],
       gemini: [['agy', 'agy (Antigravity 本地 CLI)'], ['gemini', 'gemini (Gemini CLI)'], ['custom', '自定义 CLI']],
-      deepseek: [['ollama', 'ollama (ollama run deepseek-r1)'], ['lms', 'lms (LM Studio 本地服务/CLI)'], ['deepseek', 'deepseek CLI'], ['opencode', 'opencode CLI'], ['claude', 'claude CLI'], ['custom', '自定义 CLI']],
+      deepseek: [['dsh', 'dsh (DeepSeek Harness · headless)'], ['ollama', 'ollama (ollama run deepseek-r1)'], ['lms', 'lms (LM Studio 本地服务/CLI)'], ['deepseek', 'deepseek CLI'], ['opencode', 'opencode CLI'], ['claude', 'claude CLI'], ['custom', '自定义 CLI']],
+      dsh: [['dsh', 'dsh (DeepSeek Harness · headless)'], ['custom', '自定义 CLI']],
     };
     $('roleCards').innerHTML = state.roles.map(r => {
-      const siteVal = r.site === 'gemini' || r.site === 'deepseek' ? r.site : 'chatgpt';
+      const siteVal = r.site === 'gemini' || r.site === 'deepseek' || r.site === 'dsh' ? r.site : 'chatgpt';
       const backendMode = r.backendMode || 'cli';
       const choices = cliMap[siteVal] || cliMap.chatgpt;
       const curCli = r.cliCommand || choices[0][0];
@@ -236,6 +241,7 @@
               <option value="chatgpt"${siteVal === 'chatgpt' ? ' selected' : ''}>ChatGPT (GPT)</option>
               <option value="gemini"${siteVal === 'gemini' ? ' selected' : ''}>Gemini</option>
               <option value="deepseek"${siteVal === 'deepseek' ? ' selected' : ''}>DeepSeek</option>
+              <option value="dsh"${siteVal === 'dsh' ? ' selected' : ''}>DeepSeek Harness (DSH CLI)</option>
             </select>
           </label>
           <div class="field">
@@ -260,8 +266,8 @@
               <input type="text" class="f-cli-custom" value="${escapeHtml(isPreset ? '' : curCli)}" placeholder="deepseek 或完整可执行路径" />
             </label>
             <label class="field">
-              <span>CLI 模型名（可选）</span>
-              <input type="text" class="f-cli-model" value="${escapeHtml(r.cliModel || '')}" placeholder="${siteVal === 'deepseek' ? 'deepseek-r1:latest' : '留空使用默认'}" />
+              <span>${siteVal === 'dsh' ? 'DSH Profile（默认 headless）' : 'CLI 模型名（可选）'}</span>
+              <input type="text" class="f-cli-model" value="${escapeHtml(r.cliModel || '')}" placeholder="${siteVal === 'dsh' ? 'headless' : (siteVal === 'deepseek' ? 'deepseek-r1:latest' : '留空使用默认')}" />
             </label>
             <label class="field">
               <span>自定义参数模板（可选，支持 {prompt} {model}）</span>

@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007|\r/g
 
@@ -32,14 +32,27 @@ export const PROVIDER_DEFAULTS = {
   },
   deepseek: {
     label: 'DeepSeek',
-    cliCommand: 'ollama',
-    cliModel: 'deepseek-r1:latest',
+    cliCommand: 'dsh',
+    cliModel: 'headless',
     cliOptions: [
+      { command: 'dsh', label: 'DSH CLI (DeepSeek Harness · headless)' },
       { command: 'ollama', label: 'Ollama CLI (ollama run deepseek-r1)' },
       { command: 'lms', label: 'LM Studio CLI / 本地服务 (lms)' },
       { command: 'deepseek', label: 'DeepSeek CLI (deepseek)' },
       { command: 'opencode', label: 'OpenCode CLI (opencode)' },
       { command: 'claude', label: 'Claude Code CLI (claude)' },
+      { command: 'custom', label: '自定义 CLI 命令' },
+    ],
+    apiBaseUrl: 'https://api.deepseek.com/v1',
+    apiModel: 'deepseek-chat',
+    webPlaceholder: '可粘贴 DeepSeek 网页对话链接（如 chat.deepseek.com/...），留空用默认',
+  },
+  dsh: {
+    label: 'DeepSeek Harness (DSH)',
+    cliCommand: 'dsh',
+    cliModel: 'headless',
+    cliOptions: [
+      { command: 'dsh', label: 'DSH CLI (dsh --profile headless)' },
       { command: 'custom', label: '自定义 CLI 命令' },
     ],
     apiBaseUrl: 'https://api.deepseek.com/v1',
@@ -161,7 +174,7 @@ export function detectLocalClis({ force = false } = {}) {
     return cachedDetection
   }
   const env = buildCliEnv()
-  const commands = ['codex', 'agy', 'gemini', 'ollama', 'lms', 'deepseek', 'claude', 'opencode']
+  const commands = ['codex', 'agy', 'gemini', 'dsh', 'ollama', 'lms', 'deepseek', 'claude', 'opencode']
   const tools = {}
   for (const cmd of commands) {
     const binPath = resolveCliBinary(cmd, env)
@@ -187,11 +200,18 @@ export function detectLocalClis({ force = false } = {}) {
         cli: tools.agy.available ? tools.agy : tools.gemini,
       },
       deepseek: {
-        recommendedCli: tools.deepseek.available
-          ? 'deepseek'
-          : (tools.lms.available ? 'lms' : (tools.ollama.available ? 'ollama' : (tools.opencode.available ? 'opencode' : ''))),
-        available: tools.deepseek.available || tools.ollama.available || tools.lms.available || tools.opencode.available,
-        cli: tools.deepseek.available ? tools.deepseek : (tools.lms.available ? tools.lms : tools.ollama),
+        recommendedCli: tools.dsh.available
+          ? 'dsh'
+          : (tools.deepseek.available
+              ? 'deepseek'
+              : (tools.lms.available ? 'lms' : (tools.ollama.available ? 'ollama' : (tools.opencode.available ? 'opencode' : '')))),
+        available: tools.dsh.available || tools.deepseek.available || tools.ollama.available || tools.lms.available || tools.opencode.available,
+        cli: tools.dsh.available ? tools.dsh : (tools.deepseek.available ? tools.deepseek : (tools.lms.available ? tools.lms : tools.ollama)),
+      },
+      dsh: {
+        recommendedCli: tools.dsh.available ? 'dsh' : '',
+        available: tools.dsh.available,
+        cli: tools.dsh,
       },
     },
   }
@@ -270,11 +290,13 @@ export async function runLocalCli({
 }) {
   const detected = detectLocalClis()
   const defaultCmd =
-    provider === 'gemini'
-      ? (detected.tools.agy.available ? 'agy' : 'gemini')
-      : provider === 'deepseek'
-        ? (detected.providers.deepseek.recommendedCli || 'ollama')
-        : 'codex'
+    provider === 'dsh'
+      ? 'dsh'
+      : provider === 'gemini'
+        ? (detected.tools.agy.available ? 'agy' : 'gemini')
+        : provider === 'deepseek'
+          ? (detected.providers.deepseek.recommendedCli || 'dsh')
+          : 'codex'
 
   const cmdRaw = String(cliCommand || '').trim()
   const cmdName = !cmdRaw || cmdRaw === 'auto' ? defaultCmd : cmdRaw
@@ -319,6 +341,7 @@ export async function runLocalCli({
   const isAgy = lower === 'agy' || lower.endsWith('\\agy.exe') || lower.endsWith('/agy')
   const isGeminiCli = lower === 'gemini' || lower.endsWith('\\gemini.cmd') || lower.endsWith('/gemini')
   const isCodex = lower === 'codex' || lower.endsWith('\\codex.cmd') || lower.endsWith('/codex')
+  const isDsh = lower === 'dsh' || lower.endsWith('\\dsh.cmd') || lower.endsWith('/dsh')
   const isOllama = lower === 'ollama' || lower.endsWith('\\ollama.exe') || lower.endsWith('/ollama')
   const isClaude = lower === 'claude' || lower.endsWith('\\claude.exe') || lower.endsWith('/claude')
   const isOpenCode = lower === 'opencode' || lower.endsWith('\\opencode.exe') || lower.endsWith('/opencode')
@@ -362,6 +385,10 @@ export async function runLocalCli({
     if (cliModel) args.push('-m', cliModel)
     args.push('-')
     feedStdin = true
+  } else if (isDsh) {
+    const profile = cliModel || 'headless'
+    args = ['--profile', profile, prompt]
+    feedStdin = false
   } else if (isOllama) {
     const model = cliModel || (provider === 'deepseek' ? 'deepseek-r1:latest' : 'llama3.2')
     args = ['run', model]
@@ -381,8 +408,16 @@ export async function runLocalCli({
   }
 
   const isWinScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binPath)
-  const spawnCmd = isWinScript ? 'cmd.exe' : binPath
-  const spawnArgs = isWinScript ? ['/d', '/c', binPath, ...args] : args
+  let spawnCmd = isWinScript ? 'cmd.exe' : binPath
+  let spawnArgs = isWinScript ? ['/d', '/c', binPath, ...args] : args
+  // Bypass cmd.exe for npm-installed dsh.cmd on Windows so multi-line prompts & special characters stay intact
+  if (isWinScript && isDsh) {
+    const dshBinJs = join(dirname(binPath), 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+    if (existsSync(dshBinJs)) {
+      spawnCmd = process.execPath
+      spawnArgs = [dshBinJs, ...args]
+    }
+  }
 
   return new Promise((resolvePromise, rejectPromise) => {
     let stdout = ''

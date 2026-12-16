@@ -373,7 +373,7 @@ export async function createMobileGateway(options = {}) {
             extensionConnected: false,
             browserReady: true,
             standaloneMode: true,
-            localCliReady: Boolean(detected.providers.chatgpt.available || detected.providers.gemini.available || detected.providers.deepseek.available),
+            localCliReady: Boolean(detected.providers.chatgpt.available || detected.providers.gemini.available || detected.providers.deepseek.available || detected.providers.dsh?.available),
           })
         }
         const active = details?.store.currentChatId
@@ -484,7 +484,7 @@ export async function createMobileGateway(options = {}) {
             new Set(targetRoleIds).size !== targetRoleIds.length || (mode !== undefined && mode !== 'sequential' && mode !== 'parallel') ||
             (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
             (voiceRoleIds !== undefined && (!Array.isArray(voiceRoleIds) || voiceRoleIds.length > targetRoleIds.length ||
-              !voiceRoleIds.every(roleId => targetRoleIds.includes(roleId) && view.roles.some(role => role.id === roleId && ['chatgpt', 'gemini', 'deepseek'].includes(role.site)))))) throw apiError(400, 'invalid_request')
+              !voiceRoleIds.every(roleId => targetRoleIds.includes(roleId) && view.roles.some(role => role.id === roleId && ['chatgpt', 'gemini', 'deepseek', 'dsh'].includes(role.site)))))) throw apiError(400, 'invalid_request')
         if (usingStandalone) {
           const { message } = localStore.postMessage({
             chatId: id, clientMessageId, text, targetRoleIds, replyToMessageId, mode: mode || 'sequential', images,
@@ -520,7 +520,7 @@ export async function createMobileGateway(options = {}) {
         return json(response, 201, roleView(id, created, store.settings.defaultChatSite))
       }
       if (action === 'roles' && itemId && tail === 'voice' && method === 'PUT') {
-        if (!view.roles.some(role => role.id === itemId && ['chatgpt', 'gemini', 'deepseek'].includes(role.site))) throw apiError(404, 'role_not_found')
+        if (!view.roles.some(role => role.id === itemId && ['chatgpt', 'gemini', 'deepseek', 'dsh'].includes(role.site))) throw apiError(404, 'role_not_found')
         const { mode } = await jsonBody(request)
         return json(response, 200, { voiceMode: await voice.setMode(id, itemId, mode) })
       }

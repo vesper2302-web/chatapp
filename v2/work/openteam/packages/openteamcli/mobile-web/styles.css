@@ -38,6 +38,10 @@
   --deepseek-soft: rgba(76, 134, 232, 0.12);
   --deepseek-border: rgba(76, 134, 232, 0.22);
 
+  --dsh-accent: #2cb5a0;
+  --dsh-soft: rgba(44, 181, 160, 0.12);
+  --dsh-border: rgba(44, 181, 160, 0.24);
+
   --warn: #d48826;
   --warn-soft: rgba(212, 136, 38, 0.12);
   --danger: #e05666;
@@ -86,6 +90,10 @@
   --deepseek-accent: #72b4ff;
   --deepseek-soft: rgba(114, 180, 255, 0.16);
   --deepseek-border: rgba(114, 180, 255, 0.24);
+
+  --dsh-accent: #5fe0cb;
+  --dsh-soft: rgba(95, 224, 203, 0.16);
+  --dsh-border: rgba(95, 224, 203, 0.26);
 
   --warn: #f0ae52;
   --warn-soft: rgba(240, 174, 82, 0.16);
@@ -2285,6 +2293,14 @@ html, body {
 }
 .msg-row.assistant.deepseek .bubble {
   border-color: var(--deepseek-border);
+}
+.avatar.dsh, .orbit-node.dsh {
+  background: var(--dsh-soft);
+  color: var(--dsh-accent);
+  border-color: var(--dsh-border);
+}
+.msg-row.assistant.dsh .bubble {
+  border-color: var(--dsh-border);
 }
 .role-chip .backend-tag {
   font-size: 10px;

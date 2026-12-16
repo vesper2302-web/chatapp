@@ -246,6 +246,7 @@
 
   function siteKind(siteOrName) {
     const s = String(siteOrName || '').toLowerCase();
+    if (s === 'dsh' || s.includes('dsh') || s.includes('harness')) return 'dsh';
     if (s.includes('chatgpt') || s.includes('gpt') || s.includes('openai')) return 'gpt';
     if (s.includes('gemini') || s.includes('google')) return 'gemini';
     if (s.includes('deepseek') || s.includes('深蓝')) return 'deepseek';
@@ -257,6 +258,7 @@
     if (kind === 'gpt') return '/avatar-gpt.png';
     if (kind === 'gemini') return '/avatar-gemini.png';
     if (kind === 'deepseek') return '/avatar-deepseek.svg';
+    if (kind === 'dsh') return '/avatar-dsh.svg';
     return '';
   }
 
@@ -275,6 +277,7 @@
     if (kind === 'gpt') return 'G';
     if (kind === 'gemini') return '✦';
     if (kind === 'deepseek') return 'D';
+    if (kind === 'dsh') return '>_';
     return (role.name || 'AI').slice(0, 1).toUpperCase();
   }
 
@@ -463,7 +466,8 @@
         if (k === 'gpt') return 0;
         if (k === 'gemini') return 1;
         if (k === 'deepseek') return 2;
-        return 3;
+        if (k === 'dsh') return 3;
+        return 4;
       };
       return rank(a) - rank(b);
     });
@@ -975,9 +979,11 @@
     const items = [
       { key: 'codex', label: 'GPT · codex' },
       { key: 'agy', label: 'Gemini · agy' },
+      { key: 'dsh', label: 'DSH · dsh' },
       { key: 'gemini', label: 'Gemini · gemini' },
       { key: 'ollama', label: 'DeepSeek · ollama' },
       { key: 'lms', label: 'DeepSeek · lms' },
+      { key: 'opencode', label: 'DeepSeek · opencode' },
       { key: 'deepseek', label: 'DeepSeek · cli' },
     ];
     box.innerHTML = items.map(({ key, label }) => {
@@ -1005,6 +1011,7 @@
         ['custom', '自定义 CLI 命令'],
       ],
       deepseek: [
+        ['dsh', 'dsh (DeepSeek Harness · headless)'],
         ['ollama', 'ollama (ollama run deepseek-r1)'],
         ['lms', 'lms (LM Studio 本地服务/CLI)'],
         ['deepseek', 'deepseek (DeepSeek CLI)'],
@@ -1012,11 +1019,15 @@
         ['claude', 'claude CLI'],
         ['custom', '自定义 CLI 命令'],
       ],
+      dsh: [
+        ['dsh', 'dsh (DeepSeek Harness · headless)'],
+        ['custom', '自定义 CLI 命令'],
+      ],
     };
 
     el.roleSettingsList.innerHTML = ordered.map((r) => {
       const kind = siteKind(r.site || r.name);
-      const siteVal = r.site === 'gemini' || r.site === 'deepseek' ? r.site : 'chatgpt';
+      const siteVal = r.site === 'gemini' || r.site === 'deepseek' || r.site === 'dsh' ? r.site : 'chatgpt';
       const backendMode = r.backendMode || (r.site === 'external' ? 'api' : 'web');
       const urlVal = (r.siteBinding && r.siteBinding.url) ? r.siteBinding.url : '';
       const placeholder = kind === 'gpt'
@@ -1051,6 +1062,7 @@
               <option value="chatgpt"${siteVal === 'chatgpt' ? ' selected' : ''}>ChatGPT (GPT)</option>
               <option value="gemini"${siteVal === 'gemini' ? ' selected' : ''}>Gemini</option>
               <option value="deepseek"${siteVal === 'deepseek' ? ' selected' : ''}>DeepSeek</option>
+              <option value="dsh"${siteVal === 'dsh' ? ' selected' : ''}>DeepSeek Harness (DSH CLI)</option>
             </select>
           </label>
           <div class="field">
@@ -1075,8 +1087,8 @@
               <input type="text" class="role-cli-custom" value="${escapeHtml(isPresetCli ? '' : currentCli)}" placeholder="例如 deepseek 或 C:\\path\\to\\cli.exe" />
             </label>
             <label class="field">
-              <span>CLI 模型名（可选，留空用默认）</span>
-              <input type="text" class="role-cli-model" value="${escapeHtml(r.cliModel || '')}" placeholder="${siteVal === 'deepseek' ? '例如 deepseek-r1:latest' : '留空使用 CLI 默认模型'}" />
+              <span>${siteVal === 'dsh' ? 'DSH Profile（默认 headless）' : 'CLI 模型名（可选，留空用默认）'}</span>
+              <input type="text" class="role-cli-model" value="${escapeHtml(r.cliModel || '')}" placeholder="${siteVal === 'dsh' ? 'headless' : (siteVal === 'deepseek' ? '例如 deepseek-r1:latest' : '留空使用 CLI 默认模型')}" />
             </label>
             <label class="field">
               <span>自定义参数模板（可选，支持 {prompt} {model}）</span>

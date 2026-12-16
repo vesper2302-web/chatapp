@@ -32,6 +32,8 @@
   --gemini-border: rgba(126, 142, 242, 0.28);
   --deepseek-accent: #4c86e8;
   --deepseek-border: rgba(76, 134, 232, 0.28);
+  --dsh-accent: #2cb5a0;
+  --dsh-border: rgba(44, 181, 160, 0.30);
 
   --ok: #22a876;
   --warn: #d48826;
@@ -210,10 +212,10 @@ body.platform-darwin .desktop-shell {
 
 .partner-strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
   margin: 0 14px 10px;
-  padding: 10px 8px;
+  padding: 10px 6px;
   border-radius: 18px;
   background: var(--surface-soft);
   border: 1px solid var(--border);
@@ -473,6 +475,7 @@ body.platform-darwin .desktop-shell {
 .msg-row.assistant.gpt .bubble { border-color: var(--gpt-border); border-top-left-radius: 6px; }
 .msg-row.assistant.gemini .bubble { border-color: var(--gemini-border); border-top-left-radius: 6px; }
 .msg-row.assistant.deepseek .bubble { border-color: var(--deepseek-border); border-top-left-radius: 6px; }
+.msg-row.assistant.dsh .bubble { border-color: var(--dsh-border); border-top-left-radius: 6px; }
 .msg-row.error .bubble { border-color: var(--danger); color: var(--danger); }
 
 .bubble pre {

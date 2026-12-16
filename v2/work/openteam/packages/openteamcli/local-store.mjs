@@ -3,8 +3,33 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { buildRoleTranscriptPrompt, detectLocalClis, PROVIDER_DEFAULTS, runHttpApi, runLocalCli } from './local-cli-runner.mjs'
 
-const ALLOWED_SITES = new Set(['chatgpt', 'gemini', 'deepseek', 'claude', 'grok', 'external'])
+const ALLOWED_SITES = new Set(['chatgpt', 'gemini', 'deepseek', 'dsh', 'claude', 'grok', 'external'])
 const ALLOWED_MODES = new Set(['web', 'cli', 'api'])
+
+function createDshRole(chatId, detected, idOverride) {
+  const now = Date.now()
+  const dshCliOk = Boolean(detected?.tools?.dsh?.available)
+  return {
+    id: idOverride || `${chatId}-dsh`,
+    chatId,
+    name: 'DSH',
+    site: 'dsh',
+    chatSite: 'dsh',
+    backendMode: dshCliOk ? 'cli' : 'api',
+    cliCommand: 'dsh',
+    cliModel: 'headless',
+    cliArgs: '',
+    apiBaseUrl: PROVIDER_DEFAULTS.dsh.apiBaseUrl,
+    apiKey: '',
+    apiModel: PROVIDER_DEFAULTS.dsh.apiModel,
+    systemPrompt: '你是接入本机 DeepSeek Harness (DSH CLI) 的智能助手角色，擅长深度推理、代码剖析与高效协作，说话自然直接。',
+    promptMode: 'relay',
+    siteBinding: null,
+    status: 'ready',
+    createdAt: now,
+    updatedAt: now,
+  }
+}
 
 function createDefaultRoles(chatId, detected) {
   const now = Date.now()
@@ -62,7 +87,7 @@ function createDefaultRoles(chatId, detected) {
       chatSite: 'deepseek',
       backendMode: deepseekCliOk ? 'cli' : 'api',
       cliCommand: deepseekCliCmd,
-      cliModel: deepseekCliCmd === 'ollama' ? 'deepseek-r1:latest' : '',
+      cliModel: deepseekCliCmd === 'ollama' ? 'deepseek-r1:latest' : (deepseekCliCmd === 'dsh' ? 'headless' : ''),
       cliArgs: '',
       apiBaseUrl: PROVIDER_DEFAULTS.deepseek.apiBaseUrl,
       apiKey: '',
@@ -74,6 +99,7 @@ function createDefaultRoles(chatId, detected) {
       createdAt: now,
       updatedAt: now,
     },
+    createDshRole(chatId, detected),
   ]
 }
 
@@ -84,23 +110,25 @@ function createInitialStore() {
   const dmGptId = 'chat-dm-qiqi'
   const dmGeminiId = 'chat-dm-nainai'
   const dmDeepseekId = 'chat-dm-deepseek'
+  const dmDshId = 'chat-dm-dsh'
 
   const mainRoles = createDefaultRoles(mainChatId, detected)
   const dmQiqi = { ...mainRoles[0], id: 'role-dm-qiqi', chatId: dmGptId }
   const dmNainai = { ...mainRoles[1], id: 'role-dm-nainai', chatId: dmGeminiId }
   const dmDeepseek = { ...mainRoles[2], id: 'role-dm-deepseek', chatId: dmDeepseekId }
+  const dmDsh = { ...mainRoles[3], id: 'role-dm-dsh', chatId: dmDshId }
 
   const rolesById = {}
-  for (const r of [...mainRoles, dmQiqi, dmNainai, dmDeepseek]) rolesById[r.id] = r
+  for (const r of [...mainRoles, dmQiqi, dmNainai, dmDeepseek, dmDsh]) rolesById[r.id] = r
 
   return {
     version: 2,
     currentChatId: mainChatId,
-    chatOrder: [mainChatId, dmGptId, dmGeminiId, dmDeepseekId],
+    chatOrder: [mainChatId, dmGptId, dmGeminiId, dmDeepseekId, dmDshId],
     chatsById: {
       [mainChatId]: {
         id: mainChatId,
-        name: '星语三人群聊',
+        name: '星语群聊',
         kind: 'group',
         roleIds: mainRoles.map(r => r.id),
         messageIds: [],
@@ -133,6 +161,16 @@ function createInitialStore() {
         name: '深蓝 · DeepSeek 私聊',
         kind: 'dm',
         roleIds: [dmDeepseek.id],
+        messageIds: [],
+        nextMessageSeq: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+      [dmDshId]: {
+        id: dmDshId,
+        name: 'DSH · DeepSeek Harness 私聊',
+        kind: 'dm',
+        roleIds: [dmDsh.id],
         messageIds: [],
         nextMessageSeq: 1,
         createdAt: now,
@@ -172,6 +210,36 @@ export function createLocalChatStore(options = {}) {
           for (const role of Object.values(parsed.rolesById)) {
             if (role && role.status === 'thinking') role.status = 'ready'
           }
+          // Non-destructive migration: ensure DSH role & DM room exist on upgraded stores
+          let migrated = false
+          const detected = detectLocalClis()
+          const mainChat = parsed.chatsById['chat-star-main']
+          if (mainChat && !mainChat.roleIds.some(rid => parsed.rolesById[rid]?.site === 'dsh' || parsed.rolesById[rid]?.cliCommand === 'dsh')) {
+            const dshRole = createDshRole('chat-star-main', detected)
+            parsed.rolesById[dshRole.id] = dshRole
+            mainChat.roleIds.push(dshRole.id)
+            migrated = true
+          }
+          if (!parsed.chatsById['chat-dm-dsh']) {
+            const now = Date.now()
+            const dmDsh = createDshRole('chat-dm-dsh', detected, 'role-dm-dsh')
+            parsed.rolesById[dmDsh.id] = dmDsh
+            parsed.chatsById['chat-dm-dsh'] = {
+              id: 'chat-dm-dsh',
+              name: 'DSH · DeepSeek Harness 私聊',
+              kind: 'dm',
+              roleIds: [dmDsh.id],
+              messageIds: [],
+              nextMessageSeq: 1,
+              createdAt: now,
+              updatedAt: now,
+            }
+            if (Array.isArray(parsed.chatOrder) && !parsed.chatOrder.includes('chat-dm-dsh')) {
+              parsed.chatOrder.push('chat-dm-dsh')
+            }
+            migrated = true
+          }
+          if (migrated) persist(parsed)
           return parsed
         }
       } catch {

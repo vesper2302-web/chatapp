@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>星语桌面端 · GPT / Gemini / DeepSeek</title>
+  <title>星语桌面端 · GPT / Gemini / DeepSeek / DSH</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="stylesheet" href="/desktop/styles.css" />
 </head>
@@ -62,6 +62,9 @@
         <button type="button" class="partner-btn" data-quick-chat="chat-dm-deepseek">
           <img src="/avatar-deepseek.svg" alt="深蓝" /><span>深蓝</span>
         </button>
+        <button type="button" class="partner-btn" data-quick-chat="chat-dm-dsh">
+          <img src="/avatar-dsh.svg" alt="DSH" /><span>DSH</span>
+        </button>
       </div>
 
       <div class="search-box">
@@ -101,9 +104,11 @@
             <img src="/avatar-gemini.svg" alt="Gemini" />
             <span class="star-sep">✦</span>
             <img src="/avatar-deepseek.svg" alt="DeepSeek" />
+            <span class="star-sep">✦</span>
+            <img src="/avatar-dsh.svg" alt="DSH" />
           </div>
           <h2>星语桌面端 · 多模型协作</h2>
-          <p>与手机端共享同一星结主题与实时会话。点击右上角「接口切换」即可为 GPT、Gemini、DeepSeek 随时切换本地 CLI、网页接口或 HTTP API。</p>
+          <p>与手机端共享同一星结主题与实时会话。点击右上角「接口切换」即可为 GPT、Gemini、DeepSeek 与 DSH CLI 随时切换本地 CLI、网页接口或 HTTP API。</p>
           <div class="quick-prompts">
             <button type="button" class="chip-prompt" data-prompt="请各位先用一句话打个招呼，并说明你当前正在使用什么模型和接口。">测试多模型接入</button>
             <button type="button" class="chip-prompt" data-prompt="帮我对比一下今天的工作优先级，给一个简洁可执行的计划。">协作规划任务</button>
@@ -193,7 +198,7 @@
         <span>群聊名称</span>
         <input id="newGroupName" type="text" placeholder="例如：代码评审三人组" required />
       </label>
-      <p class="modal-desc">新群聊会自动加入 琪琪 (GPT)、奈奈 (Gemini)、深蓝 (DeepSeek) 三位伙伴，建好后可在右侧自由切换每个角色的本地 CLI / 网页 / API 接口。</p>
+      <p class="modal-desc">新群聊会自动加入 琪琪 (GPT)、奈奈 (Gemini)、深蓝 (DeepSeek)、DSH (DeepSeek Harness) 四位伙伴，建好后可在右侧自由切换每个角色的本地 CLI / 网页 / API 接口。</p>
       <div class="modal-footer">
         <button id="btnCancelNewGroup" type="button" class="pill-btn subtle">取消</button>
         <button type="submit" class="pill-btn active">创建群聊</button>
