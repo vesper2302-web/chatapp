@@ -119,6 +119,9 @@ html, body {
   height: 100vh;
   padding: 12px;
 }
+.desktop-shell.inspector-closed {
+  grid-template-columns: 280px minmax(0, 1fr);
+}
 
 body.platform-darwin::before {
   content: "";
@@ -182,9 +185,6 @@ body.platform-darwin .desktop-shell {
   background: rgba(120, 110, 175, 0.42);
 }
 
-.desktop-shell.inspector-closed {
-  grid-template-columns: 280px minmax(0, 1fr);
-}
 .desktop-shell.inspector-closed .inspector {
   display: none;
 }
@@ -259,7 +259,7 @@ body.platform-darwin .desktop-shell {
 
 .partner-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin: 0 14px 10px;
   padding: 10px 6px;
@@ -285,7 +285,8 @@ body.platform-darwin .desktop-shell {
 .partner-btn:hover { background: var(--surface-hover); }
 .partner-btn img {
   width: 40px;
-  height: 40px;
+  max-width: 100%;
+  aspect-ratio: 1;
   border-radius: 14px;
   box-shadow: 0 4px 10px rgba(80, 62, 140, 0.18);
 }
@@ -392,6 +393,10 @@ body.platform-darwin .desktop-shell {
   border-color: transparent;
 }
 .pill-btn.small { padding: 5px 10px; font-size: 12px; border-radius: 10px; }
+@media (max-width: 1080px) {
+  .partner-btn { padding-inline: 1px; }
+  .footer-btns .pill-btn { padding-inline: 4px; }
+}
 .mini-close {
   border: 0;
   background: var(--surface-soft);
@@ -497,19 +502,22 @@ body.platform-darwin .desktop-shell {
 }
 .empty-state {
   margin: auto;
+  width: 100%;
   max-width: 460px;
   text-align: center;
   padding: 28px 20px;
 }
 .empty-orbit {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 12px;
   margin-bottom: 14px;
 }
 .empty-orbit img {
   width: 52px;
-  height: 52px;
+  min-width: 0;
+  aspect-ratio: 1;
   border-radius: 18px;
   box-shadow: 0 8px 20px rgba(105, 84, 195, 0.22);
 }
