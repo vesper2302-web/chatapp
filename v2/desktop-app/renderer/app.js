@@ -435,6 +435,7 @@
               <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
               <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
               ${!isUser && m.status === 'error' ? `<button type="button" class="msg-action-btn" data-retry="${escapeHtml(m.id)}">重试</button>` : ''}
+              <button type="button" class="msg-action-btn danger" data-delete="${escapeHtml(m.id)}">${isUser ? '撤回' : '删除'}</button>
             </div>
           </div>
         </div>
@@ -801,7 +802,15 @@
       if (ev.eventId) state.eventCursor = Math.max(state.eventCursor, ev.eventId);
       if (ev.chatId && ev.chatId !== state.chatId) return;
       if (ev.type === 'message.created' || ev.type === 'message.updated') upsertMessage(ev.data);
-      else if (ev.type === 'role.updated') {
+      else if (ev.type === 'message.deleted') {
+        const delId = ev.data?.id;
+        if (delId) {
+          if (state.speakingMsgId === delId) stopSpeaking();
+          if (state.replyTo?.id === delId) { state.replyTo = null; $('replyBar').classList.add('hidden'); }
+          state.messages = state.messages.filter(m => m.id !== delId);
+          renderMessages(false);
+        }
+      } else if (ev.type === 'role.updated') {
         const idx = state.roles.findIndex(r => r.id === ev.data.id);
         if (idx >= 0) state.roles[idx] = { ...state.roles[idx], ...ev.data };
         renderRoles();
@@ -1127,6 +1136,25 @@
           method: 'POST', body: JSON.stringify({ messageId: m.id }),
         });
         showToast('已重新发起生成');
+      }
+      return;
+    }
+    const delId = e.target.closest('[data-delete]')?.dataset.delete;
+    if (delId) {
+      const m = state.messages.find(x => x.id === delId);
+      const label = m?.type === 'user' ? '撤回' : '删除';
+      try {
+        const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(delId)}`, {
+          method: 'DELETE',
+        });
+        const removed = new Set(Array.isArray(res?.removedIds) && res.removedIds.length ? res.removedIds : [delId]);
+        if (state.speakingMsgId && removed.has(state.speakingMsgId)) stopSpeaking();
+        if (state.replyTo && removed.has(state.replyTo.id)) { state.replyTo = null; $('replyBar').classList.add('hidden'); }
+        state.messages = state.messages.filter(x => !removed.has(x.id));
+        renderMessages(false);
+        showToast(`已${label}`);
+      } catch (err) {
+        showToast(`${label}失败：${err.message || '请稍后重试'}`);
       }
     }
   });

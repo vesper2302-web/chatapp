@@ -918,6 +918,82 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
+  function deleteMessage(chatId, messageId) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    const msg = store.messagesById[messageId]
+    if (!msg || msg.chatId !== chatId) {
+      throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
+    }
+
+    const removedIds = [messageId]
+    if (msg.type === 'user') {
+      const pending = pendingBatches.get(chatId)
+      if (pending) {
+        for (const [rid, msgSet] of pending.roleMessageIds.entries()) {
+          msgSet.delete(messageId)
+          if (msgSet.size === 0) pending.roleMessageIds.delete(rid)
+        }
+        if (pending.roleMessageIds.size === 0) {
+          clearTimeout(pending.timer)
+          pendingBatches.delete(chatId)
+        }
+      }
+      const dispatches = activeDispatches.get(chatId)
+      if (dispatches) {
+        for (const d of dispatches) {
+          for (const [rid, ids] of d.pendingRoles.entries()) {
+            const nextIds = ids.filter(id => id !== messageId)
+            if (nextIds.length === 0) d.pendingRoles.delete(rid)
+            else d.pendingRoles.set(rid, nextIds)
+          }
+        }
+      }
+      for (const roleId of chat.roleIds) {
+        const runKey = `${chatId}:${roleId}`
+        const active = activeRuns.get(runKey)
+        if (active && !active.superseded && Array.isArray(active.messageIds) && active.messageIds.includes(messageId)) {
+          active.messageIds = active.messageIds.filter(id => id !== messageId)
+          if (active.messageIds.length === 0) {
+            active.superseded = true
+            if (active.replyId && store.messagesById[active.replyId]?.status !== 'received') {
+              chat.messageIds = chat.messageIds.filter(mid => mid !== active.replyId)
+              delete store.messagesById[active.replyId]
+              removedIds.push(active.replyId)
+            }
+            const role = store.rolesById[roleId]
+            if (role) {
+              role.status = 'ready'
+              delete role.lastPromptMessageId
+              role.updatedAt = Date.now()
+            }
+            try { active.controller.abort() } catch {}
+          }
+        }
+      }
+    } else if (msg.type === 'assistant' && msg.roleId) {
+      const runKey = `${chatId}:${msg.roleId}`
+      const active = activeRuns.get(runKey)
+      if (active && active.replyId === messageId && !active.superseded) {
+        active.superseded = true
+        const role = store.rolesById[msg.roleId]
+        if (role) {
+          role.status = 'ready'
+          delete role.lastPromptMessageId
+          role.updatedAt = Date.now()
+        }
+        try { active.controller.abort() } catch {}
+      }
+    }
+
+    chat.messageIds = chat.messageIds.filter(mid => mid !== messageId)
+    delete store.messagesById[messageId]
+    chat.updatedAt = Date.now()
+    persist()
+    notify(chatId)
+    return { ok: true, id: messageId, chatId, removedIds }
+  }
+
   function retryRole(chatId, roleId, messageId) {
     const chat = store.chatsById[chatId]
     if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
@@ -960,6 +1036,7 @@ export function createLocalChatStore(options = {}) {
     resetRole,
     getAttachment,
     postMessage,
+    deleteMessage,
     retryRole,
     executeRoleReply,
   }

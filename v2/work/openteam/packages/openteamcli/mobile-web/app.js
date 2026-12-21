@@ -2423,10 +2423,28 @@
   }
 
   function removeMessage(id) {
+    if (playingId === id) stopVoice();
     state.messagesById.delete(id);
     state.deliveriesByMsgId.delete(id);
     state.messages = state.messages.filter(message => message.id !== id);
     if (state.replyToMessageId === id) clearReply();
+  }
+
+  async function deleteMessage(message) {
+    if (!message || !state.chatId) return;
+    const label = message.type === 'user' ? '撤回' : '删除';
+    try {
+      const res = await apiFetch(
+        `/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(message.id)}`,
+        { method: 'DELETE' },
+      );
+      const ids = Array.isArray(res?.removedIds) && res.removedIds.length ? res.removedIds : [message.id];
+      for (const id of ids) removeMessage(id);
+      renderMessages(false);
+      showToast(`已${label}`);
+    } catch (err) {
+      showToast(`${label}失败：${err.message || '请稍后重试'}`);
+    }
   }
 
   async function copyMessage(message) {
@@ -3509,6 +3527,7 @@
     const bubbleMenu = $('bubbleMenu');
     const btnBubbleCopy = $('btnBubbleCopy');
     const btnBubbleQuote = $('btnBubbleQuote');
+    const btnBubbleDelete = $('btnBubbleDelete');
     const bubbleMenuSep = $('bubbleMenuSep');
     let menuMessage = null;
     let activeBubbleEl = null;
@@ -3537,6 +3556,9 @@
       const hasText = Boolean(message.content && message.content.trim());
       btnBubbleCopy.classList.toggle('hidden', !hasText);
       bubbleMenuSep.classList.toggle('hidden', !hasText);
+      if (btnBubbleDelete) {
+        btnBubbleDelete.textContent = message.type === 'user' ? '撤回' : '删除';
+      }
       bubbleMenu.querySelectorAll('[data-probe]').forEach(node => node.remove());
       if (message.type === 'user') {
         for (const d of state.deliveriesByMsgId.get(message.id) || []) {
@@ -3647,6 +3669,13 @@
         const target = menuMessage;
         hideBubbleMenu();
         if (target) setReply(target.id);
+      });
+    }
+    if (btnBubbleDelete) {
+      btnBubbleDelete.addEventListener('click', () => {
+        const target = menuMessage;
+        hideBubbleMenu();
+        if (target) void deleteMessage(target);
       });
     }
 

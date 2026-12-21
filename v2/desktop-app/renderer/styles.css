@@ -659,6 +659,7 @@ body.platform-darwin .desktop-shell {
   cursor: pointer;
 }
 .msg-action-btn:hover { border-color: var(--brand); color: var(--brand-deep); }
+.msg-action-btn.danger:hover { border-color: #e6556e; color: #e6556e; }
 .msg-action-btn.speaking {
   border-color: var(--brand);
   background: var(--brand-soft);

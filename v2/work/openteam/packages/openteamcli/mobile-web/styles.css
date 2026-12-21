@@ -797,6 +797,9 @@ html, body {
 .bubble-menu-item:active, .bubble-menu-item:hover {
   background: rgba(255, 255, 255, 0.14);
 }
+.bubble-menu-item.danger {
+  color: #ff8e9e;
+}
 
 .bubble-menu-sep {
   width: 1px;

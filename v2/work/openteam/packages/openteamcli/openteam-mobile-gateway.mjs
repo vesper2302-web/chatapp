@@ -732,6 +732,11 @@ export async function createMobileGateway(options = {}) {
           ...(message.attachments?.length && { attachments: publicMessage(message).attachments }),
           deliveries: message.targetRoleIds.map(roleId => ({ roleId, state: 'queued' })) })
       }
+      if (action === 'messages' && itemId && ((!tail && method === 'DELETE') || (tail === 'delete' && method === 'POST'))) {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const result = localStore.deleteMessage(id, itemId)
+        return json(response, 200, result)
+      }
       if (action === 'messages' && itemId && tail === 'tts' && method === 'POST') {
         const item = view.messages.get(itemId)
         if (!item) throw apiError(404, 'message_not_found')
