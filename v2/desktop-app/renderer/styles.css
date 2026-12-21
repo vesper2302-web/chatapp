@@ -345,12 +345,20 @@ body.platform-darwin .desktop-shell {
   box-shadow: 0 4px 14px rgba(100, 82, 180, 0.10);
   font-weight: 600;
 }
+.chat-item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .chat-item-tag {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--brand-soft);
   color: var(--brand-deep);
+  white-space: nowrap;
+  flex: none;
 }
 
 .sidebar-footer {

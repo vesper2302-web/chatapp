@@ -1,5 +1,5 @@
 {
-  "version": "2.1.2",
+  "version": "2.1.3",
   "channel": "main",
-  "notes": "统一 AI 角色与私聊名称为 GPT / Gemini / DeepSeek / DSH，同步更新默认提示词与现有会话数据"
+  "notes": "修复桌面端「立即同步刷新」与 Cmd+R 因 hash 同页导航未触发重载的问题，并修复侧边栏「私聊」标签换行"
 }

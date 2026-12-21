@@ -161,10 +161,6 @@
         await Promise.all(keys.map(k => window.caches.delete(k)));
       }
     } catch {}
-    if (window.xingyuDesktop?.reloadApp) {
-      await window.xingyuDesktop.reloadApp();
-      return;
-    }
     const u = new URL(window.location.href);
     u.searchParams.set('_sync', String(Date.now()));
     window.location.replace(u.toString());
@@ -455,6 +451,12 @@
           updateStatusUI();
           showUpdateBanner(ev.data);
           showToast('收到主机推送更新，点击顶部「立即同步刷新」即可同步', 4500);
+          api('/v1/chats').then(({ chats }) => {
+            if (Array.isArray(chats)) {
+              state.chats = chats;
+              renderChatList();
+            }
+          }).catch(() => {});
         }
         return;
       }

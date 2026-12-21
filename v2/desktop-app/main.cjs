@@ -142,30 +142,38 @@ async function ensureLocalGatewayRunning() {
   }
 }
 
-function buildTargetUrl(cfg = readHostConfig()) {
+function buildTargetUrl(cfg = readHostConfig(), options = {}) {
+  const bust = options.forceReload ? `?_sync=${Date.now()}` : ''
   if (cfg.mode === 'remote' && cfg.remoteUrl) {
     try {
-      return normalizeDesktopTargetUrl(cfg.remoteUrl)
+      const normalized = normalizeDesktopTargetUrl(cfg.remoteUrl)
+      if (!bust) return normalized
+      const u = new URL(normalized)
+      u.searchParams.set('_sync', String(Date.now()))
+      return u.toString()
     } catch {
       return null
     }
   }
   const token = readToken()
-  return `http://127.0.0.1:${GATEWAY_PORT}/desktop/${token ? `#token=${encodeURIComponent(token)}` : ''}`
+  return `http://127.0.0.1:${GATEWAY_PORT}/desktop/${bust}${token ? `#token=${encodeURIComponent(token)}` : ''}`
 }
 
-async function loadConfiguredDestination() {
+async function loadConfiguredDestination(options = {}) {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const cfg = readHostConfig()
   if (cfg.mode === 'local') {
     await ensureLocalGatewayRunning()
   }
-  const target = buildTargetUrl(cfg)
+  const target = buildTargetUrl(cfg, options)
   if (!target) {
     await mainWindow.loadFile(CONNECT_HTML)
     return
   }
   try {
+    if (options.forceReload) {
+      try { await mainWindow.webContents.session.clearCache() } catch {}
+    }
     await mainWindow.loadURL(target)
   } catch {
     await mainWindow.loadFile(CONNECT_HTML)
@@ -235,7 +243,7 @@ function setupAppMenu() {
     {
       label: '视图',
       submenu: [
-        { label: '刷新同步', accelerator: 'CmdOrCtrl+R', click: () => void loadConfiguredDestination() },
+        { label: '刷新同步', accelerator: 'CmdOrCtrl+R', click: () => void loadConfiguredDestination({ forceReload: true }) },
         { label: '主机连接设置…', accelerator: isMac ? 'Command+Shift+H' : 'Ctrl+,', click: () => openConnectScreen() },
         { type: 'separator' },
         { role: 'togglefullscreen', label: '切换全屏' },
@@ -304,7 +312,7 @@ function createTray() {
   tray.setToolTip('星语 · GPT / Gemini / DeepSeek / DSH')
   const menu = Menu.buildFromTemplate([
     { label: '显示星语桌面端', click: () => { mainWindow?.show(); mainWindow?.focus() } },
-    { label: '刷新同步', click: () => void loadConfiguredDestination() },
+    { label: '刷新同步', click: () => void loadConfiguredDestination({ forceReload: true }) },
     { label: '主机连接设置…', click: () => openConnectScreen() },
     { label: '同步客户端更新…', click: () => triggerClientUpdate() },
     { type: 'separator' },
@@ -329,7 +337,7 @@ ipcMain.handle('xingyu:setHostConfig', async (_event, next) => {
 })
 ipcMain.handle('xingyu:openHostSettings', () => { openConnectScreen(); return true })
 ipcMain.handle('xingyu:syncClientUpdate', () => triggerClientUpdate())
-ipcMain.handle('xingyu:reloadApp', async () => { await loadConfiguredDestination(); return true })
+ipcMain.handle('xingyu:reloadApp', async () => { await loadConfiguredDestination({ forceReload: true }); return true })
 
 app.setName('星语')
 
