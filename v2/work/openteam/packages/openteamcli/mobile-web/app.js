@@ -3151,13 +3151,75 @@
     el.btnSend.addEventListener('click', () => sendMessage());
     el.btnCancelReply.addEventListener('click', clearReply);
 
-    // Mobile voice-to-text input (16kHz WAV -> /v1/voice/transcribe, with Web Speech fallback)
-    const mVoice = { recording: false, transcribing: false, stream: null, ctx: null, src: null, proc: null, chunks: [], rate: 48000, startedAt: 0, timer: null, sr: null };
+    // Mobile voice-to-text input (Native iOS AVAudioRecorder bridge OR 16kHz WAV -> /v1/voice/transcribe, with Web Speech fallback)
+    const mVoice = { recording: false, transcribing: false, nativeMode: false, stream: null, ctx: null, src: null, proc: null, chunks: [], rate: 48000, startedAt: 0, timer: null, sr: null };
     const mVoiceBtn = $('btnVoiceInput');
     const mVoiceBar = $('voiceBar');
     const mVoiceStatus = $('voiceStatusText');
     const mVoiceStop = $('btnVoiceStop');
     const mVoiceCancel = $('btnVoiceCancel');
+
+    async function sendBase64AudioForTranscribe(audioBase64, mimeType = 'audio/wav') {
+      mVoice.transcribing = true;
+      setMobileVoiceUI('transcribing', '⏳ 正在转文字…');
+      try {
+        const resp = await fetch(`${getApiOrigin()}/v1/voice/transcribe?language=zh`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+          },
+          body: JSON.stringify({ audioBase64, mimeType, language: 'zh' }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) throw new Error(data?.error?.message || data?.error || `HTTP ${resp.status}`);
+        const text = String(data.text || '').trim();
+        if (!text) { showToast('未识别到清晰语音'); return; }
+        el.msgInput.value = text;
+        autoResizeInput();
+        await sendMessage();
+      } catch (err) {
+        showToast(`语音识别失败：${err.message}`);
+      } finally {
+        mVoice.transcribing = false;
+        setMobileVoiceUI('idle');
+      }
+    }
+
+    window.__xingyuNativeVoiceEvent = (ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'started') {
+        mVoice.recording = true;
+        mVoice.nativeMode = true;
+        mVoice.startedAt = Date.now();
+        setMobileVoiceUI('recording', '🎙 正在录音 00:00…');
+        clearInterval(mVoice.timer);
+        mVoice.timer = setInterval(() => {
+          const sec = Math.floor((Date.now() - mVoice.startedAt) / 1000);
+          setMobileVoiceUI('recording', `🎙 正在录音 ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}…`);
+          if (sec >= 90) void finishMobileVoice();
+        }, 250);
+        return;
+      }
+      if (ev.type === 'result' && ev.audioBase64) {
+        clearInterval(mVoice.timer); mVoice.timer = null;
+        mVoice.recording = false; mVoice.nativeMode = false;
+        void sendBase64AudioForTranscribe(ev.audioBase64, ev.mimeType || 'audio/wav');
+        return;
+      }
+      if (ev.type === 'cancelled') {
+        clearInterval(mVoice.timer); mVoice.timer = null;
+        mVoice.recording = false; mVoice.nativeMode = false;
+        setMobileVoiceUI('idle');
+        return;
+      }
+      if (ev.type === 'error') {
+        clearInterval(mVoice.timer); mVoice.timer = null;
+        mVoice.recording = false; mVoice.nativeMode = false;
+        setMobileVoiceUI('idle');
+        showToast(ev.message || '录音失败');
+      }
+    };
 
     function encodeMobileWav16k(chunks, inputRate) {
       let total = 0;
@@ -3212,6 +3274,12 @@
 
     async function startMobileVoice() {
       if (mVoice.recording || mVoice.transcribing) return;
+      if (window.webkit?.messageHandlers?.xingyuVoice) {
+        try {
+          window.webkit.messageHandlers.xingyuVoice.postMessage('start');
+          return;
+        } catch {}
+      }
       if (navigator.mediaDevices?.getUserMedia) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -3262,6 +3330,13 @@
     }
 
     async function finishMobileVoice() {
+      if (mVoice.nativeMode && window.webkit?.messageHandlers?.xingyuVoice) {
+        clearInterval(mVoice.timer); mVoice.timer = null;
+        mVoice.recording = false; mVoice.nativeMode = false;
+        setMobileVoiceUI('transcribing', '⏳ 正在转文字…');
+        try { window.webkit.messageHandlers.xingyuVoice.postMessage('stop'); } catch {}
+        return;
+      }
       if (mVoice.sr) { try { mVoice.sr.stop(); } catch {} return; }
       if (!mVoice.recording) return;
       const chunks = mVoice.chunks.slice();
@@ -3300,6 +3375,11 @@
     if (mVoiceBtn) mVoiceBtn.addEventListener('click', () => { if (mVoice.recording) void finishMobileVoice(); else void startMobileVoice(); });
     if (mVoiceStop) mVoiceStop.addEventListener('click', () => void finishMobileVoice());
     if (mVoiceCancel) mVoiceCancel.addEventListener('click', () => {
+      if (mVoice.nativeMode && window.webkit?.messageHandlers?.xingyuVoice) {
+        try { window.webkit.messageHandlers.xingyuVoice.postMessage('cancel'); } catch {}
+        clearInterval(mVoice.timer); mVoice.timer = null; mVoice.recording = false; mVoice.nativeMode = false; setMobileVoiceUI('idle');
+        return;
+      }
       if (mVoice.sr) { try { mVoice.sr.abort(); } catch {} mVoice.sr = null; }
       stopMobileMicTracks(); mVoice.chunks = []; setMobileVoiceUI('idle');
     });

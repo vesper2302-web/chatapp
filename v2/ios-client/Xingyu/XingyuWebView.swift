@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import Photos
 import UIKit
+import AVFoundation
 
 struct XingyuWebView: UIViewRepresentable {
     let endpoint: Endpoint
@@ -24,6 +25,7 @@ struct XingyuWebView: UIViewRepresentable {
         controller.add(context.coordinator, name: "xingyuTheme")
         controller.add(context.coordinator, name: "xingyuHaptic")
         controller.add(context.coordinator, name: "xingyuSaveImage")
+        controller.add(context.coordinator, name: "xingyuVoice")
 
         if let shellURL = Bundle.main.url(forResource: "ios-shell", withExtension: "js"),
            let shellSource = try? String(contentsOf: shellURL, encoding: .utf8) {
@@ -64,6 +66,8 @@ struct XingyuWebView: UIViewRepresentable {
         controller.removeScriptMessageHandler(forName: "xingyuTheme")
         controller.removeScriptMessageHandler(forName: "xingyuHaptic")
         controller.removeScriptMessageHandler(forName: "xingyuSaveImage")
+        controller.removeScriptMessageHandler(forName: "xingyuVoice")
+        coordinator.cancelNativeVoice()
         uiView.navigationDelegate = nil
         uiView.uiDelegate = nil
     }
@@ -74,6 +78,8 @@ struct XingyuWebView: UIViewRepresentable {
         var currentOrigin: String = ""
         var lastReloadToken: UUID
         var currentEndpoint: Endpoint
+        private var audioRecorder: AVAudioRecorder?
+        private var audioFileURL: URL?
 
         init(_ parent: XingyuWebView) {
             self.parent = parent
@@ -170,9 +176,109 @@ struct XingyuWebView: UIViewRepresentable {
             case "xingyuSaveImage":
                 guard let dataUrl = message.body as? String else { return }
                 saveDataURLImage(dataUrl)
+            case "xingyuVoice":
+                let action = (message.body as? String) ?? ""
+                handleNativeVoice(action: action)
             default:
                 break
             }
+        }
+
+        private func emitVoiceEvent(_ payload: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.webView?.evaluateJavaScript("window.__xingyuNativeVoiceEvent?.(\(json));", completionHandler: nil)
+            }
+        }
+
+        func cancelNativeVoice() {
+            audioRecorder?.stop()
+            audioRecorder = nil
+            if let url = audioFileURL {
+                try? FileManager.default.removeItem(at: url)
+                audioFileURL = nil
+            }
+        }
+
+        private func handleNativeVoice(action: String) {
+            if action == "cancel" {
+                cancelNativeVoice()
+                emitVoiceEvent(["type": "cancelled"])
+                return
+            }
+            if action == "stop" {
+                guard let recorder = audioRecorder, let fileURL = audioFileURL else {
+                    emitVoiceEvent(["type": "error", "message": "not_recording"])
+                    return
+                }
+                recorder.stop()
+                audioRecorder = nil
+                audioFileURL = nil
+                defer { try? FileManager.default.removeItem(at: fileURL) }
+                do {
+                    let wavData = try Data(contentsOf: fileURL)
+                    emitVoiceEvent([
+                        "type": "result",
+                        "ok": true,
+                        "mimeType": "audio/wav",
+                        "audioBase64": wavData.base64EncodedString(),
+                    ])
+                } catch {
+                    emitVoiceEvent(["type": "error", "message": error.localizedDescription])
+                }
+                return
+            }
+            if action == "start" {
+                let session = AVAudioSession.sharedInstance()
+                session.requestRecordPermission { [weak self] granted in
+                    guard let self else { return }
+                    guard granted else {
+                        self.emitVoiceEvent(["type": "error", "message": "请在 iPhone 设置 → 隐私与安全性 → 麦克风 中允许「星语」使用麦克风"])
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        self.beginNativeRecording()
+                    }
+                }
+            }
+        }
+
+        private func beginNativeRecording() {
+            cancelNativeVoice()
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+                try session.setActive(true)
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("xingyu-voice-\(UUID().uuidString).wav")
+                let settings: [String: Any] = [
+                    AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                    AVSampleRateKey: 16000.0,
+                    AVNumberOfChannelsKey: 1,
+                    AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsBigEndianKey: false,
+                    AVLinearPCMIsFloatKey: false,
+                ]
+                let recorder = try AVAudioRecorder(url: url, settings: settings)
+                recorder.record()
+                audioRecorder = recorder
+                audioFileURL = url
+                emitVoiceEvent(["type": "started"])
+            } catch {
+                cancelNativeVoice()
+                emitVoiceEvent(["type": "error", "message": error.localizedDescription])
+            }
+        }
+
+        @available(iOS 15.0, *)
+        func webView(
+            _ webView: WKWebView,
+            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+            initiatedByFrame frame: WKFrameInfo,
+            type: WKMediaCaptureType,
+            decisionHandler: @escaping (WKPermissionDecision) -> Void
+        ) {
+            decisionHandler(.grant)
         }
 
         private func saveDataURLImage(_ dataUrl: String) {
