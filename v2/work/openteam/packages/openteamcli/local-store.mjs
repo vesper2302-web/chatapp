@@ -196,6 +196,8 @@ export function createLocalChatStore(options = {}) {
 
   let store = loadFromDisk()
   const activeRuns = new Map() // `${chatId}:${roleId}` -> AbortController
+  const roleQueues = new Map() // `${chatId}:${roleId}` -> Promise tail
+  const roleEpochs = new Map() // `${chatId}:${roleId}` -> number (bumped on clear/reset)
   const memoryAttachments = new Map() // attachmentId -> { mimeType, fileName, buffer }
   const listeners = new Set()
 
@@ -488,7 +490,9 @@ export function createLocalChatStore(options = {}) {
     const chat = store.chatsById[chatId]
     if (!chat) return false
     for (const roleId of chat.roleIds) {
-      const ctrl = activeRuns.get(`${chatId}:${roleId}`)
+      const runKey = `${chatId}:${roleId}`
+      roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
+      const ctrl = activeRuns.get(runKey)
       ctrl?.abort()
       const role = store.rolesById[roleId]
       if (role) {
@@ -508,7 +512,9 @@ export function createLocalChatStore(options = {}) {
   function resetRole(chatId, roleId) {
     const role = store.rolesById[roleId]
     if (!role || role.chatId !== chatId) return null
-    const ctrl = activeRuns.get(`${chatId}:${roleId}`)
+    const runKey = `${chatId}:${roleId}`
+    roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
+    const ctrl = activeRuns.get(runKey)
     ctrl?.abort()
     role.status = 'ready'
     delete role.lastPromptMessageId
@@ -606,7 +612,22 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
-  async function executeRoleReply(chatId, userMessageId, roleId) {
+  function executeRoleReply(chatId, userMessageId, roleId) {
+    const runKey = `${chatId}:${roleId}`
+    const epoch = roleEpochs.get(runKey) || 0
+    const prev = roleQueues.get(runKey) || Promise.resolve()
+    const next = prev.catch(() => {}).then(async () => {
+      if ((roleEpochs.get(runKey) || 0) !== epoch) return
+      await runRoleReplyNow(chatId, userMessageId, roleId, epoch)
+    })
+    roleQueues.set(runKey, next)
+    next.finally(() => {
+      if (roleQueues.get(runKey) === next) roleQueues.delete(runKey)
+    })
+    return next
+  }
+
+  async function runRoleReplyNow(chatId, userMessageId, roleId, epoch) {
     const chat = store.chatsById[chatId]
     const rawRole = store.rolesById[roleId]
     const userMessage = store.messagesById[userMessageId]
@@ -614,7 +635,7 @@ export function createLocalChatStore(options = {}) {
 
     const role = decorateRole(rawRole)
     const runKey = `${chatId}:${roleId}`
-    activeRuns.get(runKey)?.abort()
+    if ((roleEpochs.get(runKey) || 0) !== epoch) return
     const controller = new AbortController()
     activeRuns.set(runKey, controller)
 
@@ -625,7 +646,9 @@ export function createLocalChatStore(options = {}) {
     persist()
     notify(chatId)
 
-    const chatMessages = chat.messageIds.map(id => store.messagesById[id]).filter(Boolean)
+    const chatMessages = chat.messageIds
+      .map(id => store.messagesById[id])
+      .filter(m => m && (m.type !== 'user' || (m.seq ?? 0) <= (userMessage.seq ?? Infinity)))
     const chatRoles = chat.roleIds.map(id => store.rolesById[id]).filter(Boolean)
     const replyToId = userMessage.references?.[0]?.messageId
     const replyToMessage = replyToId ? store.messagesById[replyToId] : undefined
@@ -699,6 +722,17 @@ export function createLocalChatStore(options = {}) {
       replyMessage.status = 'received'
       replyMessage.provider = result.provider
       replyMessage.model = result.model
+      // Remove any superseded failed reply placeholders for the same prompt & role
+      chat.messageIds = chat.messageIds.filter(mid => {
+        if (mid === replyId) return true
+        const old = store.messagesById[mid]
+        if (old && old.type === 'assistant' && old.status === 'error' &&
+            old.sourceMessageId === userMessageId && old.roleId === role.id) {
+          delete store.messagesById[mid]
+          return false
+        }
+        return true
+      })
       userMessage.deliveryStatus[roleId] = 'received'
       rawRole.status = 'ready'
       delete rawRole.lastPromptMessageId
