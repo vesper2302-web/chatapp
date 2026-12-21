@@ -2947,11 +2947,14 @@
     });
     el.msgInput.addEventListener('blur', () => { focusUntil = performance.now() + 700; });
     if (viewport) {
-      let previousHeight, previousWidth, slide;
+      let previousHeight, previousWidth, lastOffsetTop, slide;
       const resize = () => {
         if (viewport.scale !== 1) return;
         const { height, width, offsetTop } = viewport;
-        shell.style.top = offsetTop + 'px';
+        if (offsetTop !== lastOffsetTop) {
+          shell.style.top = offsetTop + 'px';
+          lastOffsetTop = offsetTop;
+        }
         if (height === previousHeight && width === previousWidth) return;
         // Follow continuous IME frames directly. Smooth only a single large jump.
         const jump = width === previousWidth && Math.abs(previousHeight - height) > 80;
@@ -2970,19 +2973,6 @@
       viewport.addEventListener('scroll', resize);
       resize();
     }
-    // Reserve room only at the ends of the message list, never clip the scrollport.
-    let restTimer;
-    const moving = () => {
-      if (reducedMotion?.matches) return;
-      shell.classList.add('browsing');
-      clearTimeout(restTimer);
-      restTimer = setTimeout(() => shell.classList.remove('browsing'), 210);
-    };
-    el.timeline.addEventListener('wheel', moving, { passive: true });
-    el.timeline.addEventListener('touchmove', moving, { passive: true });
-    el.timeline.addEventListener('scroll', () => {
-      if (shell.classList.contains('browsing')) moving();
-    }, { passive: true });
     const measureIslands = () => {
       const head = el.noticeBanner.classList.contains('hidden') ? mast : el.noticeBanner;
       const top = head.offsetTop + head.offsetHeight + 14;
@@ -3101,6 +3091,16 @@
     });
 
     // Native iOS 2-level Push / Pop Navigation (Home <-> Chat)
+    let animTimer = null;
+    const markNavAnimating = () => {
+      el.navRoot?.classList.add('is-animating');
+      clearTimeout(animTimer);
+      animTimer = setTimeout(() => {
+        el.navRoot?.classList.remove('is-animating');
+        animTimer = null;
+      }, 370);
+    };
+
     const clearNavInlineStyles = () => {
       el.navRoot?.classList.remove('is-dragging');
       if (el.chatScreen) el.chatScreen.style.transform = '';
@@ -3119,9 +3119,30 @@
     };
 
     const pushToChat = async (cid) => {
+      const switching = Boolean(cid && cid !== state.chatId);
+      if (switching) {
+        const meta = state.chats.find(c => c.id === cid);
+        if (meta?.name) el.chatTitle.textContent = meta.name;
+        const avatarBox = $('headerAvatar');
+        if (avatarBox && Array.isArray(meta?.roles) && meta.roles.length) {
+          if (meta.roles.length === 1) {
+            avatarBox.className = 'header-avatar is-single';
+            avatarBox.innerHTML = renderAvatarInner(meta.roles[0]);
+          } else {
+            const members = meta.roles.slice(0, 4);
+            avatarBox.className = `header-avatar is-group count-${members.length}`;
+            avatarBox.innerHTML = members.map(r => `<span class="header-avatar-tile">${renderAvatarInner(r)}</span>`).join('');
+          }
+        }
+        el.messageList.replaceChildren();
+        el.emptyState.classList.add('hidden');
+      }
       clearNavInlineStyles();
+      markNavAnimating();
       el.navRoot?.classList.add('in-chat');
-      if (cid && cid !== state.chatId) {
+      if (switching) {
+        // Wait for the 340ms GPU slide to settle before DOM-heavy chat hydration so frame rate stays locked
+        await new Promise(resolve => setTimeout(resolve, 350));
         await selectChat(cid);
       } else {
         scrollToBottom(false);
@@ -3134,9 +3155,12 @@
       }
       showIsland();
       clearNavInlineStyles();
+      markNavAnimating();
       el.navRoot?.classList.remove('in-chat');
-      renderChatPickerList();
-      void refreshHomeListQuietly();
+      setTimeout(() => {
+        renderChatPickerList();
+        void refreshHomeListQuietly();
+      }, 360);
     };
 
     $('btnOpenDrawer')?.addEventListener('click', () => popToHome());
@@ -3154,8 +3178,8 @@
       $('homeCreateWrap')?.classList.add('hidden');
     });
 
-    // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture
-    const swipe = { active: false, locked: false, startX: 0, startY: 0, lastX: 0, prevX: 0, lastTime: 0, prevTime: 0, width: 390 };
+    // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture (rAF-batched for 120Hz ProMotion)
+    const swipe = { active: false, locked: false, startX: 0, startY: 0, lastX: 0, prevX: 0, lastTime: 0, prevTime: 0, width: 390, rafId: 0, pendingDx: 0 };
     const canStartSwipeBack = (e) => {
       if (!el.navRoot?.classList.contains('in-chat')) return false;
       if (!el.settingsSheet.classList.contains('hidden')) return false;
@@ -3164,10 +3188,20 @@
       return true;
     };
 
+    const paintSwipeFrame = () => {
+      swipe.rafId = 0;
+      if (!swipe.active || !swipe.locked) return;
+      const clamped = swipe.pendingDx;
+      const progress = clamped / swipe.width;
+      el.chatScreen.style.transform = `translate3d(${clamped}px, 0, 0)`;
+      if (el.homeScreen) el.homeScreen.style.transform = `translate3d(${(-26 * (1 - progress)).toFixed(2)}%, 0, 0)`;
+      if (el.homeScrim) el.homeScrim.style.opacity = ((1 - progress) * 0.12).toFixed(3);
+    };
+
     el.chatScreen?.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1 || !canStartSwipeBack(e)) return;
       const t = e.touches[0];
-      if (t.clientX > 44) return;
+      if (t.clientX > 48) return;
       swipe.active = true;
       swipe.locked = false;
       swipe.startX = swipe.lastX = swipe.prevX = t.clientX;
@@ -3186,7 +3220,7 @@
           if (Math.hypot(dx, dy) > 8) swipe.active = false;
           return;
         }
-        if (dx < 8) return;
+        if (dx < 6) return;
         swipe.locked = true;
         if (document.activeElement && typeof document.activeElement.blur === 'function') {
           document.activeElement.blur();
@@ -3194,15 +3228,12 @@
         el.navRoot?.classList.add('is-dragging');
       }
       if (e.cancelable) e.preventDefault();
-      const clamped = Math.max(0, Math.min(swipe.width, dx));
-      const progress = clamped / swipe.width;
+      swipe.pendingDx = Math.max(0, Math.min(swipe.width, dx));
       swipe.prevX = swipe.lastX;
       swipe.prevTime = swipe.lastTime;
       swipe.lastX = t.clientX;
       swipe.lastTime = performance.now();
-      el.chatScreen.style.transform = `translate3d(${clamped}px, 0, 0)`;
-      if (el.homeScreen) el.homeScreen.style.transform = `translate3d(${(-28 * (1 - progress)).toFixed(2)}%, 0, 0)`;
-      if (el.homeScrim) el.homeScrim.style.opacity = ((1 - progress) * 0.14).toFixed(3);
+      if (!swipe.rafId) swipe.rafId = requestAnimationFrame(paintSwipeFrame);
     }, { passive: false });
 
     const finishSwipeBack = () => {
@@ -3210,16 +3241,21 @@
       const wasLocked = swipe.locked;
       swipe.active = false;
       swipe.locked = false;
+      if (swipe.rafId) {
+        cancelAnimationFrame(swipe.rafId);
+        swipe.rafId = 0;
+      }
       if (!wasLocked) return;
       const dx = Math.max(0, swipe.lastX - swipe.startX);
       const dt = Math.max(1, swipe.lastTime - swipe.prevTime);
       const vx = (swipe.lastX - swipe.prevX) / dt; // px/ms
       const progress = dx / swipe.width;
-      const shouldPop = progress > 0.30 || vx > 0.35;
+      const shouldPop = progress > 0.28 || vx > 0.32;
       clearNavInlineStyles();
       if (shouldPop) {
         popToHome();
       } else {
+        markNavAnimating();
         el.navRoot?.classList.add('in-chat');
       }
     };

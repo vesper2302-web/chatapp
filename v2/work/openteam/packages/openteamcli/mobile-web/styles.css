@@ -2165,10 +2165,14 @@ html, body {
 .mast > * { pointer-events:auto }
 .mast[data-align=center] { align-items:center }
 .mast[data-align=right] { align-items:end }
-#orb,#chatPanel,.composer-dock,#emojis {
+#orb,#chatPanel,#emojis {
   border:1px solid var(--rim); background:var(--glass); border-radius:30px;
-  -webkit-backdrop-filter:blur(22px) saturate(145%); backdrop-filter:blur(22px) saturate(145%);
+  -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
   box-shadow:var(--lift);
+}
+.composer-dock {
+  border:1px solid var(--rim); border-radius:30px;
+  box-shadow:0 4px 16px rgba(48, 35, 92, 0.10);
 }
 #orb {
   position:relative; display:flex; align-items:center; justify-content:center;
@@ -2214,8 +2218,14 @@ html, body {
   padding:var(--chat-start) 12px var(--chat-end) 10px;
   scroll-padding-block:var(--chat-start) var(--chat-end);
   scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior-y:contain;
 }
 .message-list { gap:18px }
+.msg-wrap {
+  content-visibility:auto;
+  contain-intrinsic-size:auto 76px;
+}
 .msg-wrap.continued { margin-top:-11px; padding-left:calc(var(--portrait) + var(--portrait-gap)) }
 .continued .msg-col { max-width:100%; align-items:flex-start }
 .continued .msg-meta,.continued .avatar { display:none }
@@ -2232,12 +2242,12 @@ html, body {
 .bubble-stack { gap:7px }
 #timeline .bubble:not(.voice-bubble,.bubble-sticker) {
   padding:9px 14px; line-height:1.6; font-size:calc(var(--chat-font-size) + 1.5px);
-  background:var(--glass); border:1px solid var(--rim); border-radius:6px 20px 20px;
-  box-shadow:0 5px 12px #3323570d,0 1px 2px #33235706;
+  background:var(--surface-solid); border:1px solid var(--rim); border-radius:6px 20px 20px;
+  box-shadow:0 1px 2px rgba(45, 34, 84, 0.06);
 }
 #timeline .user .bubble:not(.voice-bubble,.bubble-sticker) {
   background:var(--mine); border-radius:20px 6px 20px 20px; color:var(--text);
-  box-shadow:0 5px 10px #6953b41a;
+  box-shadow:0 1px 3px rgba(84, 64, 152, 0.10);
 }
 .msg-row.user .quote-ref { color:var(--text); border-color:var(--ink) }
 .message-image.is-sticker,.message-image.is-sticker img { max-width:124px; max-height:124px }
@@ -2255,10 +2265,10 @@ html, body {
 #timeline .voice-text-btn.is-open { color:var(--ink); background:var(--chip) }
 .composer-dock {
   margin:10px 9px calc(17px + var(--safe-bottom)); padding:6px; gap:5px;
-  background:linear-gradient(120deg,#ffffffc9,#faf8ff9c 55%,#f7f5ffbc);
-  box-shadow:inset 0 1px 1px #fffe,inset 0 -2px 4px #c1b3e324,0 9px 24px -6px #44376938,0 2px 6px #493a7712;
+  background:rgba(255, 255, 255, 0.94);
+  box-shadow:0 4px 16px rgba(56, 42, 98, 0.12);
 }
-[data-theme=dark] .composer-dock { background:linear-gradient(120deg,#443f60cc,#2c2948b8); box-shadow:var(--lift) }
+[data-theme=dark] .composer-dock { background:rgba(44, 41, 68, 0.95); box-shadow:0 4px 18px rgba(6, 4, 20, 0.34) }
 .input-row,.input-row:focus-within { padding:0; gap:1px; background:none; box-shadow:none; align-items:center }
 .msg-input { min-width:0; padding:5px 3px 5px 5px; font-size:16px; line-height:22px; max-height:clamp(32px,20dvh,120px) }
 #audience { flex:none; position:relative; display:flex; align-items:center; justify-content:center; min-width:44px; height:42px; padding:0 2px }
@@ -2654,10 +2664,10 @@ html, body {
   padding: calc(8px + var(--safe-top)) 10px 8px;
   display: block;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--bar-bg) 84%, transparent);
+  background: color-mix(in srgb, var(--bar-bg) 93%, transparent);
   border-bottom: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
-  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 .qq-topbar {
   padding: 0;
@@ -2722,7 +2732,7 @@ html, body {
   flex-direction: column;
   background: radial-gradient(ellipse at 10% 12%, #fcecf7, transparent 52%), radial-gradient(ellipse at 92% 72%, #e5e7ff, transparent 58%), #f6f4fc;
   transform: translate3d(0, 0, 0);
-  transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform 0.34s cubic-bezier(0.28, 0.78, 0.18, 1);
 }
 [data-theme="dark"] .home-screen {
   background: radial-gradient(ellipse at 10% 12%, #432b4d, transparent 52%), radial-gradient(ellipse at 92% 72%, #282e55, transparent 58%), #19182c;
@@ -2734,13 +2744,14 @@ html, body {
   background: #0d0a1a;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: opacity;
+  transition: opacity 0.34s cubic-bezier(0.28, 0.78, 0.18, 1);
 }
 .nav-root.in-chat .home-screen {
-  transform: translate3d(-28%, 0, 0);
+  transform: translate3d(-26%, 0, 0);
 }
 .nav-root.in-chat .home-scrim {
-  opacity: 0.14;
+  opacity: 0.12;
 }
 .app-shell.chat-screen {
   position: absolute;
@@ -2750,31 +2761,45 @@ html, body {
   margin: 0;
   transform: translate3d(100%, 0, 0);
   pointer-events: none;
-  box-shadow: -14px 0 38px rgba(15, 11, 36, 0);
-  transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+  box-shadow: none;
+  transition: transform 0.34s cubic-bezier(0.28, 0.78, 0.18, 1);
+}
+.app-shell.chat-screen::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -16px;
+  width: 16px;
+  background: linear-gradient(to left, rgba(15, 11, 36, 0.13), transparent);
+  pointer-events: none;
 }
 .nav-root.in-chat .app-shell.chat-screen {
   transform: translate3d(0, 0, 0);
   pointer-events: auto;
-  box-shadow: -14px 0 38px rgba(15, 11, 36, 0.16);
 }
 .nav-root.is-dragging .home-screen,
 .nav-root.is-dragging .home-scrim,
 .nav-root.is-dragging .app-shell.chat-screen {
   transition: none !important;
 }
-.nav-root.is-dragging .app-shell.chat-screen {
-  box-shadow: -14px 0 38px rgba(15, 11, 36, 0.18);
+.nav-root.is-dragging .mast,
+.nav-root.is-dragging .home-header,
+.nav-root.is-animating .mast,
+.nav-root.is-animating .home-header {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: var(--bar-bg);
 }
 
 /* Home Screen Header & iOS List */
 .home-header {
   flex: none;
   padding: calc(14px + var(--safe-top)) 16px 10px;
-  background: color-mix(in srgb, var(--bar-bg) 82%, transparent);
+  background: color-mix(in srgb, var(--bar-bg) 93%, transparent);
   border-bottom: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
-  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   z-index: 2;
 }
 .home-header-row {

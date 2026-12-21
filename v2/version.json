@@ -1,5 +1,5 @@
 {
-  "version": "2.3.1",
+  "version": "2.3.2",
   "channel": "main",
-  "notes": "移除冗余的 DSH 私聊房间，统一保留 DeepSeek 私聊（已默认接入本地 DSH CLI）"
+  "notes": "深度优化 iPhone 滑动与转场帧率：移除滚动期 root class 重排与高开销实时大半径模糊，改用纯 GPU 静态阴影与 rAF 合帧，切房间零卡顿"
 }
