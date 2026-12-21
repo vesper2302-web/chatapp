@@ -110,21 +110,19 @@ function createInitialStore() {
   const dmGptId = 'chat-dm-qiqi'
   const dmGeminiId = 'chat-dm-nainai'
   const dmDeepseekId = 'chat-dm-deepseek'
-  const dmDshId = 'chat-dm-dsh'
 
   const mainRoles = createDefaultRoles(mainChatId, detected)
   const dmQiqi = { ...mainRoles[0], id: 'role-dm-qiqi', chatId: dmGptId }
   const dmNainai = { ...mainRoles[1], id: 'role-dm-nainai', chatId: dmGeminiId }
   const dmDeepseek = { ...mainRoles[2], id: 'role-dm-deepseek', chatId: dmDeepseekId }
-  const dmDsh = { ...mainRoles[3], id: 'role-dm-dsh', chatId: dmDshId }
 
   const rolesById = {}
-  for (const r of [...mainRoles, dmQiqi, dmNainai, dmDeepseek, dmDsh]) rolesById[r.id] = r
+  for (const r of [...mainRoles, dmQiqi, dmNainai, dmDeepseek]) rolesById[r.id] = r
 
   return {
     version: 2,
     currentChatId: mainChatId,
-    chatOrder: [mainChatId, dmGptId, dmGeminiId, dmDeepseekId, dmDshId],
+    chatOrder: [mainChatId, dmGptId, dmGeminiId, dmDeepseekId],
     chatsById: {
       [mainChatId]: {
         id: mainChatId,
@@ -161,16 +159,6 @@ function createInitialStore() {
         name: 'DeepSeek 私聊',
         kind: 'dm',
         roleIds: [dmDeepseek.id],
-        messageIds: [],
-        nextMessageSeq: 1,
-        createdAt: now,
-        updatedAt: now,
-      },
-      [dmDshId]: {
-        id: dmDshId,
-        name: 'DSH 私聊',
-        kind: 'dm',
-        roleIds: [dmDsh.id],
         messageIds: [],
         nextMessageSeq: 1,
         createdAt: now,
@@ -216,33 +204,23 @@ export function createLocalChatStore(options = {}) {
           for (const role of Object.values(parsed.rolesById)) {
             if (role && role.status === 'thinking') role.status = 'ready'
           }
-          // Non-destructive migration: ensure DSH role & DM room exist on upgraded stores
+          // Migration: remove redundant DSH DM room (keep DeepSeek DM, which already uses DSH CLI when available)
           let migrated = false
-          const detected = detectLocalClis()
-          const mainChat = parsed.chatsById['chat-star-main']
-          if (mainChat && !mainChat.roleIds.some(rid => parsed.rolesById[rid]?.site === 'dsh' || parsed.rolesById[rid]?.cliCommand === 'dsh')) {
-            const dshRole = createDshRole('chat-star-main', detected)
-            parsed.rolesById[dshRole.id] = dshRole
-            mainChat.roleIds.push(dshRole.id)
+          if (parsed.chatsById['chat-dm-dsh']) {
+            const oldDshChat = parsed.chatsById['chat-dm-dsh']
+            for (const rid of (oldDshChat.roleIds || [])) delete parsed.rolesById[rid]
+            for (const mid of (oldDshChat.messageIds || [])) delete parsed.messagesById[mid]
+            delete parsed.chatsById['chat-dm-dsh']
+            if (Array.isArray(parsed.chatOrder)) {
+              parsed.chatOrder = parsed.chatOrder.filter(cid => cid !== 'chat-dm-dsh')
+            }
+            if (parsed.currentChatId === 'chat-dm-dsh') {
+              parsed.currentChatId = parsed.chatsById['chat-dm-deepseek'] ? 'chat-dm-deepseek' : (parsed.chatOrder?.[0] || 'chat-star-main')
+            }
             migrated = true
           }
-          if (!parsed.chatsById['chat-dm-dsh']) {
-            const now = Date.now()
-            const dmDsh = createDshRole('chat-dm-dsh', detected, 'role-dm-dsh')
-            parsed.rolesById[dmDsh.id] = dmDsh
-            parsed.chatsById['chat-dm-dsh'] = {
-              id: 'chat-dm-dsh',
-              name: 'DSH 私聊',
-              kind: 'dm',
-              roleIds: [dmDsh.id],
-              messageIds: [],
-              nextMessageSeq: 1,
-              createdAt: now,
-              updatedAt: now,
-            }
-            if (Array.isArray(parsed.chatOrder) && !parsed.chatOrder.includes('chat-dm-dsh')) {
-              parsed.chatOrder.push('chat-dm-dsh')
-            }
+          if (parsed.rolesById['role-dm-dsh']) {
+            delete parsed.rolesById['role-dm-dsh']
             migrated = true
           }
           // Non-destructive migration: replace legacy Xingyu nicknames with standard AI names

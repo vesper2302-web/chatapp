@@ -1,5 +1,5 @@
 {
-  "version": "2.3.0",
+  "version": "2.3.1",
   "channel": "main",
-  "notes": "手机端重构为 iPhone 原生两级页面导航架构：独立消息主界面 + 丝滑 GPU 视差推入/弹出动效，支持点左上角返回与左边缘跟手右滑返回主界面"
+  "notes": "移除冗余的 DSH 私聊房间，统一保留 DeepSeek 私聊（已默认接入本地 DSH CLI）"
 }
