@@ -2705,7 +2705,7 @@ html, body {
   color: var(--ink);
 }
 
-/* QQ-style persistent translucent mobile header */
+/* QQ-style persistent opaque mobile header (zero backdrop-filter teardown stall) */
 .top-frost { display: none; }
 .mast {
   position: relative;
@@ -2714,10 +2714,8 @@ html, body {
   padding: calc(8px + var(--safe-top)) 10px 8px;
   display: block;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--bar-bg) 93%, transparent);
-  border-bottom: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: var(--bar-bg);
+  border-bottom: 0.5px solid var(--border);
 }
 .qq-topbar {
   padding: 0;
@@ -2755,8 +2753,11 @@ html, body {
   padding: 2px 8px 2px 2px;
 }
 
-/* Native iOS 2-Level Navigation Stack (Home <-> Chat with 120fps parallax & interactive pop) */
+/* Native iOS 2-Level Navigation Stack (QQ-matched 1:1 spring curve, 30% parallax, unclipped edge shadow, 0ms Frame-1 stall) */
 .nav-root {
+  --nav-dur: 400ms;
+  --nav-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --nav-scrim-max: 0.18;
   position: fixed;
   inset: 0;
   width: 100%;
@@ -2766,6 +2767,9 @@ html, body {
   overflow: hidden;
   background: var(--bar-bg);
 }
+[data-theme="dark"] .nav-root {
+  --nav-scrim-max: 0.40;
+}
 .nav-screen {
   position: absolute;
   inset: 0;
@@ -2774,34 +2778,33 @@ html, body {
   will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  contain: layout style;
 }
 .home-screen {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  background: radial-gradient(ellipse at 10% 12%, #fcecf7, transparent 52%), radial-gradient(ellipse at 92% 72%, #e5e7ff, transparent 58%), #f6f4fc;
+  background: #f6f5fa;
   transform: translate3d(0, 0, 0);
-  transition: transform 0.34s cubic-bezier(0.28, 0.78, 0.18, 1);
+  transition: transform var(--nav-dur) var(--nav-ease);
 }
 [data-theme="dark"] .home-screen {
-  background: radial-gradient(ellipse at 10% 12%, #432b4d, transparent 52%), radial-gradient(ellipse at 92% 72%, #282e55, transparent 58%), #19182c;
+  background: #0d0e14;
 }
 .home-scrim {
   position: absolute;
   inset: 0;
   z-index: 5;
-  background: #0d0a1a;
+  background: #000000;
   opacity: 0;
   pointer-events: none;
   will-change: opacity;
-  transition: opacity 0.34s cubic-bezier(0.28, 0.78, 0.18, 1);
+  transition: opacity var(--nav-dur) var(--nav-ease);
 }
 .nav-root.in-chat .home-screen {
-  transform: translate3d(-26%, 0, 0);
+  transform: translate3d(-30%, 0, 0);
 }
 .nav-root.in-chat .home-scrim {
-  opacity: 0.12;
+  opacity: var(--nav-scrim-max);
 }
 .app-shell.chat-screen {
   position: absolute;
@@ -2809,20 +2812,28 @@ html, body {
   z-index: 2;
   max-width: none;
   margin: 0;
-  transform: translate3d(100%, 0, 0);
+  overflow: visible;
+  background: #f6f4fc;
+  transform: translate3d(calc(100% + 28px), 0, 0);
   pointer-events: none;
   box-shadow: none;
-  transition: transform 0.34s cubic-bezier(0.28, 0.78, 0.18, 1);
+  transition: transform var(--nav-dur) var(--nav-ease);
+}
+[data-theme="dark"] .app-shell.chat-screen {
+  background: #11121a;
 }
 .app-shell.chat-screen::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -16px;
-  width: 16px;
-  background: linear-gradient(to left, rgba(15, 11, 36, 0.13), transparent);
+  left: -28px;
+  width: 28px;
+  background: linear-gradient(to left, rgba(15, 11, 36, 0.16), rgba(15, 11, 36, 0.05) 42%, transparent);
   pointer-events: none;
+}
+[data-theme="dark"] .app-shell.chat-screen::before {
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.44), rgba(0, 0, 0, 0.14) 42%, transparent);
 }
 .nav-root.in-chat .app-shell.chat-screen {
   transform: translate3d(0, 0, 0);
@@ -2833,23 +2844,13 @@ html, body {
 .nav-root.is-dragging .app-shell.chat-screen {
   transition: none !important;
 }
-.nav-root.is-dragging .mast,
-.nav-root.is-dragging .home-header,
-.nav-root.is-animating .mast,
-.nav-root.is-animating .home-header {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: var(--bar-bg);
-}
 
 /* Home Screen Header & iOS List */
 .home-header {
   flex: none;
   padding: calc(14px + var(--safe-top)) 16px 10px;
-  background: color-mix(in srgb, var(--bar-bg) 93%, transparent);
-  border-bottom: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: var(--bar-bg);
+  border-bottom: 0.5px solid var(--border);
   z-index: 2;
 }
 .home-header-row {

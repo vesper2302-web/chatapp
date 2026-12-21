@@ -43,8 +43,10 @@ struct XingyuWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.953, green: 0.953, blue: 0.969, alpha: 1.0)
+        webView.isOpaque = true
+        webView.backgroundColor = isDarkTheme
+            ? UIColor(red: 0.067, green: 0.071, blue: 0.102, alpha: 1.0)
+            : UIColor(red: 0.965, green: 0.957, blue: 0.988, alpha: 1.0)
         webView.scrollView.backgroundColor = webView.backgroundColor
 
         context.coordinator.webView = webView

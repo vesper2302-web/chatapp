@@ -1,5 +1,5 @@
 {
-  "version": "2.3.4",
+  "version": "2.3.5",
   "channel": "main",
-  "notes": "打通全链路图片视觉识别：GPT (codex -i) / Gemini (agy --add-dir) / DeepSeek (自动视觉前置提取) 与 HTTP API 均可直接看懂用户发送的图片"
+  "notes": "对标原生 QQ 逐帧重写 iOS 推入/弹出物理动效：修复首帧 68% 掉帧卡顿与被裁切的左侧阴影，预缓存多房间内容实现零白屏切换，统一 400ms iOS 弹簧曲线与 30% 视差暗化，并开启 iOS 120Hz ProMotion 配置"
 }

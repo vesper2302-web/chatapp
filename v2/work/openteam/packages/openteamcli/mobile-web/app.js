@@ -436,10 +436,10 @@
       }
     } else if (state.roles.length === 1 && readyCount === 1) {
       el.statusDot.classList.add('ok');
-      el.statusText.textContent = state.wsAuthed ? '在线' : '在线（同步中）';
+      el.statusText.textContent = '在线';
     } else if (state.roles.length > 1 && readyCount === state.roles.length) {
       el.statusDot.classList.add('ok');
-      el.statusText.textContent = state.wsAuthed ? `${readyCount} 位成员在线` : '在线（同步中）';
+      el.statusText.textContent = `${readyCount} 位成员在线`;
     } else if (state.roles.length > 0) {
       el.statusDot.classList.add('connecting');
       el.statusText.textContent = `${readyCount}/${state.roles.length} 位在线`;
@@ -1844,6 +1844,7 @@
 
   // Text survives reload in this tab. Keep attachment blobs in memory only.
   const roomDrafts = new Map();
+  const roomCache = new Map(); // chatId -> { detail, history }
   const draftKey = () => 'xingyu.draft.' + JSON.stringify([getApiOrigin(), state.chatId]);
   function saveDraft() {
     if (!state.chatId) return;
@@ -1885,10 +1886,7 @@
     }
   }
 
-  async function openRoom(chatId) {
-    const detail = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}`);
-    // Commit the room only after all pages arrive. On error keep the old socket and draft.
-    const history = await fetchHistory(chatId, 0, 100);
+  function commitRoomSnapshot(chatId, detail, history) {
     const initialText = !state.chatId && el.msgInput.value;
     saveDraft();
     disconnectWebSocket();
@@ -1912,16 +1910,39 @@
     } else if (state.targetMode !== 'both' && !state.roles.some((r) => r.id === state.targetMode)) {
       state.targetMode = 'both';
     }
-
     renderRolesUI();
-    applyHistory(history, true);
+    applyHistory(history, false);
+    el.timeline.scrollTop = el.timeline.scrollHeight;
+    lastScrollTop = el.timeline.scrollTop;
     updateConnectionUI();
+  }
+
+  async function warmRoomCache() {
+    for (const c of state.chats.slice(0, 6)) {
+      if (!c?.id || roomCache.has(c.id)) continue;
+      try {
+        const [detail, history] = await Promise.all([
+          apiFetch(`/v1/chats/${encodeURIComponent(c.id)}`),
+          fetchHistory(c.id, 0, 100),
+        ]);
+        roomCache.set(c.id, { detail, history });
+      } catch {}
+    }
+  }
+
+  async function openRoom(chatId) {
+    const detail = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}`);
+    // Commit the room only after all pages arrive. On error keep the old socket and draft.
+    const history = await fetchHistory(chatId, 0, 100);
+    roomCache.set(chatId, { detail, history });
+    commitRoomSnapshot(chatId, detail, history);
     connectWebSocket();
 
     // Auto-activate if browser workspace not ready yet
     if (state.gatewayStatus.extensionConnected && !state.gatewayStatus.browserReady) {
       activateCurrentChat(true);
     }
+    setTimeout(() => void warmRoomCache(), 500);
   }
 
   async function fetchHistory(chatId, afterSeq, limit) {
@@ -3090,22 +3111,19 @@
       window.location.reload();
     });
 
-    // Native iOS 2-level Push / Pop Navigation (Home <-> Chat)
-    let animTimer = null;
-    const markNavAnimating = () => {
-      el.navRoot?.classList.add('is-animating');
-      clearTimeout(animTimer);
-      animTimer = setTimeout(() => {
-        el.navRoot?.classList.remove('is-animating');
-        animTimer = null;
-      }, 370);
-    };
-
+    // Native iOS 2-level Push / Pop Navigation (QQ-matched 400ms critically-damped curve + zero Frame-1 stall)
+    let navSettleTimer = null;
     const clearNavInlineStyles = () => {
       el.navRoot?.classList.remove('is-dragging');
       if (el.chatScreen) el.chatScreen.style.transform = '';
       if (el.homeScreen) el.homeScreen.style.transform = '';
       if (el.homeScrim) el.homeScrim.style.opacity = '';
+    };
+
+    const setNavDuration = (ms) => {
+      if (!el.navRoot) return;
+      if (ms) el.navRoot.style.setProperty('--nav-dur', `${ms}ms`);
+      else el.navRoot.style.removeProperty('--nav-dur');
     };
 
     const refreshHomeListQuietly = async () => {
@@ -3120,50 +3138,75 @@
 
     const pushToChat = async (cid) => {
       const switching = Boolean(cid && cid !== state.chatId);
+      let hydratedFromCache = false;
       if (switching) {
-        const meta = state.chats.find(c => c.id === cid);
-        if (meta?.name) el.chatTitle.textContent = meta.name;
-        const avatarBox = $('headerAvatar');
-        if (avatarBox && Array.isArray(meta?.roles) && meta.roles.length) {
-          if (meta.roles.length === 1) {
-            avatarBox.className = 'header-avatar is-single';
-            avatarBox.innerHTML = renderAvatarInner(meta.roles[0]);
-          } else {
-            const members = meta.roles.slice(0, 4);
-            avatarBox.className = `header-avatar is-group count-${members.length}`;
-            avatarBox.innerHTML = members.map(r => `<span class="header-avatar-tile">${renderAvatarInner(r)}</span>`).join('');
+        const cached = roomCache.get(cid);
+        if (cached) {
+          commitRoomSnapshot(cid, cached.detail, cached.history);
+          hydratedFromCache = true;
+        } else {
+          const meta = state.chats.find(c => c.id === cid);
+          if (meta?.name) el.chatTitle.textContent = meta.name;
+          const avatarBox = $('headerAvatar');
+          if (avatarBox && Array.isArray(meta?.roles) && meta.roles.length) {
+            if (meta.roles.length === 1) {
+              avatarBox.className = 'header-avatar is-single';
+              avatarBox.innerHTML = renderAvatarInner(meta.roles[0]);
+            } else {
+              const members = meta.roles.slice(0, 4);
+              avatarBox.className = `header-avatar is-group count-${members.length}`;
+              avatarBox.innerHTML = members.map(r => `<span class="header-avatar-tile">${renderAvatarInner(r)}</span>`).join('');
+            }
           }
+          el.messageList.replaceChildren();
+          el.emptyState.classList.add('hidden');
         }
-        el.messageList.replaceChildren();
-        el.emptyState.classList.add('hidden');
-      }
-      clearNavInlineStyles();
-      markNavAnimating();
-      el.navRoot?.classList.add('in-chat');
-      if (switching) {
-        // Wait for the 340ms GPU slide to settle before DOM-heavy chat hydration so frame rate stays locked
-        await new Promise(resolve => setTimeout(resolve, 350));
-        await selectChat(cid);
       } else {
-        scrollToBottom(false);
+        // Ensure scroll is already at bottom BEFORE transition starts so zero layout happens on Frame 1
+        el.timeline.scrollTop = el.timeline.scrollHeight;
+        lastScrollTop = el.timeline.scrollTop;
       }
+      setNavDuration(400);
+      clearNavInlineStyles();
+      // Double-rAF guarantees WebKit rasterizes the offscreen chat layer before Frame 1 launches at x = 100%
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      el.navRoot?.classList.add('in-chat');
+      clearTimeout(navSettleTimer);
+      navSettleTimer = setTimeout(async () => {
+        navSettleTimer = null;
+        if (!el.navRoot?.classList.contains('in-chat')) return;
+        if (switching && hydratedFromCache) {
+          connectWebSocket();
+          void loadMessages(state.lastSeq, 100, false);
+        } else if (switching) {
+          await selectChat(cid);
+        }
+      }, 420);
     };
 
-    const popToHome = () => {
+    const popToHome = (durMs = 400) => {
+      if (state.chatId && state.chat) {
+        roomCache.set(state.chatId, { detail: state.chat, history: state.messages.slice() });
+      }
       if (document.activeElement && typeof document.activeElement.blur === 'function') {
         document.activeElement.blur();
       }
       showIsland();
+      setNavDuration(durMs);
       clearNavInlineStyles();
-      markNavAnimating();
-      el.navRoot?.classList.remove('in-chat');
-      setTimeout(() => {
+      requestAnimationFrame(() => {
+        el.navRoot?.classList.remove('in-chat');
+      });
+      clearTimeout(navSettleTimer);
+      navSettleTimer = setTimeout(() => {
+        navSettleTimer = null;
+        setNavDuration(0);
         renderChatPickerList();
         void refreshHomeListQuietly();
-      }, 360);
+      }, durMs + 30);
     };
 
-    $('btnOpenDrawer')?.addEventListener('click', () => popToHome());
+    $('btnOpenDrawer')?.addEventListener('click', () => popToHome(400));
     el.btnChatPicker.addEventListener('click', () => openSettings());
     $('chatSearchInput')?.addEventListener('input', () => renderChatPickerList());
     $('btnHomeTheme')?.addEventListener('click', () => el.btnTheme.click());
@@ -3178,7 +3221,7 @@
       $('homeCreateWrap')?.classList.add('hidden');
     });
 
-    // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture (rAF-batched for 120Hz ProMotion)
+    // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture (velocity-matched release)
     const swipe = { active: false, locked: false, startX: 0, startY: 0, lastX: 0, prevX: 0, lastTime: 0, prevTime: 0, width: 390, rafId: 0, pendingDx: 0 };
     const canStartSwipeBack = (e) => {
       if (!el.navRoot?.classList.contains('in-chat')) return false;
@@ -3188,14 +3231,16 @@
       return true;
     };
 
+    const getMaxScrim = () => (document.documentElement.dataset.theme === 'dark' ? 0.40 : 0.18);
+
     const paintSwipeFrame = () => {
       swipe.rafId = 0;
       if (!swipe.active || !swipe.locked) return;
       const clamped = swipe.pendingDx;
       const progress = clamped / swipe.width;
       el.chatScreen.style.transform = `translate3d(${clamped}px, 0, 0)`;
-      if (el.homeScreen) el.homeScreen.style.transform = `translate3d(${(-26 * (1 - progress)).toFixed(2)}%, 0, 0)`;
-      if (el.homeScrim) el.homeScrim.style.opacity = ((1 - progress) * 0.12).toFixed(3);
+      if (el.homeScreen) el.homeScreen.style.transform = `translate3d(${(-30 * (1 - progress)).toFixed(2)}%, 0, 0)`;
+      if (el.homeScrim) el.homeScrim.style.opacity = ((1 - progress) * getMaxScrim()).toFixed(3);
     };
 
     el.chatScreen?.addEventListener('touchstart', (e) => {
@@ -3246,17 +3291,38 @@
         swipe.rafId = 0;
       }
       if (!wasLocked) return;
-      const dx = Math.max(0, swipe.lastX - swipe.startX);
+      const dx = Math.max(0, Math.min(swipe.width, swipe.lastX - swipe.startX));
       const dt = Math.max(1, swipe.lastTime - swipe.prevTime);
       const vx = (swipe.lastX - swipe.prevX) / dt; // px/ms
       const progress = dx / swipe.width;
-      const shouldPop = progress > 0.28 || vx > 0.32;
-      clearNavInlineStyles();
+      const shouldPop = progress > 0.30 || vx > 0.35;
+      const remainingPx = shouldPop ? (swipe.width - dx + 28) : dx;
+      const durMs = Math.round(Math.max(170, Math.min(380, remainingPx / Math.max(0.85, Math.abs(vx) * 1.15))));
+      setNavDuration(durMs);
+      // Keep current dragged transform for 1 frame after removing is-dragging so CSS interpolates smoothly from finger position!
+      el.navRoot?.classList.remove('is-dragging');
+      void el.chatScreen?.offsetWidth;
       if (shouldPop) {
-        popToHome();
+        if (state.chatId && state.chat) {
+          roomCache.set(state.chatId, { detail: state.chat, history: state.messages.slice() });
+        }
+        clearNavInlineStyles();
+        el.navRoot?.classList.remove('in-chat');
+        clearTimeout(navSettleTimer);
+        navSettleTimer = setTimeout(() => {
+          navSettleTimer = null;
+          setNavDuration(0);
+          renderChatPickerList();
+          void refreshHomeListQuietly();
+        }, durMs + 30);
       } else {
-        markNavAnimating();
+        clearNavInlineStyles();
         el.navRoot?.classList.add('in-chat');
+        clearTimeout(navSettleTimer);
+        navSettleTimer = setTimeout(() => {
+          navSettleTimer = null;
+          setNavDuration(0);
+        }, durMs + 30);
       }
     };
     el.chatScreen?.addEventListener('touchend', finishSwipeBack, { passive: true });
