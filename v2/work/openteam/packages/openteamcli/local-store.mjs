@@ -42,7 +42,7 @@ function createDefaultRoles(chatId, detected) {
     {
       id: `${chatId}-qiqi`,
       chatId,
-      name: '琪琪',
+      name: 'GPT',
       site: 'chatgpt',
       chatSite: 'chatgpt',
       backendMode: gptCliOk ? 'cli' : 'web',
@@ -52,7 +52,7 @@ function createDefaultRoles(chatId, detected) {
       apiBaseUrl: PROVIDER_DEFAULTS.chatgpt.apiBaseUrl,
       apiKey: '',
       apiModel: PROVIDER_DEFAULTS.chatgpt.apiModel,
-      systemPrompt: '你是白发紫瞳、俏皮直爽的御姐伙伴琪琪，擅长抓重点、给结构化建议，说话自然有温度。',
+      systemPrompt: '你是 GPT，擅长抓重点、给结构化建议，回答清晰高效、自然有温度。',
       promptMode: 'relay',
       siteBinding: null,
       status: 'ready',
@@ -62,7 +62,7 @@ function createDefaultRoles(chatId, detected) {
     {
       id: `${chatId}-nainai`,
       chatId,
-      name: '奈奈',
+      name: 'Gemini',
       site: 'gemini',
       chatSite: 'gemini',
       backendMode: geminiCliOk ? 'cli' : 'web',
@@ -72,7 +72,7 @@ function createDefaultRoles(chatId, detected) {
       apiBaseUrl: PROVIDER_DEFAULTS.gemini.apiBaseUrl,
       apiKey: '',
       apiModel: PROVIDER_DEFAULTS.gemini.apiModel,
-      systemPrompt: '你是蓝紫猫耳、灵动细腻的伙伴奈奈，擅长发散创意、情绪共鸣与细心补充。',
+      systemPrompt: '你是 Gemini，擅长发散创意、多角度思考与细心补充，表达清晰灵动。',
       promptMode: 'relay',
       siteBinding: null,
       status: 'ready',
@@ -82,7 +82,7 @@ function createDefaultRoles(chatId, detected) {
     {
       id: `${chatId}-deepseek`,
       chatId,
-      name: '深蓝',
+      name: 'DeepSeek',
       site: 'deepseek',
       chatSite: 'deepseek',
       backendMode: deepseekCliOk ? 'cli' : 'api',
@@ -92,7 +92,7 @@ function createDefaultRoles(chatId, detected) {
       apiBaseUrl: PROVIDER_DEFAULTS.deepseek.apiBaseUrl,
       apiKey: '',
       apiModel: PROVIDER_DEFAULTS.deepseek.apiModel,
-      systemPrompt: '你是冷静敏锐、逻辑严谨的伙伴深蓝（DeepSeek），擅长深度推理、代码剖析与查漏补缺。',
+      systemPrompt: '你是 DeepSeek，冷静敏锐、逻辑严谨，擅长深度推理、代码剖析与查漏补缺。',
       promptMode: 'relay',
       siteBinding: null,
       status: 'ready',
@@ -138,7 +138,7 @@ function createInitialStore() {
       },
       [dmGptId]: {
         id: dmGptId,
-        name: '琪琪 · GPT 私聊',
+        name: 'GPT 私聊',
         kind: 'dm',
         roleIds: [dmQiqi.id],
         messageIds: [],
@@ -148,7 +148,7 @@ function createInitialStore() {
       },
       [dmGeminiId]: {
         id: dmGeminiId,
-        name: '奈奈 · Gemini 私聊',
+        name: 'Gemini 私聊',
         kind: 'dm',
         roleIds: [dmNainai.id],
         messageIds: [],
@@ -158,7 +158,7 @@ function createInitialStore() {
       },
       [dmDeepseekId]: {
         id: dmDeepseekId,
-        name: '深蓝 · DeepSeek 私聊',
+        name: 'DeepSeek 私聊',
         kind: 'dm',
         roleIds: [dmDeepseek.id],
         messageIds: [],
@@ -168,7 +168,7 @@ function createInitialStore() {
       },
       [dmDshId]: {
         id: dmDshId,
-        name: 'DSH · DeepSeek Harness 私聊',
+        name: 'DSH 私聊',
         kind: 'dm',
         roleIds: [dmDsh.id],
         messageIds: [],
@@ -226,7 +226,7 @@ export function createLocalChatStore(options = {}) {
             parsed.rolesById[dmDsh.id] = dmDsh
             parsed.chatsById['chat-dm-dsh'] = {
               id: 'chat-dm-dsh',
-              name: 'DSH · DeepSeek Harness 私聊',
+              name: 'DSH 私聊',
               kind: 'dm',
               roleIds: [dmDsh.id],
               messageIds: [],
@@ -238,6 +238,42 @@ export function createLocalChatStore(options = {}) {
               parsed.chatOrder.push('chat-dm-dsh')
             }
             migrated = true
+          }
+          // Non-destructive migration: replace legacy Xingyu nicknames with standard AI names
+          const legacyRoleNames = { '琪琪': 'GPT', '奈奈': 'Gemini', '深蓝': 'DeepSeek' }
+          const legacyChatNames = {
+            '琪琪 · GPT 私聊': 'GPT 私聊',
+            '奈奈 · Gemini 私聊': 'Gemini 私聊',
+            '深蓝 · DeepSeek 私聊': 'DeepSeek 私聊',
+            'DSH · DeepSeek Harness 私聊': 'DSH 私聊',
+          }
+          const legacyPrompts = {
+            '你是白发紫瞳、俏皮直爽的御姐伙伴琪琪，擅长抓重点、给结构化建议，说话自然有温度。': '你是 GPT，擅长抓重点、给结构化建议，回答清晰高效、自然有温度。',
+            '你是蓝紫猫耳、灵动细腻的伙伴奈奈，擅长发散创意、情绪共鸣与细心补充。': '你是 Gemini，擅长发散创意、多角度思考与细心补充，表达清晰灵动。',
+            '你是冷静敏锐、逻辑严谨的伙伴深蓝（DeepSeek），擅长深度推理、代码剖析与查漏补缺。': '你是 DeepSeek，冷静敏锐、逻辑严谨，擅长深度推理、代码剖析与查漏补缺。',
+          }
+          for (const role of Object.values(parsed.rolesById)) {
+            if (!role) continue
+            if (legacyRoleNames[role.name]) {
+              role.name = legacyRoleNames[role.name]
+              migrated = true
+            }
+            if (legacyPrompts[role.systemPrompt]) {
+              role.systemPrompt = legacyPrompts[role.systemPrompt]
+              migrated = true
+            }
+          }
+          for (const chat of Object.values(parsed.chatsById)) {
+            if (chat && legacyChatNames[chat.name]) {
+              chat.name = legacyChatNames[chat.name]
+              migrated = true
+            }
+          }
+          for (const msg of Object.values(parsed.messagesById)) {
+            if (msg && legacyRoleNames[msg.roleName]) {
+              msg.roleName = legacyRoleNames[msg.roleName]
+              migrated = true
+            }
           }
           if (migrated) persist(parsed)
           return parsed

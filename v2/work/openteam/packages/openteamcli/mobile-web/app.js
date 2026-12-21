@@ -1082,7 +1082,7 @@
           </div>
           <label class="field">
             <span>角色昵称</span>
-            <input type="text" class="role-name-input" value="${escapeHtml(r.name || '')}" placeholder="比如 琪琪 / 奈奈 / 深蓝" />
+            <input type="text" class="role-name-input" value="${escapeHtml(r.name || '')}" placeholder="比如 GPT / Gemini / DeepSeek" />
           </label>
           <label class="field">
             <span>模型平台</span>

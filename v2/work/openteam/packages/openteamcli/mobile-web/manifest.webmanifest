@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "星语三人群聊",
+  "name": "星语群聊",
   "short_name": "星语群聊",
-  "description": "和琪琪与奈奈在同一个群里日常聊天，三方互见，复用网页账号",
+  "description": "GPT / Gemini / DeepSeek / DSH 多模型群聊与私聊协作",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

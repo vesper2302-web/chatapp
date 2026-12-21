@@ -291,6 +291,14 @@ body.platform-darwin .desktop-shell {
   object-fit: cover;
   box-shadow: 0 4px 10px rgba(80, 62, 140, 0.18);
 }
+.partner-btn span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.2;
+}
 
 .search-box { padding: 0 14px 10px; }
 .search-box input {
