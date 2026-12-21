@@ -33,6 +33,8 @@
 	<string>用于扫描电脑端星语配对二维码或拍摄图片发送到群聊。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>用于语音转文字发送消息到星语群聊。</string>
+	<key>XingyuDefaultLaunchURL</key>
+	<string>$(XINGYU_PREPAIR_URL)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接同一局域网或 Tailscale 中的电脑端星语聊天网关。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

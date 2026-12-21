@@ -13,7 +13,27 @@ struct ContentView: View {
         let saved = UserDefaults.standard.string(forKey: Self.homeStorageKey) ?? ""
         if !saved.isEmpty, let parsed = try? Endpoint.parse(saved) {
             _endpoint = State(initialValue: parsed)
+        } else if let prepair = Self.loadBundledPrepairURL(),
+                  let parsed = try? Endpoint.parse(prepair) {
+            _endpoint = State(initialValue: parsed)
         }
+    }
+
+    private static func loadBundledPrepairURL() -> String? {
+        if let raw = Bundle.main.object(forInfoDictionaryKey: "XingyuDefaultLaunchURL") as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !trimmed.hasPrefix("$(") {
+                return trimmed
+            }
+        }
+        if let fileURL = Bundle.main.url(forResource: "xingyu-prepair", withExtension: "txt"),
+           let raw = try? String(contentsOf: fileURL, encoding: .utf8) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return nil
     }
 
     var body: some View {
