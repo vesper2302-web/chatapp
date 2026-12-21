@@ -1,5 +1,5 @@
 {
-  "version": "2.2.2",
+  "version": "2.2.3",
   "channel": "main",
-  "notes": "iPhone 原生客户端新增 AVAudioRecorder 麦克风桥接与 ATS 兼容，支持 iPhone 局域网语音转文字直发与 TTS 播报"
+  "notes": "手机端升级 Telegram / Apple 弹簧动态回复效果：发送气泡右下弹簧上浮、思考呼吸气泡与 AI 回复渐进柔显展开（点按可即刻完整显示）"
 }

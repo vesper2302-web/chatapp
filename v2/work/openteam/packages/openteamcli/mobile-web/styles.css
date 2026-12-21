@@ -661,7 +661,63 @@ html, body {
 }
 
 .bubble.bubble-pop-in {
-  animation: bubblePopIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: left bottom;
+  animation: tgAssistantSpring 0.46s cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.msg-row.user .bubble.bubble-pop-in,
+.bubble.bubble-tg-send {
+  transform-origin: right bottom;
+  animation: tgUserSpring 0.38s cubic-bezier(0.22, 1.15, 0.36, 1) both;
+}
+
+.bubble-body.tg-revealing {
+  --tg-reveal: 0%;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(var(--tg-reveal) - 26%),
+    rgba(0, 0, 0, 0.55) calc(var(--tg-reveal) - 10%),
+    transparent var(--tg-reveal)
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(var(--tg-reveal) - 26%),
+    rgba(0, 0, 0, 0.55) calc(var(--tg-reveal) - 10%),
+    transparent var(--tg-reveal)
+  );
+  will-change: mask-image, -webkit-mask-image;
+}
+
+@keyframes tgAssistantSpring {
+  0% {
+    opacity: 0;
+    transform: translate3d(-8px, 16px, 0) scale(0.91);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tgUserSpring {
+  0% {
+    opacity: 0;
+    transform: translate3d(10px, 20px, 0) scale(0.89);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -1.5px, 0) scale(1.012);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @keyframes bubblePopIn {
@@ -676,7 +732,10 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bubble.bubble-pop-in { animation: none; }
+  .bubble.bubble-pop-in,
+  .msg-row.user .bubble.bubble-pop-in,
+  .bubble.bubble-tg-send { animation: none; }
+  .bubble-body.tg-revealing { -webkit-mask-image: none; mask-image: none; }
 }
 
 .bubble.menu-active {
@@ -802,15 +861,16 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 12px;
+  padding: 7px 13px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 18px 18px 18px 6px;
   background: var(--surface-solid);
   color: var(--text-secondary);
   font-size: 12px;
   box-shadow: var(--shadow-sm);
-  animation: typing-in 0.24s ease-out;
-  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  transform-origin: left bottom;
+  animation: typing-in 0.34s cubic-bezier(0.22, 1.14, 0.36, 1) both;
+  transition: background 0.22s ease, border-color 0.22s ease, color 0.22s ease, transform 0.22s ease;
 }
 
 .typing-bubble.stage-thinking {
@@ -857,27 +917,30 @@ html, body {
 
 .typing-dots {
   display: inline-flex;
-  gap: 3px;
+  align-items: center;
+  gap: 3.5px;
 }
 
 .typing-dots i {
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: currentColor;
-  animation: typing-dot 1.2s ease-in-out infinite;
+  animation: typing-dot 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-.typing-dots i:nth-child(2) { animation-delay: 0.14s; }
-.typing-dots i:nth-child(3) { animation-delay: 0.28s; }
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.30s; }
 
 @keyframes typing-in {
-  from { opacity: 0; transform: translateY(3px); }
+  0% { opacity: 0; transform: translate3d(-6px, 12px, 0) scale(0.86); }
+  70% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.015); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes typing-dot {
-  0%, 60%, 100% { opacity: 0.5; }
-  25% { opacity: 1; transform: translateY(-3px); }
+  0%, 62%, 100% { opacity: 0.38; transform: translateY(0) scale(0.84); }
+  28% { opacity: 1; transform: translateY(-3.5px) scale(1.16); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1456,6 +1456,56 @@
       el.btnScrollBottom.textContent = '↓ ' + name + ' · ' + preview;
     }
     const animateNew = existing.size > 0 || (state.sending && latest?.type === 'user');
+    function runTelegramReveal(bubble) {
+      if (!bubble || reducedMotion?.matches) return;
+      if (bubble.classList.contains('bubble-sticker') || bubble.classList.contains('bubble-voice')) return;
+      const body = bubble.querySelector('.bubble-body');
+      if (!body) return;
+      requestAnimationFrame(() => {
+        if (!bubble.isConnected) return;
+        const fullHeight = bubble.scrollHeight;
+        if (fullHeight <= 44) return;
+        const startHeight = Math.min(34, fullHeight);
+        const duration = Math.min(1100, Math.max(460, 300 + fullHeight * 2.0));
+        let done = false;
+        let rafId = 0;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (rafId) cancelAnimationFrame(rafId);
+          bubble.style.maxHeight = '';
+          bubble.style.overflow = '';
+          body.classList.remove('tg-revealing');
+          body.style.removeProperty('--tg-reveal');
+          bubble.removeEventListener('click', finish);
+          if (state.stickToBottom && !isUserTouching) scrollToBottom(false, false);
+        };
+        bubble.style.maxHeight = `${startHeight}px`;
+        bubble.style.overflow = 'hidden';
+        body.classList.add('tg-revealing');
+        body.style.setProperty('--tg-reveal', '8%');
+        bubble.addEventListener('click', finish, { once: true });
+        const t0 = performance.now();
+        const step = (now) => {
+          if (done || !bubble.isConnected) return;
+          const p = Math.min(1, (now - t0) / duration);
+          const ease = 1 - Math.pow(1 - p, 3);
+          const curH = startHeight + (fullHeight - startHeight) * ease;
+          bubble.style.maxHeight = `${Math.ceil(curH)}px`;
+          body.style.setProperty('--tg-reveal', `${Math.round(8 + ease * 124)}%`);
+          if (state.stickToBottom && !isUserTouching) {
+            el.timeline.scrollTop = el.timeline.scrollHeight;
+            lastScrollTop = el.timeline.scrollTop;
+          }
+          if (p >= 1) {
+            finish();
+          } else {
+            rafId = requestAnimationFrame(step);
+          }
+        };
+        rafId = requestAnimationFrame(step);
+      });
+    }
     const template = document.createElement('template');
     rows.forEach((html, index) => {
       const { id } = display[index];
@@ -1465,18 +1515,21 @@
       if (!row || renderedRows.get(row) !== html) {
         template.innerHTML = html.trim();
         const next = template.content.firstElementChild;
+        const pendingReveals = [];
         if (animateNew && isNewRow && index >= state.messages.length - 4 && !seenAnimatedMsgIds.has(id)) {
           seenAnimatedMsgIds.add(id);
           const bubbles = next.querySelectorAll('.bubble');
           const msgObj = display[index];
+          const isAssistantMsg = msgObj && msgObj.type === 'assistant';
           let accDelay = 0;
           bubbles.forEach((bubble, bi) => {
             if (bi === 0) {
-              bubble.classList.add('bubble-pop-in');
+              bubble.classList.add(isAssistantMsg ? 'bubble-pop-in' : 'bubble-tg-send');
+              if (isAssistantMsg) pendingReveals.push(bubble);
             } else {
               const isStickerBubble = bubble.classList.contains('bubble-sticker');
               const prevLen = (bubbles[bi - 1].textContent || '').trim().length;
-              accDelay += isStickerBubble ? 420 : Math.min(1350, Math.max(850, 680 + prevLen * 14));
+              accDelay += isStickerBubble ? 260 : Math.min(540, Math.max(240, 220 + prevLen * 5));
               bubble.classList.add('bubble-pending');
               const revealDelay = accDelay;
               setTimeout(() => {
@@ -1484,6 +1537,7 @@
                 const shouldScroll = state.stickToBottom && !isUserTouching;
                 bubble.classList.remove('bubble-pending');
                 bubble.classList.add('bubble-pop-in');
+                if (isAssistantMsg) runTelegramReveal(bubble);
                 if (shouldScroll) {
                   scrollToBottom(true, false);
                 } else {
@@ -1492,8 +1546,8 @@
               }, revealDelay);
             }
           });
-          if (msgObj && msgObj.type === 'assistant' && bubbles.length > 0) {
-            const cascadeEnd = Date.now() + accDelay + 420;
+          if (isAssistantMsg && bubbles.length > 0) {
+            const cascadeEnd = Date.now() + accDelay + 480;
             lastReplyCascadeEndAt = Math.max(lastReplyCascadeEndAt, cascadeEnd);
           }
         } else {
@@ -1511,6 +1565,7 @@
         const anchor = el.messageList.children[index];
         if (anchor !== row) el.messageList.insertBefore(row, anchor ?? null);
         for (const image of row.querySelectorAll('.message-image')) watchAttachment(image);
+        for (const b of pendingReveals) runTelegramReveal(b);
       } else {
         const anchor = el.messageList.children[index];
         if (anchor !== row) el.messageList.insertBefore(row, anchor ?? null);
