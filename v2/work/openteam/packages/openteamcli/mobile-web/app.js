@@ -252,8 +252,8 @@
   function siteKind(siteOrName) {
     const s = String(siteOrName || '').toLowerCase();
     if (s === 'dsh' || s.includes('dsh') || s.includes('harness')) return 'dsh';
-    if (s.includes('chatgpt') || s.includes('gpt') || s.includes('openai')) return 'gpt';
-    if (s.includes('gemini') || s.includes('google')) return 'gemini';
+    if (s.includes('chatgpt') || s.includes('gpt') || s.includes('openai') || s.includes('琪琪')) return 'gpt';
+    if (s.includes('gemini') || s.includes('google') || s.includes('奈奈')) return 'gemini';
     if (s.includes('deepseek') || s.includes('深蓝')) return 'deepseek';
     return 'other';
   }
@@ -262,7 +262,7 @@
     const kind = siteKind(siteOrName);
     if (kind === 'gpt') return '/avatar-gpt.png';
     if (kind === 'gemini') return '/avatar-gemini.png';
-    if (kind === 'deepseek') return '/avatar-deepseek.svg';
+    if (kind === 'deepseek') return '/avatar-deepseek.png';
     if (kind === 'dsh') return '/avatar-dsh.svg';
     return '';
   }

@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0",
+  "version": "2.1.1",
   "channel": "main",
-  "notes": "Windows 主机 + Mac 远程客户端架构、Apple HIG macOS 圆角图标与 UI 适配、DSH CLI 角色与实时推送更新同步"
+  "notes": "更新 GPT（琪琪）、Gemini（奈奈）、DeepSeek（深蓝）角色自定义头像（桌面端与手机端统一生效）"
 }
