@@ -151,19 +151,29 @@
           </div>
         </div>
         <div id="voiceBar" class="voice-bar hidden" role="status">
-          <div class="voice-bar-left">
+          <button id="btnVoiceCancel" type="button" class="voice-bar-cancel" title="取消录音 (Esc)">取消</button>
+          <div class="voice-bar-center">
             <span class="voice-pulse"></span>
-            <span id="voiceStatusText">正在录音 00:00…</span>
+            <span class="voice-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <span id="voiceStatusText" class="voice-bar-timer">00:00</span>
+            <span class="voice-bar-hint">Enter 发送 · Esc 取消</span>
           </div>
-          <div class="voice-bar-actions">
-            <button id="btnVoiceStop" type="button" class="pill-btn active small">停止并转文字</button>
-            <button id="btnVoiceCancel" type="button" class="pill-btn subtle small">取消</button>
-          </div>
+          <button id="btnVoiceStop" type="button" class="voice-bar-send">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+            <span id="voiceStopLabel">发送</span>
+          </button>
         </div>
         <div class="composer-input-row">
           <button id="btnAttach" class="icon-btn" type="button" title="上传图片">🖼</button>
           <input id="fileInput" type="file" accept="image/*" multiple hidden />
-          <button id="btnVoiceInput" class="icon-btn voice-btn" type="button" title="点击开始/停止语音转文字（Alt+V）">🎤</button>
+          <button id="btnVoiceInput" class="icon-btn voice-btn" type="button" title="语音输入（Alt+V）" aria-label="语音输入">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9.25" y="3" width="5.5" height="10.5" rx="2.75"/>
+              <path d="M6.25 11.25a5.75 5.75 0 0 0 11.5 0"/>
+              <path d="M12 17v3.5"/>
+              <path d="M9.5 20.5h5"/>
+            </svg>
+          </button>
           <textarea id="msgInput" rows="1" placeholder="说点什么…（支持语音输入、粘贴截图）"></textarea>
           <button id="btnSend" class="send-btn" type="button" disabled>发送</button>
         </div>

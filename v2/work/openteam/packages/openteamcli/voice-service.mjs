@@ -216,6 +216,7 @@ export function createVoiceService(options = {}) {
       lastMeta = {
         asr: Boolean(res.asr),
         tts: Boolean(res.tts),
+        engine: res.engine || lastMeta.engine || 'qwen3-asr-0.6b',
         model: res.model || lastMeta.model,
         device: res.device || lastMeta.device,
         loaded: Boolean(res.loaded),
@@ -224,7 +225,7 @@ export function createVoiceService(options = {}) {
         ok: true,
         asr: {
           ready: Boolean(res.asr),
-          engine: 'faster-whisper',
+          engine: lastMeta.engine,
           model: lastMeta.model,
           device: lastMeta.device,
           loaded: lastMeta.loaded,

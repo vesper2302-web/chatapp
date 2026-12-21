@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Xingyu v2 Unified Voice Worker (ASR: faster-whisper, TTS: edge-tts).
-Speaks newline-delimited JSON on stdin/stdout so the Whisper model stays warm
+Xingyu v2 Unified Voice Worker (ASR: Qwen3-ASR-0.6B via sherpa-onnx / faster-whisper fallback, TTS: edge-tts).
+Speaks newline-delimited JSON on stdin/stdout so the ASR model stays warm
 across voice messages.
 """
 import asyncio
+import glob
 import json
 import os
 import shutil
@@ -25,6 +26,11 @@ _MODEL = None
 _MODEL_NAME = None
 _MODEL_DEVICE = None
 _MODEL_COMPUTE = None
+_QWEN_RECOGNIZER = None
+_QWEN_MODEL_DIR = None
+_ACTIVE_ENGINE = None
+
+DEFAULT_HOTWORDS = "GPT,Gemini,DeepSeek,DSH,Mac,Windows,iPhone,星语,千问"
 
 
 def _has_module(name: str) -> bool:
@@ -33,6 +39,71 @@ def _has_module(name: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def _find_qwen3_asr_dir():
+    env_dir = (os.environ.get("XINGYU_QWEN_ASR_DIR") or "").strip()
+    candidates = []
+    if env_dir:
+        candidates.append(env_dir)
+    v2_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    models_root = os.path.join(v2_root, "data", "models")
+    candidates.append(os.path.join(models_root, "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"))
+    if os.path.isdir(models_root):
+        for path in sorted(glob.glob(os.path.join(models_root, "*qwen3-asr*")), reverse=True):
+            if path not in candidates:
+                candidates.append(path)
+    for d in candidates:
+        if not d or not os.path.isdir(d):
+            continue
+        conv = os.path.join(d, "conv_frontend.onnx")
+        enc = os.path.join(d, "encoder.int8.onnx") if os.path.exists(os.path.join(d, "encoder.int8.onnx")) else os.path.join(d, "encoder.onnx")
+        dec = os.path.join(d, "decoder.int8.onnx") if os.path.exists(os.path.join(d, "decoder.int8.onnx")) else os.path.join(d, "decoder.onnx")
+        tok = os.path.join(d, "tokenizer")
+        if os.path.exists(conv) and os.path.exists(enc) and os.path.exists(dec) and os.path.isdir(tok):
+            return d, conv, enc, dec, tok
+    return None
+
+
+def _preferred_asr_engine() -> str:
+    pref = (os.environ.get("XINGYU_ASR_ENGINE") or "auto").strip().lower()
+    if pref == "whisper":
+        return "faster-whisper"
+    if _has_module("sherpa_onnx") and _find_qwen3_asr_dir() is not None:
+        return "qwen3-asr-0.6b"
+    if _has_module("faster_whisper"):
+        return "faster-whisper"
+    return "unavailable"
+
+
+def _load_qwen3_asr():
+    global _QWEN_RECOGNIZER, _QWEN_MODEL_DIR, _ACTIVE_ENGINE
+    if _QWEN_RECOGNIZER is not None:
+        return _QWEN_RECOGNIZER
+    found = _find_qwen3_asr_dir()
+    if not found:
+        raise RuntimeError("qwen3_asr_model_not_found")
+    model_dir, conv, enc, dec, tok = found
+    import sherpa_onnx
+
+    default_threads = min(8, max(4, (os.cpu_count() or 4) // 2))
+    num_threads = int(os.environ.get("XINGYU_ASR_THREADS") or default_threads)
+    hotwords = os.environ.get("XINGYU_ASR_HOTWORDS", DEFAULT_HOTWORDS)
+
+    _QWEN_RECOGNIZER = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+        conv_frontend=conv,
+        encoder=enc,
+        decoder=dec,
+        tokenizer=tok,
+        num_threads=num_threads,
+        provider="cpu",
+        max_total_len=512,
+        max_new_tokens=160,
+        hotwords=hotwords,
+    )
+    _QWEN_MODEL_DIR = model_dir
+    _ACTIVE_ENGINE = "qwen3-asr-0.6b"
+    return _QWEN_RECOGNIZER
 
 
 def _ensure_wav_16k(input_path: str):
@@ -145,10 +216,31 @@ def _read_audio_float32(audio_path: str):
 
 
 def _transcribe_file(audio_path: str, language: str = "zh"):
-    global _MODEL, _MODEL_DEVICE, _MODEL_COMPUTE
+    global _MODEL, _MODEL_DEVICE, _MODEL_COMPUTE, _ACTIVE_ENGINE
     t0 = time.perf_counter()
     audio_np = _read_audio_float32(audio_path)
+
+    if _preferred_asr_engine() == "qwen3-asr-0.6b":
+        try:
+            recognizer = _load_qwen3_asr()
+            stream = recognizer.create_stream()
+            stream.accept_waveform(16000, audio_np)
+            recognizer.decode_stream(stream)
+            text = (getattr(stream.result, "text", "") or "").strip()
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return {
+                "ok": True,
+                "text": text,
+                "language": language or "zh",
+                "durationMs": elapsed_ms,
+                "engine": "qwen3-asr-0.6b(int8-local)",
+            }
+        except Exception as qwen_err:
+            if not _has_module("faster_whisper"):
+                raise qwen_err
+
     model = _load_whisper()
+    _ACTIVE_ENGINE = "faster-whisper"
     lang_arg = language if language and language != "auto" else None
     initial_prompt = "以下是普通话简体中文对话，可能包含 GPT、Gemini、DeepSeek、DSH、Mac、Windows 等词汇。"
     try:
@@ -212,18 +304,26 @@ def _tts_to_file(text: str, voice: str, out_path: str, rate: str = "+0%"):
 def _handle(req: dict) -> dict:
     cmd = req.get("cmd")
     if cmd == "ping":
+        eng = _preferred_asr_engine()
+        is_qwen = eng == "qwen3-asr-0.6b"
         return {
             "ok": True,
-            "asr": _has_module("faster_whisper"),
+            "asr": eng != "unavailable",
             "tts": _has_module("edge_tts"),
-            "model": _MODEL_NAME or os.environ.get("XINGYU_ASR_MODEL", "base"),
-            "device": _MODEL_DEVICE or "lazy",
-            "loaded": _MODEL is not None,
+            "engine": eng,
+            "model": "Qwen3-ASR-0.6B-int8" if is_qwen else (_MODEL_NAME or os.environ.get("XINGYU_ASR_MODEL", "base")),
+            "device": "cpu-int8" if is_qwen else (_MODEL_DEVICE or "lazy"),
+            "loaded": (_QWEN_RECOGNIZER is not None) if is_qwen else (_MODEL is not None),
         }
     if cmd == "warmup":
+        eng = _preferred_asr_engine()
+        if eng == "qwen3-asr-0.6b":
+            _load_qwen3_asr()
+            return {"ok": True, "engine": "qwen3-asr-0.6b", "model": "Qwen3-ASR-0.6B-int8", "device": "cpu-int8"}
         _load_whisper()
         return {
             "ok": True,
+            "engine": "faster-whisper",
             "model": _MODEL_NAME,
             "device": _MODEL_DEVICE,
             "compute": _MODEL_COMPUTE,
@@ -246,9 +346,11 @@ def _handle(req: dict) -> dict:
 
 def main():
     if "--serve" in sys.argv:
+        eng = _preferred_asr_engine()
         sys.stdout.write(json.dumps({
             "ready": True,
-            "asr": _has_module("faster_whisper"),
+            "asr": eng != "unavailable",
+            "engine": eng,
             "tts": _has_module("edge_tts"),
         }, ensure_ascii=False) + "\n")
         sys.stdout.flush()

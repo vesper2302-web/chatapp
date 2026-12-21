@@ -624,17 +624,26 @@
   }
 
   function setVoiceBarState(mode, text = '') {
+    const composer = document.querySelector('.composer');
     const bar = $('voiceBar');
     const btn = $('btnVoiceInput');
     const label = $('voiceStatusText');
     const stopBtn = $('btnVoiceStop');
-    if (bar) bar.classList.toggle('hidden', mode === 'idle');
+    const stopLabel = $('voiceStopLabel');
+    const cancelBtn = $('btnVoiceCancel');
+    const active = mode !== 'idle';
+    if (composer) composer.classList.toggle('is-voice-active', active);
+    if (bar) {
+      bar.classList.toggle('hidden', !active);
+      bar.classList.toggle('is-transcribing', mode === 'transcribing');
+    }
     if (label && text) label.textContent = text;
     if (stopBtn) stopBtn.classList.toggle('hidden', mode !== 'recording');
+    if (stopLabel) stopLabel.textContent = state.voiceAutoSend ? '发送' : '转文字';
+    if (cancelBtn) cancelBtn.disabled = mode === 'transcribing';
     if (btn) {
       btn.classList.toggle('recording', mode === 'recording');
       btn.classList.toggle('transcribing', mode === 'transcribing');
-      btn.textContent = mode === 'recording' ? '⏹' : (mode === 'transcribing' ? '⏳' : '🎤');
     }
   }
 
@@ -673,12 +682,12 @@
       };
       source.connect(processor);
       processor.connect(ctx.destination);
-      setVoiceBarState('recording', '正在录音 00:00… 说完点停止即可转文字');
+      setVoiceBarState('recording', '00:00');
       voiceRec.timer = setInterval(() => {
         const sec = Math.floor((Date.now() - voiceRec.startedAt) / 1000);
         const mm = String(Math.floor(sec / 60)).padStart(2, '0');
         const ss = String(sec % 60).padStart(2, '0');
-        setVoiceBarState('recording', `正在录音 ${mm}:${ss}… 说完点停止即可转文字`);
+        setVoiceBarState('recording', `${mm}:${ss}`);
         if (sec >= 90) void stopVoiceRecording();
       }, 250);
     } catch (err) {
@@ -708,7 +717,7 @@
       return;
     }
     voiceRec.transcribing = true;
-    setVoiceBarState('transcribing', '正在识别语音为文字…');
+    setVoiceBarState('transcribing', '千问识别中…');
     try {
       const wavBlob = encodeWav16k(chunks, rate);
       const res = await fetch('/v1/voice/transcribe?language=zh', {
@@ -1065,6 +1074,16 @@
       e.preventDefault();
       if (voiceRec.recording) void stopVoiceRecording();
       else void startVoiceRecording();
+      return;
+    }
+    if (voiceRec.recording) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        void stopVoiceRecording();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelVoiceRecording();
+      }
     }
   });
   updateVoiceToggleUI();

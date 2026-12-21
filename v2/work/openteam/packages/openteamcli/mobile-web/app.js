@@ -3210,13 +3210,15 @@
     const mVoice = { recording: false, transcribing: false, nativeMode: false, stream: null, ctx: null, src: null, proc: null, chunks: [], rate: 48000, startedAt: 0, timer: null, sr: null };
     const mVoiceBtn = $('btnVoiceInput');
     const mVoiceBar = $('voiceBar');
+    const mVoiceDock = document.querySelector('.composer-dock');
     const mVoiceStatus = $('voiceStatusText');
     const mVoiceStop = $('btnVoiceStop');
     const mVoiceCancel = $('btnVoiceCancel');
+    const mVoiceCenter = $('voiceLiveCenter');
 
     async function sendBase64AudioForTranscribe(audioBase64, mimeType = 'audio/wav') {
       mVoice.transcribing = true;
-      setMobileVoiceUI('transcribing', '⏳ 正在转文字…');
+      setMobileVoiceUI('transcribing', '千问识别中…');
       try {
         const resp = await fetch(`${getApiOrigin()}/v1/voice/transcribe?language=zh`, {
           method: 'POST',
@@ -3247,11 +3249,11 @@
         mVoice.recording = true;
         mVoice.nativeMode = true;
         mVoice.startedAt = Date.now();
-        setMobileVoiceUI('recording', '🎙 正在录音 00:00…');
+        setMobileVoiceUI('recording', '00:00');
         clearInterval(mVoice.timer);
         mVoice.timer = setInterval(() => {
           const sec = Math.floor((Date.now() - mVoice.startedAt) / 1000);
-          setMobileVoiceUI('recording', `🎙 正在录音 ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}…`);
+          setMobileVoiceUI('recording', `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
           if (sec >= 90) void finishMobileVoice();
         }, 250);
         return;
@@ -3319,12 +3321,16 @@
     }
 
     function setMobileVoiceUI(mode, text = '') {
-      if (mVoiceBar) mVoiceBar.classList.toggle('hidden', mode === 'idle');
-      if (mVoiceStatus && text) mVoiceStatus.textContent = text;
-      if (mVoiceBtn) {
-        mVoiceBtn.classList.toggle('recording', mode === 'recording');
-        mVoiceBtn.textContent = mode === 'recording' ? '⏹' : (mode === 'transcribing' ? '⏳' : '🎤');
+      const active = mode !== 'idle';
+      if (mVoiceDock) mVoiceDock.classList.toggle('is-voice-active', active);
+      if (mVoiceBar) {
+        mVoiceBar.classList.toggle('hidden', !active);
+        mVoiceBar.classList.toggle('is-transcribing', mode === 'transcribing');
       }
+      if (mVoiceStop) mVoiceStop.classList.toggle('hidden', mode !== 'recording');
+      if (mVoiceCancel) mVoiceCancel.disabled = mode === 'transcribing';
+      if (mVoiceStatus && text) mVoiceStatus.textContent = text;
+      if (mVoiceBtn) mVoiceBtn.classList.toggle('recording', mode === 'recording');
     }
 
     async function startMobileVoice() {
@@ -3346,10 +3352,10 @@
           mVoice.chunks = []; mVoice.rate = ctx.sampleRate || 48000; mVoice.recording = true; mVoice.startedAt = Date.now();
           proc.onaudioprocess = ev => { if (mVoice.recording) mVoice.chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0))); };
           src.connect(proc); proc.connect(ctx.destination);
-          setMobileVoiceUI('recording', '🎙 正在录音 00:00…');
+          setMobileVoiceUI('recording', '00:00');
           mVoice.timer = setInterval(() => {
             const sec = Math.floor((Date.now() - mVoice.startedAt) / 1000);
-            setMobileVoiceUI('recording', `🎙 正在录音 ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}…`);
+            setMobileVoiceUI('recording', `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
             if (sec >= 90) void finishMobileVoice();
           }, 250);
           return;
@@ -3366,7 +3372,7 @@
         sr.interimResults = false;
         mVoice.sr = sr;
         mVoice.recording = true;
-        setMobileVoiceUI('recording', '🎙 请说话（系统语音识别中）…');
+        setMobileVoiceUI('recording', '请说话…');
         sr.onresult = ev => {
           const text = ev.results?.[0]?.[0]?.transcript?.trim();
           mVoice.recording = false; mVoice.sr = null; setMobileVoiceUI('idle');
@@ -3388,7 +3394,7 @@
       if (mVoice.nativeMode && window.webkit?.messageHandlers?.xingyuVoice) {
         clearInterval(mVoice.timer); mVoice.timer = null;
         mVoice.recording = false; mVoice.nativeMode = false;
-        setMobileVoiceUI('transcribing', '⏳ 正在转文字…');
+        setMobileVoiceUI('transcribing', '千问识别中…');
         try { window.webkit.messageHandlers.xingyuVoice.postMessage('stop'); } catch {}
         return;
       }
@@ -3401,7 +3407,7 @@
       mVoice.chunks = [];
       if (!chunks.length || elapsed < 350) { setMobileVoiceUI('idle'); showToast('录音太短'); return; }
       mVoice.transcribing = true;
-      setMobileVoiceUI('transcribing', '⏳ 正在转文字…');
+      setMobileVoiceUI('transcribing', '千问识别中…');
       try {
         const wav = encodeMobileWav16k(chunks, rate);
         const resp = await fetch(`${getApiOrigin()}/v1/voice/transcribe?language=zh`, {
@@ -3429,6 +3435,7 @@
 
     if (mVoiceBtn) mVoiceBtn.addEventListener('click', () => { if (mVoice.recording) void finishMobileVoice(); else void startMobileVoice(); });
     if (mVoiceStop) mVoiceStop.addEventListener('click', () => void finishMobileVoice());
+    if (mVoiceCenter) mVoiceCenter.addEventListener('click', () => { if (mVoice.recording) void finishMobileVoice(); });
     if (mVoiceCancel) mVoiceCancel.addEventListener('click', () => {
       if (mVoice.nativeMode && window.webkit?.messageHandlers?.xingyuVoice) {
         try { window.webkit.messageHandlers.xingyuVoice.postMessage('cancel'); } catch {}
