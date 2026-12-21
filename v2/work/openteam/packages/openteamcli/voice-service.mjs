@@ -313,9 +313,39 @@ export function createVoiceService(options = {}) {
     }
   }
 
+  async function warmup() {
+    try {
+      const res = await callWorker({ cmd: 'warmup' }, 45_000)
+      lastMeta = {
+        ...lastMeta,
+        asr: true,
+        engine: res.engine || lastMeta.engine,
+        model: res.model || lastMeta.model,
+        device: res.device || lastMeta.device,
+        loaded: true,
+      }
+      return { ok: true, ...lastMeta }
+    } catch (err) {
+      return { ok: false, error: err?.message || 'warmup_failed' }
+    }
+  }
+
+  let warmupTimer = null
+  if (options.autoWarmup !== false) {
+    warmupTimer = setTimeout(() => {
+      warmupTimer = null
+      void warmup()
+    }, 1200)
+    warmupTimer.unref?.()
+  }
+
   function close() {
+    if (warmupTimer) {
+      clearTimeout(warmupTimer)
+      warmupTimer = null
+    }
     cleanupWorker('service_closed')
   }
 
-  return { status, transcribe, synthesize, close }
+  return { status, warmup, transcribe, synthesize, close }
 }

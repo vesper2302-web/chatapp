@@ -718,7 +718,7 @@
       return;
     }
     voiceRec.transcribing = true;
-    setVoiceBarState('transcribing', '千问识别中…');
+    setVoiceBarState('transcribing', '极速识别中…');
     try {
       const wavBlob = encodeWav16k(chunks, rate);
       const res = await fetch('/v1/voice/transcribe?language=zh', {

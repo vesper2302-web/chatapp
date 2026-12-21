@@ -3339,7 +3339,7 @@
 
     async function sendBase64AudioForTranscribe(audioBase64, mimeType = 'audio/wav') {
       mVoice.transcribing = true;
-      setMobileVoiceUI('transcribing', '千问识别中…');
+      setMobileVoiceUI('transcribing', '极速识别中…');
       try {
         const resp = await fetch(`${getApiOrigin()}/v1/voice/transcribe?language=zh`, {
           method: 'POST',
@@ -3515,7 +3515,7 @@
       if (mVoice.nativeMode && window.webkit?.messageHandlers?.xingyuVoice) {
         clearInterval(mVoice.timer); mVoice.timer = null;
         mVoice.recording = false; mVoice.nativeMode = false;
-        setMobileVoiceUI('transcribing', '千问识别中…');
+        setMobileVoiceUI('transcribing', '极速识别中…');
         try { window.webkit.messageHandlers.xingyuVoice.postMessage('stop'); } catch {}
         return;
       }
@@ -3528,7 +3528,7 @@
       mVoice.chunks = [];
       if (!chunks.length || elapsed < 350) { setMobileVoiceUI('idle'); showToast('录音太短'); return; }
       mVoice.transcribing = true;
-      setMobileVoiceUI('transcribing', '千问识别中…');
+      setMobileVoiceUI('transcribing', '极速识别中…');
       try {
         const wav = encodeMobileWav16k(chunks, rate);
         const resp = await fetch(`${getApiOrigin()}/v1/voice/transcribe?language=zh`, {

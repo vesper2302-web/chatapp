@@ -26,6 +26,8 @@ _MODEL = None
 _MODEL_NAME = None
 _MODEL_DEVICE = None
 _MODEL_COMPUTE = None
+_SENSE_RECOGNIZER = None
+_SENSE_MODEL_DIR = None
 _QWEN_RECOGNIZER = None
 _QWEN_MODEL_DIR = None
 _ACTIVE_ENGINE = None
@@ -39,6 +41,28 @@ def _has_module(name: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def _find_sense_voice_dir():
+    env_dir = (os.environ.get("XINGYU_SENSE_VOICE_DIR") or "").strip()
+    candidates = []
+    if env_dir:
+        candidates.append(env_dir)
+    v2_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    models_root = os.path.join(v2_root, "data", "models")
+    candidates.append(os.path.join(models_root, "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"))
+    if os.path.isdir(models_root):
+        for path in sorted(glob.glob(os.path.join(models_root, "*sense-voice*")), reverse=True):
+            if path not in candidates:
+                candidates.append(path)
+    for d in candidates:
+        if not d or not os.path.isdir(d):
+            continue
+        model = os.path.join(d, "model.int8.onnx") if os.path.exists(os.path.join(d, "model.int8.onnx")) else os.path.join(d, "model.onnx")
+        tokens = os.path.join(d, "tokens.txt")
+        if os.path.exists(model) and os.path.exists(tokens):
+            return d, model, tokens
+    return None
 
 
 def _find_qwen3_asr_dir():
@@ -69,11 +93,41 @@ def _preferred_asr_engine() -> str:
     pref = (os.environ.get("XINGYU_ASR_ENGINE") or "auto").strip().lower()
     if pref == "whisper":
         return "faster-whisper"
+    if pref in ("qwen", "qwen3", "qwen3-asr"):
+        if _has_module("sherpa_onnx") and _find_qwen3_asr_dir() is not None:
+            return "qwen3-asr-0.6b"
+    if pref in ("auto", "sensevoice", "sense-voice", "sense-voice-small"):
+        if _has_module("sherpa_onnx") and _find_sense_voice_dir() is not None:
+            return "sense-voice-small"
     if _has_module("sherpa_onnx") and _find_qwen3_asr_dir() is not None:
         return "qwen3-asr-0.6b"
     if _has_module("faster_whisper"):
         return "faster-whisper"
     return "unavailable"
+
+
+def _load_sense_voice():
+    global _SENSE_RECOGNIZER, _SENSE_MODEL_DIR, _ACTIVE_ENGINE
+    if _SENSE_RECOGNIZER is not None:
+        return _SENSE_RECOGNIZER
+    found = _find_sense_voice_dir()
+    if not found:
+        raise RuntimeError("sense_voice_model_not_found")
+    model_dir, model_path, tokens_path = found
+    import sherpa_onnx
+
+    num_threads = int(os.environ.get("XINGYU_ASR_THREADS") or 4)
+    _SENSE_RECOGNIZER = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=model_path,
+        tokens=tokens_path,
+        num_threads=num_threads,
+        provider="cpu",
+        language="auto",
+        use_itn=True,
+    )
+    _SENSE_MODEL_DIR = model_dir
+    _ACTIVE_ENGINE = "sense-voice-small"
+    return _SENSE_RECOGNIZER
 
 
 def _load_qwen3_asr():
@@ -220,7 +274,29 @@ def _transcribe_file(audio_path: str, language: str = "zh"):
     t0 = time.perf_counter()
     audio_np = _read_audio_float32(audio_path)
 
-    if _preferred_asr_engine() == "qwen3-asr-0.6b":
+    eng = _preferred_asr_engine()
+    if eng == "sense-voice-small":
+        try:
+            recognizer = _load_sense_voice()
+            stream = recognizer.create_stream()
+            stream.accept_waveform(16000, audio_np)
+            recognizer.decode_stream(stream)
+            text = (getattr(stream.result, "text", "") or "").strip()
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return {
+                "ok": True,
+                "text": text,
+                "language": language or "zh",
+                "durationMs": elapsed_ms,
+                "engine": "sense-voice-small(int8-local)",
+            }
+        except Exception as sv_err:
+            if _find_qwen3_asr_dir() is not None:
+                eng = "qwen3-asr-0.6b"
+            elif not _has_module("faster_whisper"):
+                raise sv_err
+
+    if eng == "qwen3-asr-0.6b":
         try:
             recognizer = _load_qwen3_asr()
             stream = recognizer.create_stream()
@@ -305,18 +381,32 @@ def _handle(req: dict) -> dict:
     cmd = req.get("cmd")
     if cmd == "ping":
         eng = _preferred_asr_engine()
-        is_qwen = eng == "qwen3-asr-0.6b"
+        if eng == "sense-voice-small":
+            model_label = "SenseVoice-Small-int8"
+            dev_label = "cpu-int8"
+            is_loaded = _SENSE_RECOGNIZER is not None
+        elif eng == "qwen3-asr-0.6b":
+            model_label = "Qwen3-ASR-0.6B-int8"
+            dev_label = "cpu-int8"
+            is_loaded = _QWEN_RECOGNIZER is not None
+        else:
+            model_label = _MODEL_NAME or os.environ.get("XINGYU_ASR_MODEL", "base")
+            dev_label = _MODEL_DEVICE or "lazy"
+            is_loaded = _MODEL is not None
         return {
             "ok": True,
             "asr": eng != "unavailable",
             "tts": _has_module("edge_tts"),
             "engine": eng,
-            "model": "Qwen3-ASR-0.6B-int8" if is_qwen else (_MODEL_NAME or os.environ.get("XINGYU_ASR_MODEL", "base")),
-            "device": "cpu-int8" if is_qwen else (_MODEL_DEVICE or "lazy"),
-            "loaded": (_QWEN_RECOGNIZER is not None) if is_qwen else (_MODEL is not None),
+            "model": model_label,
+            "device": dev_label,
+            "loaded": is_loaded,
         }
     if cmd == "warmup":
         eng = _preferred_asr_engine()
+        if eng == "sense-voice-small":
+            _load_sense_voice()
+            return {"ok": True, "engine": "sense-voice-small", "model": "SenseVoice-Small-int8", "device": "cpu-int8"}
         if eng == "qwen3-asr-0.6b":
             _load_qwen3_asr()
             return {"ok": True, "engine": "qwen3-asr-0.6b", "model": "Qwen3-ASR-0.6B-int8", "device": "cpu-int8"}
