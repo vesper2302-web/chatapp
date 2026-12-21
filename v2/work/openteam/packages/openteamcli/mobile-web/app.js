@@ -335,7 +335,9 @@
     document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
     el.iconSun.classList.toggle('hidden', isDark);
     el.iconMoon.classList.toggle('hidden', !isDark);
-    el.metaThemeColor.setAttribute('content', isDark ? '#19182c' : '#f6f4fc');
+    $('homeIconSun')?.classList.toggle('hidden', isDark);
+    $('homeIconMoon')?.classList.toggle('hidden', !isDark);
+    el.metaThemeColor.setAttribute('content', isDark ? '#0a0b0f' : '#ffffff');
     localStorage.setItem(STORAGE_KEYS.theme, isDark ? 'dark' : 'light');
   }
 
@@ -1782,10 +1784,9 @@
             </span>
             <span class="home-chat-bottom">
               <span class="home-chat-preview">${escapeHtml(preview)}</span>
-              ${!isDm ? '<span class="home-chat-badge">群聊</span>' : ''}
+              ${!isDm ? '<span class="home-chat-badge">群</span>' : ''}
             </span>
           </span>
-          <svg class="home-chat-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
         </button>
       `;
     }).join('');

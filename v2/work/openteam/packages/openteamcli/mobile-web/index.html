@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#f6f4fc" id="metaThemeColor" />
+  <meta name="theme-color" content="#ffffff" id="metaThemeColor" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="stylesheet" href="/styles.css?v=20261221ios2" />
+  <link rel="stylesheet" href="/styles.css?v=20261221aes1" />
 </head>
 <body>
   <div id="navRoot" class="nav-root">
@@ -21,22 +21,36 @@
     <section id="homeScreen" class="nav-screen home-screen" aria-label="消息主界面">
       <header class="home-header">
         <div class="home-header-row">
-          <div class="home-title-group">
-            <h1>星语</h1>
-            <span class="home-online-pill"><span id="homeStatusDot" class="status-dot ok"></span><span id="homeSubText">消息</span></span>
+          <div class="home-brand-mark" aria-label="星语">
+            <span class="home-knot" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" role="img" aria-label="星结">
+<defs>
+<linearGradient id="homeRibbon" gradientUnits="userSpaceOnUse" x1="86" y1="86" x2="222" y2="119">
+<stop stop-color="#9f96d3"/><stop offset=".26" stop-color="#b4a9e5"/><stop offset=".66" stop-color="#d5ccfa"/><stop offset="1" stop-color="#bbaee9"/>
+</linearGradient>
+<linearGradient id="homeBeam" x2=".65" y2="1"><stop stop-color="#c3b7ed"/><stop offset="1" stop-color="#9584cf"/></linearGradient>
+<mask id="homeUnder" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+<rect width="256" height="256" fill="white"/>
+<path d="M143.955 159.153C150.159 158.311 156.259 156.975 162.135 155.180C168.011 153.385 173.663 151.130 178.982 148.469C184.300 145.809 189.286 142.743 193.844 139.347C198.401 135.951 202.531 132.225 206.156 128.259C209.780 124.294 212.900 120.089 215.461 115.749" stroke="black" stroke-width="38" transform="rotate(-120 128 116)" fill="none"/>
+<path d="M143.955 159.153C150.159 158.311 156.259 156.975 162.135 155.180C168.011 153.385 173.663 151.130 178.982 148.469C184.300 145.809 189.286 142.743 193.844 139.347C198.401 135.951 202.531 132.225 206.156 128.259C209.780 124.294 212.900 120.089 215.461 115.749" stroke="black" stroke-width="38" transform="rotate(120 128 116)" fill="none"/>
+</mask>
+</defs>
+<g transform="rotate(0 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#homeUnder)" stroke="url(#homeRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g><g transform="rotate(120 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#homeUnder)" stroke="url(#homeRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g><g transform="rotate(240 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#homeUnder)" stroke="url(#homeRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g><path transform="translate(128 114) scale(.86) translate(-128 -116)" fill="url(#homeBeam)" d="M128 86 Q131 108 142 102 Q136 113 158 116 Q136 119 142 130 Q131 124 128 146 Q125 124 114 130 Q120 119 98 116 Q120 113 114 102 Q125 108 128 86Z"/></svg></span>
+            <span id="homeStatusDot" class="home-brand-dot"></span>
           </div>
+          <span id="homeSubText" class="home-nav-title">消息</span>
           <div class="home-header-actions">
             <button id="btnHomeTheme" class="icon-btn" type="button" title="切换昼夜主题" aria-label="切换昼夜主题">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <svg id="homeIconSun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <svg id="homeIconMoon" class="hidden" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             </button>
             <button id="btnHomeNewGroup" class="icon-btn" type="button" title="新建群聊" aria-label="新建群聊">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
             </button>
           </div>
         </div>
         <div class="home-search-wrap">
-          <svg class="home-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="chatSearchInput" class="home-search" type="search" placeholder="搜索聊天对象或群聊" autocomplete="off" />
+          <svg class="home-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="chatSearchInput" class="home-search" type="search" placeholder="搜索" autocomplete="off" />
         </div>
         <div id="homeCreateWrap" class="home-create-wrap hidden">
           <form id="createChatForm" class="create-chat-form">
@@ -357,6 +371,6 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="/app.js?v=20261221ios2"></script>
+  <script src="/app.js?v=20261221aes1"></script>
 </body>
 </html>
