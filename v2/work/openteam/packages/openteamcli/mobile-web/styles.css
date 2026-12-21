@@ -2644,3 +2644,101 @@ html, body {
 .voice-input-btn:active {
   color: var(--ink);
 }
+
+/* QQ-style persistent translucent mobile header */
+.top-frost { display: none; }
+.mast {
+  position: relative;
+  z-index: 20;
+  margin: 0;
+  padding: calc(8px + var(--safe-top)) 10px 8px;
+  display: block;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--bar-bg) 84%, transparent);
+  border-bottom: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: blur(22px) saturate(145%);
+}
+.qq-topbar {
+  padding: 0;
+  background: transparent;
+  border-bottom: 0;
+  min-height: 44px;
+  gap: 8px;
+}
+.qq-topbar .chat-switcher {
+  gap: 10px;
+  padding: 2px 8px 2px 2px;
+}
+.qq-topbar .chat-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.qq-topbar .status-line {
+  font-size: 11.5px;
+  margin-top: 1px;
+}
+.qq-topbar .topbar-actions {
+  gap: 4px;
+}
+.qq-topbar .topbar-actions .icon-btn {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 50%;
+}
+.qq-topbar .topbar-actions .icon-btn:active,
+.qq-topbar .topbar-actions .icon-btn:hover {
+  background: var(--surface-soft);
+}
+.header-avatar {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1.5px solid var(--rim);
+  background: var(--chip);
+  box-shadow: 0 2px 8px #40316f18;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+.header-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.header-avatar.is-group {
+  border-radius: 12px;
+  padding: 2px;
+  gap: 1.5px;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+}
+.header-avatar.is-group.count-2 {
+  grid-template-rows: 1fr;
+}
+.header-avatar.is-group .header-avatar-tile {
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--surface-solid);
+  font-size: 10px;
+}
+.timeline {
+  --chat-start: calc(68px + var(--safe-top));
+}
+@media(max-height:480px) {
+  .mast { margin: 0; padding-block: calc(4px + var(--safe-top)) 4px; }
+  .timeline { --chat-start: calc(56px + var(--safe-top)); }
+}

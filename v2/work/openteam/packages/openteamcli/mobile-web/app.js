@@ -425,21 +425,24 @@
     if (snap.role) {
       el.statusDot.classList.add('connecting');
       if (snap.stage === 'thinking') {
-        el.statusText.textContent = `${snap.role.name} 正在思考回复…`;
+        el.statusText.textContent = `${snap.role.name} 正在输入…`;
       } else if (snap.stage === 'sending') {
         el.statusText.textContent = `正在发给 ${snap.role.name}…`;
       } else {
         el.statusText.textContent = `${snap.role.name} 排队中…`;
       }
-    } else if (state.roles.length > 0 && readyCount === state.roles.length) {
+    } else if (state.roles.length === 1 && readyCount === 1) {
       el.statusDot.classList.add('ok');
-      el.statusText.textContent = state.wsAuthed ? `已就绪 · ${readyCount} 位在线` : '在线（轮询同步中）';
+      el.statusText.textContent = state.wsAuthed ? '在线' : '在线（同步中）';
+    } else if (state.roles.length > 1 && readyCount === state.roles.length) {
+      el.statusDot.classList.add('ok');
+      el.statusText.textContent = state.wsAuthed ? `${readyCount} 位成员在线` : '在线（同步中）';
     } else if (state.roles.length > 0) {
       el.statusDot.classList.add('connecting');
-      el.statusText.textContent = `${readyCount}/${state.roles.length} 位已就绪`;
+      el.statusText.textContent = `${readyCount}/${state.roles.length} 位在线`;
     } else {
       el.statusDot.classList.add('ok');
-      el.statusText.textContent = '已连接 Edge';
+      el.statusText.textContent = '在线';
     }
   }
 
@@ -737,9 +740,29 @@
     await playback;
   }
 
+  function renderHeaderAvatar() {
+    const box = $('headerAvatar');
+    if (!box) return;
+    const ordered = getOrderedRoles();
+    if (!ordered.length) {
+      box.className = 'header-avatar';
+      box.innerHTML = '✦';
+      return;
+    }
+    if (ordered.length === 1) {
+      box.className = 'header-avatar is-single';
+      box.innerHTML = renderAvatarInner(ordered[0]);
+      return;
+    }
+    const members = ordered.slice(0, 4);
+    box.className = `header-avatar is-group count-${members.length}`;
+    box.innerHTML = members.map(r => `<span class="header-avatar-tile">${renderAvatarInner(r)}</span>`).join('');
+  }
+
   // Render Role Strip & Target Pills
   function renderRolesUI() {
     const ordered = getOrderedRoles();
+    renderHeaderAvatar();
 
     if (!ordered.length) {
       el.roleStrip.classList.add('hidden');
