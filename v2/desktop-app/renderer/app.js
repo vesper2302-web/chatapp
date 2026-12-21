@@ -24,6 +24,7 @@
     voiceAutoSend: localStorage.getItem(STORAGE.voiceAutoSend) !== '0',
     autoSpeak: localStorage.getItem(STORAGE.autoSpeak) === '1',
     speakingMsgId: null,
+    stickToBottom: true,
     replyTo: null,
     draftImages: [],
     detected: null,
@@ -254,6 +255,7 @@
     if (thinking.length) {
       $('typingRow').classList.remove('hidden');
       $('typingRow').textContent = `${thinking.map(r => `${r.name} (${modeLabel(r)})`).join('、')} 正在生成回复…`;
+      scrollToBottom(false);
     } else {
       $('typingRow').classList.add('hidden');
     }
@@ -365,9 +367,48 @@
     }).join('');
   }
 
+  let scrollRaf = 0;
+  function isNearBottom(tl) {
+    if (!tl) return true;
+    return tl.scrollHeight - tl.scrollTop - tl.clientHeight <= 72;
+  }
+
+  function updateJumpBottomBtn() {
+    const btn = $('btnJumpBottom');
+    const tl = $('timeline');
+    if (!btn || !tl) return;
+    const hasOverflow = tl.scrollHeight - tl.clientHeight > 80;
+    btn.classList.toggle('hidden', !hasOverflow || state.stickToBottom);
+  }
+
+  function scrollToBottom(force = false) {
+    const tl = $('timeline');
+    if (!tl) return;
+    if (force) state.stickToBottom = true;
+    if (!state.stickToBottom && !force) {
+      updateJumpBottomBtn();
+      return;
+    }
+    const snap = () => {
+      tl.scrollTop = tl.scrollHeight;
+      updateJumpBottomBtn();
+    };
+    snap();
+    if (scrollRaf) cancelAnimationFrame(scrollRaf);
+    scrollRaf = requestAnimationFrame(() => {
+      snap();
+      scrollRaf = requestAnimationFrame(() => {
+        snap();
+        scrollRaf = 0;
+      });
+    });
+  }
+
   function renderMessages(scrollBottom = false) {
     const empty = $('emptyState');
     const list = $('messageList');
+    const tl = $('timeline');
+    const shouldStick = scrollBottom || state.stickToBottom || isNearBottom(tl);
     empty.classList.toggle('hidden', state.messages.length > 0);
     list.innerHTML = state.messages.map(m => {
       const isUser = m.type === 'user';
@@ -409,13 +450,15 @@
         });
         if (!res.ok) return;
         const blob = await res.blob();
+        img.onload = () => { if (state.stickToBottom) scrollToBottom(false); };
         img.src = URL.createObjectURL(blob);
       } catch {}
     });
 
-    if (scrollBottom) {
-      const tl = $('timeline');
-      tl.scrollTop = tl.scrollHeight;
+    if (shouldStick) {
+      scrollToBottom(scrollBottom);
+    } else {
+      updateJumpBottomBtn();
     }
   }
 
@@ -425,7 +468,8 @@
     if (idx >= 0) state.messages[idx] = { ...prev, ...msg };
     else state.messages.push(msg);
     state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-    renderMessages(true);
+    const forceScroll = msg.type === 'user' || !prev;
+    renderMessages(forceScroll);
     const merged = idx >= 0 ? state.messages[idx] : msg;
     if (state.autoSpeak && merged.type === 'assistant' && merged.status === 'received' && merged.content &&
         (!prev || prev.status !== 'received')) {
@@ -781,6 +825,7 @@
     renderRoleCards();
     const history = await api(`/v1/chats/${encodeURIComponent(chatId)}/messages?afterSeq=0&limit=200`);
     state.messages = history.messages || [];
+    state.stickToBottom = true;
     renderMessages(true);
     connectWs();
   }
@@ -792,6 +837,7 @@
     const targetRoleIds = getActiveTargetIds();
     if (!targetRoleIds.length) { showToast('当前群聊没有可用角色'); return; }
 
+    state.stickToBottom = true;
     input.value = '';
     input.style.height = 'auto';
     updateSendEnabled();
@@ -801,6 +847,7 @@
     const replyToMessageId = state.replyTo?.id;
     state.replyTo = null;
     $('replyBar').classList.add('hidden');
+    scrollToBottom(true);
 
     try {
       await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages`, {
@@ -979,6 +1026,20 @@
     if (files.length) addImageFiles(files);
   });
   $('btnSend').addEventListener('click', () => void sendMessage());
+  $('timeline')?.addEventListener('scroll', () => {
+    const tl = $('timeline');
+    state.stickToBottom = isNearBottom(tl);
+    updateJumpBottomBtn();
+  }, { passive: true });
+  $('btnJumpBottom')?.addEventListener('click', () => scrollToBottom(true));
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (state.stickToBottom) scrollToBottom(false);
+    });
+    for (const node of [$('messageList'), $('typingRow'), document.querySelector('.composer'), $('timeline')]) {
+      if (node) ro.observe(node);
+    }
+  }
   $('btnAttach').addEventListener('click', () => $('fileInput').click());
   $('btnVoiceInput')?.addEventListener('click', () => {
     if (voiceRec.recording) void stopVoiceRecording();

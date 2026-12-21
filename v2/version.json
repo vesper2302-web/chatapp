@@ -1,5 +1,5 @@
 {
-  "version": "2.2.0",
+  "version": "2.2.1",
   "channel": "main",
-  "notes": "新增完整语音系统：支持语音转文字直发（faster-whisper 本地识别 + 16kHz WAV 录音）与 AI 专属语音朗读/自动播报（edge-tts + Windows SAPI 兜底）"
+  "notes": "修复桌面端发送消息及显示「正在生成回复…」后不自动滚动到底部的问题，新增智能吸底滚动与「回到底部」悬浮按钮"
 }
