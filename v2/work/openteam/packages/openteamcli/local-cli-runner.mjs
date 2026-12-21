@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -289,12 +289,44 @@ export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages
   return lines.join('\n')
 }
 
+function imageExtFromMime(mimeType = '', fileName = '') {
+  const m = String(mimeType || '').toLowerCase()
+  if (m.includes('jpeg') || m.includes('jpg')) return '.jpg'
+  if (m.includes('webp')) return '.webp'
+  if (m.includes('gif')) return '.gif'
+  if (m.includes('png')) return '.png'
+  const extMatch = String(fileName || '').match(/\.(png|jpe?g|webp|gif)$/i)
+  return extMatch ? `.${extMatch[1].toLowerCase()}` : '.png'
+}
+
+function materializeImagesInDir(images = [], targetDir) {
+  if (!Array.isArray(images) || !images.length) return []
+  const saved = []
+  images.forEach((img, idx) => {
+    const buf = Buffer.isBuffer(img?.buffer)
+      ? img.buffer
+      : (typeof img?.dataBase64 === 'string' ? Buffer.from(img.dataBase64, 'base64') : null)
+    if (!buf || !buf.length) return
+    const ext = imageExtFromMime(img.mimeType, img.fileName)
+    const filePath = join(targetDir, `image-${idx + 1}${ext}`)
+    writeFileSync(filePath, buf)
+    saved.push({
+      path: filePath,
+      mimeType: img.mimeType || 'image/png',
+      fileName: img.fileName || `image-${idx + 1}${ext}`,
+      buffer: buf,
+    })
+  })
+  return saved
+}
+
 export async function runLocalCli({
   provider = 'chatgpt',
   cliCommand = '',
   cliModel = '',
   cliArgs = '',
   prompt,
+  images = [],
   runsDir,
   timeoutMs = 150_000,
   signal,
@@ -328,6 +360,7 @@ export async function runLocalCli({
           apiKey: 'lm-studio',
           apiModel: firstModel,
           prompt,
+          images,
           timeoutMs,
           signal,
           onChunk,
@@ -349,6 +382,7 @@ export async function runLocalCli({
   const taskDir = join(baseRuns, `task-${randomUUID().slice(0, 12)}`)
   mkdirSync(taskDir, { recursive: true })
   const codexOutFile = join(taskDir, 'codex-last.txt')
+  const savedImages = materializeImagesInDir(images, taskDir)
 
   const isAgy = lower === 'agy' || lower.endsWith('\\agy.exe') || lower.endsWith('/agy')
   const isGeminiCli = lower === 'gemini' || lower.endsWith('\\gemini.cmd') || lower.endsWith('/gemini')
@@ -357,6 +391,34 @@ export async function runLocalCli({
   const isOllama = lower === 'ollama' || lower.endsWith('\\ollama.exe') || lower.endsWith('/ollama')
   const isClaude = lower === 'claude' || lower.endsWith('\\claude.exe') || lower.endsWith('/claude')
   const isOpenCode = lower === 'opencode' || lower.endsWith('\\opencode.exe') || lower.endsWith('/opencode')
+
+  let effectivePrompt = prompt
+  if (savedImages.length > 0) {
+    if (isDsh && (detected.tools.codex.available || detected.tools.agy.available)) {
+      // DeepSeek CLI (dsh) is text-only; pre-extract visual content with local multimodal CLI so DeepSeek can understand images too
+      try {
+        const visionCmd = detected.tools.codex.available ? 'codex' : 'agy'
+        const visionProvider = visionCmd === 'codex' ? 'chatgpt' : 'gemini'
+        const visionRes = await runLocalCli({
+          provider: visionProvider,
+          cliCommand: visionCmd,
+          prompt: '请客观、准确、简明地用中文描述附带图片里的所有文字、画面主体、界面内容和关键细节（只输出描述本身，不要多余寒暄）。',
+          images,
+          runsDir,
+          timeoutMs: Math.min(60_000, timeoutMs),
+          signal,
+        })
+        if (visionRes?.text) {
+          effectivePrompt = `${prompt}\n\n【用户附带图片的视觉识别内容（共 ${savedImages.length} 张）】\n${visionRes.text.trim()}`
+        }
+      } catch {
+        // Fallback: keep file paths note below
+      }
+    } else if (!isCodex) {
+      const fileLines = savedImages.map((img, i) => `${i + 1}. ${img.path}`).join('\n')
+      effectivePrompt = `${prompt}\n\n【用户附带的图片文件（共 ${savedImages.length} 张，请务必先用文件读取工具直接查看以下图片内容再回答；回复时直接自然聊天，不要在正文中输出本地路径或 file:// 链接）】\n${fileLines}`
+    }
+  }
 
   let args = []
   let feedStdin = false
@@ -367,7 +429,7 @@ export async function runLocalCli({
     args = templateArgs.map(token => {
       if (token.includes('{prompt}')) {
         usedPromptPlaceholder = true
-        return token.replaceAll('{prompt}', prompt)
+        return token.replaceAll('{prompt}', effectivePrompt)
       }
       if (token.includes('{model}')) {
         return token.replaceAll('{model}', cliModel || '')
@@ -377,13 +439,14 @@ export async function runLocalCli({
     feedStdin = !usedPromptPlaceholder
   } else if (isAgy) {
     args = ['--output-format', 'text', '--sandbox', '--disable-slash-commands']
+    if (savedImages.length > 0) args.push('--add-dir', taskDir)
     if (cliModel) args.push('--model', cliModel)
-    args.push('-p', prompt)
+    args.push('-p', effectivePrompt)
     feedStdin = false
   } else if (isGeminiCli) {
     args = []
     if (cliModel) args.push('--model', cliModel)
-    args.push('-p', prompt)
+    args.push('-p', effectivePrompt)
     feedStdin = false
   } else if (isCodex) {
     args = [
@@ -394,25 +457,26 @@ export async function runLocalCli({
       '-C', taskDir,
       '-o', codexOutFile,
     ]
+    for (const img of savedImages) args.push('-i', img.path)
     if (cliModel) args.push('-m', cliModel)
     args.push('-')
     feedStdin = true
   } else if (isDsh) {
     const profile = cliModel || 'headless'
-    args = ['--profile', profile, prompt]
+    args = ['--profile', profile, effectivePrompt]
     feedStdin = false
   } else if (isOllama) {
     const model = cliModel || (provider === 'deepseek' ? 'deepseek-r1:latest' : 'llama3.2')
     args = ['run', model]
     feedStdin = true
   } else if (isClaude) {
-    args = ['-p', prompt, '--output-format', 'text']
+    args = ['-p', effectivePrompt, '--output-format', 'text']
     if (cliModel) args.push('--model', cliModel)
     feedStdin = false
   } else if (isOpenCode) {
     args = ['run']
     if (cliModel) args.push('--model', cliModel)
-    args.push(prompt)
+    args.push(effectivePrompt)
     feedStdin = false
   } else {
     if (cliModel) args.push('--model', cliModel)
@@ -526,7 +590,7 @@ export async function runLocalCli({
     })
 
     try {
-      if (feedStdin) child.stdin.write(prompt, 'utf8')
+      if (feedStdin) child.stdin.write(effectivePrompt, 'utf8')
       child.stdin.end()
     } catch {
       // ignore early close
@@ -540,6 +604,7 @@ export async function runHttpApi({
   apiKey = '',
   apiModel = '',
   prompt,
+  images = [],
   timeoutMs = 120_000,
   signal,
   onChunk,
@@ -554,6 +619,14 @@ export async function runHttpApi({
     ''
   ).trim()
 
+  const normalizedImages = (Array.isArray(images) ? images : []).map(img => {
+    const b64 = Buffer.isBuffer(img?.buffer)
+      ? img.buffer.toString('base64')
+      : (typeof img?.dataBase64 === 'string' ? img.dataBase64 : '')
+    if (!b64) return null
+    return { mimeType: img.mimeType || 'image/png', dataBase64: b64 }
+  }).filter(Boolean)
+
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error('API 请求超时')), timeoutMs)
   const onParentAbort = () => controller.abort(new Error('已停止生成'))
@@ -564,11 +637,12 @@ export async function runHttpApi({
     if (isGeminiRest) {
       if (!key) throw new Error('尚未配置 Gemini API Key')
       const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`
+      const parts = [{ text: prompt }, ...normalizedImages.map(img => ({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } }))]
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          contents: [{ role: 'user', parts }],
         }),
         signal: controller.signal,
       })
@@ -590,12 +664,22 @@ export async function runHttpApi({
     const headers = { 'Content-Type': 'application/json' }
     if (key) headers.Authorization = `Bearer ${key}`
 
+    const userContent = normalizedImages.length
+      ? [
+          { type: 'text', text: prompt },
+          ...normalizedImages.map(img => ({
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` },
+          })),
+        ]
+      : prompt
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
         model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content: userContent }],
         stream: false,
       }),
       signal: controller.signal,

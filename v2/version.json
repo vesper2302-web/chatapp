@@ -1,5 +1,5 @@
 {
-  "version": "2.3.3",
+  "version": "2.3.4",
   "channel": "main",
-  "notes": "修复手机端点击聊天图片预览不居中的布局问题：关闭按钮与保存按钮脱离文档流，图片在全屏深色遮罩内严格水平垂直居中"
+  "notes": "打通全链路图片视觉识别：GPT (codex -i) / Gemini (agy --add-dir) / DeepSeek (自动视觉前置提取) 与 HTTP API 均可直接看懂用户发送的图片"
 }

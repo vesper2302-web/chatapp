@@ -812,6 +812,26 @@ export function createLocalChatStore(options = {}) {
       }
     }
 
+    const imageInputs = []
+    const seenImageIds = new Set()
+    const collectImages = (msg) => {
+      if (!msg?.attachments?.length) return
+      for (const att of msg.attachments) {
+        if (att.type !== 'image' || !att.id || seenImageIds.has(att.id)) continue
+        const loaded = getAttachment(att.id)
+        if (!loaded?.buffer) continue
+        seenImageIds.add(att.id)
+        imageInputs.push({
+          id: att.id,
+          mimeType: loaded.mimeType || att.mimeType || 'image/png',
+          fileName: loaded.fileName || att.fileName || `${att.id}.png`,
+          buffer: loaded.buffer,
+        })
+      }
+    }
+    if (replyToMessage) collectImages(replyToMessage)
+    for (const um of batchMessages) collectImages(um)
+
     try {
       let result
       if (role.backendMode === 'cli') {
@@ -821,6 +841,7 @@ export function createLocalChatStore(options = {}) {
           cliModel: role.cliModel,
           cliArgs: role.cliArgs,
           prompt,
+          images: imageInputs,
           runsDir,
           signal: controller.signal,
           onChunk,
@@ -832,6 +853,7 @@ export function createLocalChatStore(options = {}) {
           apiKey: role.apiKey,
           apiModel: role.apiModel,
           prompt,
+          images: imageInputs,
           signal: controller.signal,
           onChunk,
         })
