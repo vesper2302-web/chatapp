@@ -645,7 +645,28 @@ export async function createMobileGateway(options = {}) {
       const { store } = await snapshot()
       const chat = id && Object.hasOwn(store.chatsById, id) ? store.chatsById[id] : undefined
       if (!id && method === 'GET' && !action) {
-        return json(response, 200, { chats: store.chatOrder.map(chatId => store.chatsById[chatId]).filter(Boolean).map(({ id, name, kind }) => ({ id, name, ...(kind && { kind }) })) })
+        return json(response, 200, {
+          chats: store.chatOrder.map(chatId => store.chatsById[chatId]).filter(Boolean).map(c => {
+            const roles = (c.roleIds || [])
+              .map(rid => store.rolesById[rid])
+              .filter(Boolean)
+              .map(r => ({ id: r.id, name: r.name, site: r.site || r.chatSite || 'chatgpt' }))
+            let lastPreview = ''
+            let lastAt = c.updatedAt || c.createdAt || 0
+            for (let i = (c.messageIds?.length || 0) - 1; i >= 0; i--) {
+              const m = store.messagesById[c.messageIds[i]]
+              if (!m || m.status === 'pending') continue
+              const raw = String(m.content || '').replace(/\s+/g, ' ').trim()
+              if (raw) {
+                const who = m.type === 'user' ? '我' : (m.roleName || '')
+                lastPreview = (who ? `${who}: ` : '') + raw.slice(0, 42)
+                lastAt = m.createdAt || lastAt
+                break
+              }
+            }
+            return { id: c.id, name: c.name, ...(c.kind && { kind: c.kind }), roles, lastPreview, lastAt }
+          }),
+        })
       }
       if (!id && method === 'POST' && !action) {
         const body = await jsonBody(request)

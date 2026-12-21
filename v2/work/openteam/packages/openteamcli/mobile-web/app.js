@@ -537,22 +537,16 @@
   }
 
   function renderNextVoice() {
-    const targets = voiceTargets();
-    if (state.nextVoice !== 'all' && !targets.some(role => role.id === state.nextVoice)) state.nextVoice = '';
-    if (!targets.length) state.nextVoice = '';
-    if (targets.length === 1 && state.nextVoice === 'all') state.nextVoice = targets[0].id;
-    const name = targets.find(role => role.id === state.nextVoice)?.name;
-    nextVoiceButton.classList.toggle('hidden', !targets.length);
-    nextVoiceButton.classList.toggle('active', Boolean(state.nextVoice));
-    nextVoiceButton.setAttribute('aria-pressed', String(Boolean(state.nextVoice)));
+    state.nextVoice = '';
+    nextVoiceButton.classList.add('hidden');
+    nextVoiceButton.classList.remove('active');
+    nextVoiceButton.setAttribute('aria-pressed', 'false');
     const audience = $('audience');
     const selected = getSelectedTargetRoleIds();
     const roles = getOrderedRoles().filter(r => selected.includes(r.id));
     audience.innerHTML = roles.slice(0, 2).map(r => '<span>' + renderAvatarInner(r) + '</span>').join('') || '＋';
-    audience.classList.toggle('with-voice', !!state.nextVoice);
-    audience.setAttribute('aria-label', '选择回复对象，当前' + roles.map(r => r.name).join(state.sequential ? '接着' : '和') +
-      (state.nextVoice ? '，下条语音' + (name || '两位') : ''));
-    nextVoiceButton.textContent = state.nextVoice === 'all' ? '语音 · 两位' : name ? '语音 · ' + name : '下条语音';
+    audience.classList.remove('with-voice');
+    audience.setAttribute('aria-label', '选择回复对象，当前' + roles.map(r => r.name).join(state.sequential ? '接着' : '和'));
   }
 
   function stopVoice() {
@@ -1462,7 +1456,6 @@
               ${metaHtml}
               ${bubblesHtml}
               ${renderMessageActions(m)}
-              ${!isFailedReply(m) && m.canSpeak && (!m.voice || m.voice.state === 'failed') ? '<button type="button" class="voice-read" data-voice-play="' + escapeHtml(m.id) + '" aria-label="点读"' + (requestingVoiceId === m.id ? ' disabled' : '') + '>' + voiceIcon + (requestingVoiceId === m.id ? '···' : '点读') + '</button>' : ''}
               ${deliveriesHtml}
             </div>
           </article>
@@ -1728,17 +1721,50 @@
     await selectChat(chosen.id);
   }
 
+  function renderAvatarBadgeHtml(rolesList, extraClass = '') {
+    const list = Array.isArray(rolesList) ? rolesList : [];
+    if (!list.length) return `<span class="header-avatar ${extraClass}" aria-hidden="true">✦</span>`;
+    if (list.length === 1) {
+      return `<span class="header-avatar is-single ${extraClass}" aria-hidden="true">${renderAvatarInner(list[0])}</span>`;
+    }
+    const members = list.slice(0, 4);
+    return `<span class="header-avatar is-group count-${members.length} ${extraClass}" aria-hidden="true">${members.map(r => `<span class="header-avatar-tile">${renderAvatarInner(r)}</span>`).join('')}</span>`;
+  }
+
   function renderChatPickerList() {
     if (!state.chats.length) {
-      el.chatList.innerHTML = '<p class="sheet-hint">还没检测到群聊房间。</p>';
+      el.chatList.innerHTML = '<p class="sheet-hint">还没检测到聊天或群聊。</p>';
       return;
     }
-    el.chatList.innerHTML = state.chats.map((c) => `
-      <button type="button" class="chat-item ${c.id === state.chatId ? 'active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
-        <span>${escapeHtml(c.name || c.id)}</span>
-        <span>${c.id === state.chatId ? '当前' : '进入 →'}</span>
-      </button>
-    `).join('');
+    const q = ($('chatSearchInput')?.value || '').trim().toLowerCase();
+    const filtered = state.chats.filter(c => {
+      if (!q) return true;
+      const hay = `${c.name || ''} ${(c.roles || []).map(r => r.name).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+    if (!filtered.length) {
+      el.chatList.innerHTML = '<p class="sheet-hint">没有匹配的聊天对象或群聊。</p>';
+      return;
+    }
+    el.chatList.innerHTML = filtered.map((c) => {
+      const roles = Array.isArray(c.roles) && c.roles.length ? c.roles : (c.id === state.chatId ? state.roles : []);
+      const isDm = c.kind === 'dm' || roles.length === 1;
+      const roleSummary = roles.map(r => r.name).join(' · ');
+      const preview = c.lastPreview || (isDm ? '点击开始私聊' : (roleSummary || '群聊对话'));
+      const active = c.id === state.chatId;
+      return `
+        <button type="button" class="drawer-chat-item ${active ? 'active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
+          ${renderAvatarBadgeHtml(roles)}
+          <span class="drawer-chat-body">
+            <span class="drawer-chat-top">
+              <span class="drawer-chat-name">${escapeHtml(c.name || c.id)}</span>
+              <span class="drawer-chat-tag">${active ? '当前' : (isDm ? '私聊' : '群聊')}</span>
+            </span>
+            <span class="drawer-chat-preview">${escapeHtml(preview)}</span>
+          </span>
+        </button>
+      `;
+    }).join('');
   }
 
   function updateChatName({ id, name }) {
@@ -2585,10 +2611,22 @@
   }
 
   function openSheet(sheetEl) {
+    if (!sheetEl) return;
     sheetEl.classList.remove('hidden');
+    if (sheetEl.classList.contains('drawer-backdrop')) {
+      requestAnimationFrame(() => sheetEl.classList.add('is-open'));
+    }
   }
 
   function closeSheet(sheetEl) {
+    if (!sheetEl) return;
+    if (sheetEl.classList.contains('drawer-backdrop')) {
+      sheetEl.classList.remove('is-open');
+      setTimeout(() => {
+        if (!sheetEl.classList.contains('is-open')) sheetEl.classList.add('hidden');
+      }, 260);
+      return;
+    }
     sheetEl.classList.add('hidden');
   }
 
@@ -3038,10 +3076,52 @@
       window.location.reload();
     });
 
-    el.btnChatPicker.addEventListener('click', () => {
+    const openChatDrawer = async () => {
       renderChatPickerList();
       openSheet(el.chatSheet);
-    });
+      try {
+        const res = await apiFetch('/v1/chats');
+        if (Array.isArray(res?.chats)) {
+          state.chats = res.chats;
+          renderChatPickerList();
+        }
+      } catch {}
+    };
+    el.btnChatPicker.addEventListener('click', () => void openChatDrawer());
+    $('btnOpenDrawer')?.addEventListener('click', () => void openChatDrawer());
+    $('chatSearchInput')?.addEventListener('input', () => renderChatPickerList());
+
+    // QQ-style left-edge swipe right to open drawer, swipe left to close drawer
+    let edgeStartX = 0;
+    let edgeStartY = 0;
+    let edgeTracking = false;
+    document.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (el.chatSheet.classList.contains('hidden')) {
+        if (t.clientX <= 28) {
+          edgeStartX = t.clientX;
+          edgeStartY = t.clientY;
+          edgeTracking = 'open';
+        }
+      } else if (el.chatSheet.classList.contains('is-open')) {
+        edgeStartX = t.clientX;
+        edgeStartY = t.clientY;
+        edgeTracking = 'close';
+      }
+    }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+      if (!edgeTracking) return;
+      const t = e.changedTouches?.[0];
+      const mode = edgeTracking;
+      edgeTracking = false;
+      if (!t) return;
+      const dx = t.clientX - edgeStartX;
+      const dy = Math.abs(t.clientY - edgeStartY);
+      if (dy > 60) return;
+      if (mode === 'open' && dx > 54) void openChatDrawer();
+      else if (mode === 'close' && dx < -54) closeSheet(el.chatSheet);
+    }, { passive: true });
 
     el.btnSettings.addEventListener('click', openSettings);
     el.chatNameForm.addEventListener('submit', saveChatName);

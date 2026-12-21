@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="stylesheet" href="/styles.css?v=20261221hdr1" />
+  <link rel="stylesheet" href="/styles.css?v=20261221qq2" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -22,6 +22,9 @@
     <div class="mast" id="mast">
       <header class="topbar qq-topbar">
         <div class="topbar-left">
+          <button id="btnOpenDrawer" class="icon-btn drawer-back-btn" type="button" title="消息列表" aria-label="打开消息列表">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
           <button id="btnChatPicker" class="chat-switcher" type="button" title="切换聊天或群聊">
             <span id="headerAvatar" class="header-avatar" aria-hidden="true"></span>
             <span class="chat-title-wrap">
@@ -31,7 +34,6 @@
                 <span id="statusText">正在连接电脑网关…</span>
               </span>
             </span>
-            <span class="chevron" aria-hidden="true">▾</span>
           </button>
         </div>
         <div class="topbar-actions">
@@ -215,21 +217,27 @@
     </div>
   </div>
 
-  <!-- Chat Picker Bottom Sheet -->
-  <div id="chatSheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="sheet-card">
-      <div class="sheet-handle"></div>
-      <div class="sheet-header">
-        <h3>切换群聊房间</h3>
-        <button class="mini-close" data-close-sheet="chatSheet" type="button">×</button>
+  <!-- QQ-style Full-Height Left Side Drawer for Chats & DMs -->
+  <div id="chatSheet" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="消息与群聊列表">
+    <aside class="drawer-panel">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h3>消息</h3>
+          <span class="drawer-sub">私聊与群聊</span>
+        </div>
+        <button class="mini-close" data-close-sheet="chatSheet" type="button" aria-label="关闭列表">×</button>
       </div>
-      <div id="chatList" class="chat-list"></div>
-      <form id="createChatForm" class="create-chat-form">
-        <input id="newChatNameInput" type="text" placeholder="新建群聊名称（默认含 GPT / Gemini / DeepSeek）" autocomplete="off" />
-        <button id="btnCreateChat" class="pill-btn active" type="submit">＋ 新建</button>
-      </form>
-      <p class="sheet-hint">可直接在手机端或桌面端新建群聊；如使用网页扩展模式，在 Edge 的 OpenTeam 页面操作后点刷新即可同步。</p>
-    </div>
+      <div class="drawer-search-wrap">
+        <input id="chatSearchInput" class="drawer-search" type="search" placeholder="搜索聊天对象或群聊…" autocomplete="off" />
+      </div>
+      <div id="chatList" class="drawer-chat-list"></div>
+      <div class="drawer-footer">
+        <form id="createChatForm" class="create-chat-form">
+          <input id="newChatNameInput" type="text" placeholder="新建群聊名称…" autocomplete="off" />
+          <button id="btnCreateChat" class="pill-btn active" type="submit">＋ 新建</button>
+        </form>
+      </div>
+    </aside>
   </div>
 
   <!-- Settings & Role Binding Bottom Sheet -->
@@ -336,6 +344,6 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="/app.js?v=20261221hdr1"></script>
+  <script src="/app.js?v=20261221qq2"></script>
 </body>
 </html>
