@@ -153,23 +153,12 @@ html, body {
    End the fade above the first message, even with a display cutout. */
 .top-frost {
   --fade-height:clamp(46px, 10dvh, 72px);
-  --falloff:linear-gradient(to bottom, #000 var(--safe-top),
-    #000b calc(var(--safe-top) + var(--fade-height) * .31),
-    #0003 calc(var(--safe-top) + var(--fade-height) * .68), transparent);
   position:absolute;
   inset:0 0 auto;
   height:calc(var(--safe-top) + var(--fade-height));
   z-index:2;
   pointer-events:none;
   background:linear-gradient(to bottom, var(--bar-bg) var(--safe-top), transparent);
-}
-@supports (mask-image:linear-gradient(black,transparent)) or (-webkit-mask-image:linear-gradient(black,transparent)) {
-  .top-frost {
-    -webkit-mask-image:var(--falloff);
-    mask-image:var(--falloff);
-    -webkit-backdrop-filter:blur(4px);
-    backdrop-filter:blur(4px);
-  }
 }
 
 /* Header */
@@ -2216,8 +2205,7 @@ html, body {
 .mast[data-align=center] { align-items:center }
 .mast[data-align=right] { align-items:end }
 #orb,#chatPanel,#emojis {
-  border:1px solid var(--rim); background:var(--glass); border-radius:30px;
-  -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+  border:1px solid var(--rim); background:color-mix(in srgb,var(--surface-solid) 94%,transparent); border-radius:30px;
   box-shadow:var(--lift);
 }
 .composer-dock {
@@ -2434,9 +2422,8 @@ html, body {
 [data-theme=dark] { --care:#ffc4ab; --care-wash:#49383e }
 .toast,.notice-banner,.history-problem,.msg-row .bubble.reply-gap {
   color:var(--text); border:1px solid var(--rim);
-  background:color-mix(in srgb,var(--surface-solid) 91%,transparent);
+  background:color-mix(in srgb,var(--surface-solid) 95%,transparent);
   box-shadow:0 4px 18px #30224810,inset 0 1px 0 var(--rim);
-  backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px);
 }
 .toast { width:max-content; white-space:normal; overflow-wrap:anywhere; text-align:center; line-height:1.5; padding:10px 16px; border-radius:19px; pointer-events:none }
 .toast.caution,.notice-banner { color:var(--care) }

@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.4.1",
   "channel": "main",
-  "notes": "突破 iOS WKWebView 60Hz 渲染上限：将主界面与推入/弹出/跟手右滑返回升级为纯原生 UIKit UINavigationController (120Hz ProMotion)，并移除导致纵向滚动抖动的 content-visibility"
+  "notes": "继续极限性能优化：清除聊天时间线叠加层上残留的所有 backdrop-filter/mask-image 逐帧高斯模糊瓶颈（.top-frost / #orb / .reply-gap），与原生 120Hz UIKit 导航配合实现全链路零掉帧滚动"
 }
