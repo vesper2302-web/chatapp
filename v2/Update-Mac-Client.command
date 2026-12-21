@@ -20,12 +20,13 @@ echo "==> 同步星语 Mac 客户端（纯客户端模式，不启动本机 Agen
 if git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   REPO_TOP="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
   echo "  -> git pull ($REPO_TOP)"
-  git -C "$REPO_TOP" pull --ff-only origin main
+  git -C "$REPO_TOP" pull --ff-only origin main || git -C "$REPO_TOP" -c http.version=HTTP/1.1 pull --ff-only origin main
 else
   TMP_DIR="$(mktemp -d /tmp/xingyu-mac-sync.XXXXXX)"
   trap 'rm -rf "$TMP_DIR"' EXIT
   echo "  -> 从 $REPO_URL 拉取最新客户端文件..."
-  git clone --depth 1 --branch main "$REPO_URL" "$TMP_DIR/repo" >/dev/null
+  git clone --depth 1 --branch main "$REPO_URL" "$TMP_DIR/repo" >/dev/null 2>&1 \
+    || git -c http.version=HTTP/1.1 clone --depth 1 --branch main "$REPO_URL" "$TMP_DIR/repo" >/dev/null
   rsync -a --delete \
     --exclude 'node_modules' \
     --exclude '.DS_Store' \
@@ -49,7 +50,11 @@ if [[ ! -d "$SCRIPT_DIR/desktop-app/node_modules/electron" ]]; then
   npm --prefix "$SCRIPT_DIR/desktop-app" install --no-audit --no-fund
 fi
 
-echo "  -> 重新生成 ~/Applications/星语.app 与圆角矩形 Dock 图标..."
+echo "  -> 重新生成原生 ~/Applications/星语.app 与圆角矩形 Dock 图标..."
+if [[ "$RELAUNCH" == "1" ]]; then
+  osascript -e 'tell application "星语" to quit' >/dev/null 2>&1 || true
+  sleep 1
+fi
 bash "$SCRIPT_DIR/install-mac-app.sh"
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"

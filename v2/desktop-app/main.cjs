@@ -6,17 +6,50 @@ const { homedir } = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
 
+function resolveV2Root() {
+  const candidates = []
+  if (process.env.XINGYU_V2_DIR) candidates.push(process.env.XINGYU_V2_DIR)
+  const parentDir = path.resolve(__dirname, '..')
+  candidates.push(parentDir)
+  try {
+    const marker = path.join(__dirname, 'v2-root.txt')
+    if (existsSync(marker)) {
+      const recorded = readFileSync(marker, 'utf8').trim()
+      if (recorded) candidates.push(recorded)
+    }
+  } catch {}
+  candidates.push(path.join(homedir(), 'xingyu-v2'))
+  for (const dir of candidates) {
+    if (
+      dir &&
+      (existsSync(path.join(dir, 'Update-Mac-Client.command')) ||
+        existsSync(path.join(dir, 'Update-Xingyu-v2.cmd')) ||
+        existsSync(path.join(dir, 'work/openteam/packages/openteamcli/openteam-mobile-gateway.mjs')))
+    ) {
+      return dir
+    }
+  }
+  return parentDir
+}
+
+function resolveBundledOrV2(bundledRel, v2Rel) {
+  const bundled = path.resolve(__dirname, bundledRel)
+  if (existsSync(bundled)) return bundled
+  return path.resolve(V2_ROOT, v2Rel)
+}
+
+const V2_ROOT = resolveV2Root()
 const GATEWAY_PORT = Number(process.env.XINGYU_PORT || 19310)
 const GATEWAY_HOST = process.env.XINGYU_HOST || '0.0.0.0'
 const TOKEN_PATH = path.join(homedir(), '.openteam-mobile-token')
 const CONFIG_PATH = path.join(homedir(), '.xingyu-desktop-config.json')
-const GATEWAY_ENTRY = path.resolve(__dirname, '../work/openteam/packages/openteamcli/openteam-mobile-gateway.mjs')
-const ICON_MACOS = path.resolve(__dirname, '../work/openteam/packages/openteamcli/mobile-web/icon-macos.png')
-const ICON_512 = path.resolve(__dirname, '../work/openteam/packages/openteamcli/mobile-web/icon-512.png')
-const ICON_192 = path.resolve(__dirname, '../work/openteam/packages/openteamcli/mobile-web/icon-192.png')
+const GATEWAY_ENTRY = path.resolve(V2_ROOT, 'work/openteam/packages/openteamcli/openteam-mobile-gateway.mjs')
+const ICON_MACOS = resolveBundledOrV2('assets/icon-macos.png', 'work/openteam/packages/openteamcli/mobile-web/icon-macos.png')
+const ICON_512 = resolveBundledOrV2('assets/icon-512.png', 'work/openteam/packages/openteamcli/mobile-web/icon-512.png')
+const ICON_192 = resolveBundledOrV2('assets/icon-192.png', 'work/openteam/packages/openteamcli/mobile-web/icon-192.png')
 const CONNECT_HTML = path.resolve(__dirname, 'connect.html')
-const UPDATE_MAC_SCRIPT = path.resolve(__dirname, '../Update-Mac-Client.command')
-const UPDATE_WIN_SCRIPT = path.resolve(__dirname, '../Update-Xingyu-v2.cmd')
+const UPDATE_MAC_SCRIPT = path.resolve(V2_ROOT, 'Update-Mac-Client.command')
+const UPDATE_WIN_SCRIPT = path.resolve(V2_ROOT, 'Update-Xingyu-v2.cmd')
 
 function readHostConfig() {
   const envRemote = (process.env.XINGYU_REMOTE_URL || '').trim()
@@ -131,7 +164,7 @@ async function ensureLocalGatewayRunning() {
   const env = buildDesktopEnv()
   const nodeBin = resolveNodeBin(env)
   gatewayChild = spawn(nodeBin, [GATEWAY_ENTRY, '--host', GATEWAY_HOST, '--port', String(GATEWAY_PORT), '--mode', 'auto'], {
-    cwd: path.resolve(__dirname, '..'),
+    cwd: V2_ROOT,
     env,
     stdio: 'ignore',
     windowsHide: true,
@@ -363,7 +396,15 @@ app.whenReady().then(async () => {
   try {
     const allowedPerms = new Set(['media', 'microphone', 'audioCapture'])
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-      callback(allowedPerms.has(permission))
+      if (!allowedPerms.has(permission)) {
+        callback(false)
+        return
+      }
+      if (process.platform === 'darwin' && typeof systemPreferences?.askForMediaAccess === 'function') {
+        systemPreferences.askForMediaAccess('microphone').then(granted => callback(Boolean(granted))).catch(() => callback(false))
+        return
+      }
+      callback(true)
     })
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
       return allowedPerms.has(permission)

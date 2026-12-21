@@ -57,6 +57,13 @@ else
   echo "[星语 v2] 远程客户端模式：连接 Windows 主机，不在 Mac 本机启动 Agent/网关。"
 fi
 
+NATIVE_APP="$HOME/Applications/星语.app"
+if [ "${XINGYU_FOREGROUND:-0}" != "1" ] && [ -x "$NATIVE_APP/Contents/MacOS/Electron" ] && [ -f "$NATIVE_APP/Contents/Resources/app/main.cjs" ]; then
+  echo "[星语 v2] 正在通过 LaunchServices 启动原生星语.app..."
+  open -a "$NATIVE_APP"
+  exit 0
+fi
+
 ELECTRON_BIN="$SCRIPT_DIR/desktop-app/node_modules/.bin/electron"
 ELECTRON_APP="$SCRIPT_DIR/desktop-app/node_modules/electron/dist/Electron.app"
 if [ -x "$ELECTRON_BIN" ]; then
