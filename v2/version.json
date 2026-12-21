@@ -1,5 +1,5 @@
 {
-  "version": "2.3.6",
+  "version": "2.4.0",
   "channel": "main",
-  "notes": "重做手机端主界面顶栏与全套昼夜配色审美：回归原版星结徽标，采用 iOS 居中三栏极简导航、OLED 曜石黑与柔白无断层一体化配色"
+  "notes": "突破 iOS WKWebView 60Hz 渲染上限：将主界面与推入/弹出/跟手右滑返回升级为纯原生 UIKit UINavigationController (120Hz ProMotion)，并移除导致纵向滚动抖动的 content-visibility"
 }

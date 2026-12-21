@@ -329,6 +329,19 @@
     return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   }
 
+  function syncNativeNavState() {
+    try {
+      window.webkit?.messageHandlers?.xingyuNav?.postMessage({
+        type: 'syncState',
+        token: state.token || '',
+        origin: getApiOrigin(),
+        theme: document.documentElement.getAttribute('data-theme') || 'light',
+        activeChatId: state.chatId || '',
+        chats: state.chats || [],
+      });
+    } catch {}
+  }
+
   // Theme
   function applyTheme(theme) {
     const isDark = theme === 'dark';
@@ -339,6 +352,7 @@
     $('homeIconMoon')?.classList.toggle('hidden', !isDark);
     el.metaThemeColor.setAttribute('content', isDark ? '#0a0b0f' : '#ffffff');
     localStorage.setItem(STORAGE_KEYS.theme, isDark ? 'dark' : 'light');
+    syncNativeNavState();
   }
 
   function initTheme() {
@@ -1754,6 +1768,7 @@
   }
 
   function renderChatPickerList() {
+    syncNativeNavState();
     if (!state.chats.length) {
       el.chatList.innerHTML = '<p class="sheet-hint" style="padding:24px 16px;text-align:center;">还没检测到聊天或群聊。</p>';
       return;
@@ -2640,6 +2655,7 @@
 
   // Pairing modal & sheets
   function openPairingModal(errorMsg = '') {
+    try { window.webkit?.messageHandlers?.xingyuNav?.postMessage({ type: 'needPairing' }); } catch {}
     bindOverlayBack();
     el.inputToken.value = state.token || '';
     el.inputBaseUrl.value = state.baseUrl || '';
@@ -3167,6 +3183,15 @@
         el.timeline.scrollTop = el.timeline.scrollHeight;
         lastScrollTop = el.timeline.scrollTop;
       }
+      if (window.__xingyuNativeNav) {
+        if (switching && hydratedFromCache) {
+          connectWebSocket();
+          void loadMessages(state.lastSeq, 100, false);
+        } else if (switching) {
+          void selectChat(cid);
+        }
+        return;
+      }
       setNavDuration(400);
       clearNavInlineStyles();
       // Double-rAF guarantees WebKit rasterizes the offscreen chat layer before Frame 1 launches at x = 100%
@@ -3193,6 +3218,10 @@
         document.activeElement.blur();
       }
       showIsland();
+      if (window.__xingyuNativeNav) {
+        try { window.webkit?.messageHandlers?.xingyuNav?.postMessage({ type: 'pop' }); } catch {}
+        return;
+      }
       setNavDuration(durMs);
       clearNavInlineStyles();
       requestAnimationFrame(() => {
@@ -3205,6 +3234,26 @@
         renderChatPickerList();
         void refreshHomeListQuietly();
       }, durMs + 30);
+    };
+
+    // Expose native iOS bridge hooks for 120Hz UINavigationController
+    window.__xingyuOpenChat = (cid) => { void pushToChat(cid); };
+    window.__xingyuRefreshChats = () => { void refreshHomeListQuietly(); };
+    window.__xingyuToggleTheme = () => { el.btnTheme.click(); };
+    window.__xingyuCreateChat = async (name) => {
+      const clean = String(name || '').trim();
+      if (!clean) return;
+      try {
+        const created = await apiFetch('/v1/chats', { method: 'POST', body: JSON.stringify({ name: clean }) });
+        await loadChats();
+        if (created?.id) {
+          await pushToChat(created.id);
+          try { window.webkit?.messageHandlers?.xingyuNav?.postMessage({ type: 'push' }); } catch {}
+        }
+        showToast(`已创建群聊「${clean}」`);
+      } catch {
+        showToast('新建群聊失败，请稍后重试');
+      }
     };
 
     $('btnOpenDrawer')?.addEventListener('click', () => popToHome(400));
@@ -3225,6 +3274,7 @@
     // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture (velocity-matched release)
     const swipe = { active: false, locked: false, startX: 0, startY: 0, lastX: 0, prevX: 0, lastTime: 0, prevTime: 0, width: 390, rafId: 0, pendingDx: 0 };
     const canStartSwipeBack = (e) => {
+      if (window.__xingyuNativeNav) return false;
       if (!el.navRoot?.classList.contains('in-chat')) return false;
       if (!el.settingsSheet.classList.contains('hidden')) return false;
       if (!el.pairingModal.classList.contains('hidden')) return false;

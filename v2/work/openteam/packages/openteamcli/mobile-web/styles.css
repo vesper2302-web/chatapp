@@ -2272,10 +2272,6 @@ html, body {
   overscroll-behavior-y:contain;
 }
 .message-list { gap:18px }
-.msg-wrap {
-  content-visibility:auto;
-  contain-intrinsic-size:auto 76px;
-}
 .msg-wrap.continued { margin-top:-11px; padding-left:calc(var(--portrait) + var(--portrait-gap)) }
 .continued .msg-col { max-width:100%; align-items:flex-start }
 .continued .msg-meta,.continued .avatar { display:none }
@@ -3109,6 +3105,16 @@ html, body {
   color: #bfb0ff;
 }
 .voice-read { display: none !important; }
+
+/* When hosted inside native 120Hz iOS UINavigationController, hide web Home and pin Chat full-screen */
+html.native-nav .home-screen { display: none !important; }
+html.native-nav .app-shell.chat-screen {
+  transform: none !important;
+  transition: none !important;
+  pointer-events: auto !important;
+  overflow: hidden !important;
+}
+html.native-nav .app-shell.chat-screen::before { display: none !important; }
 .qq-topbar .chat-title {
   font-size: 16px;
   font-weight: 650;

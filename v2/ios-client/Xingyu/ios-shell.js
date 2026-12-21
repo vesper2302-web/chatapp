@@ -7,15 +7,13 @@
     } catch {}
   };
 
+  window.__xingyuNativeNav = true;
+  doc.classList.add('native-nav');
+
   const style = document.createElement('style');
   style.textContent = `
     .app-shell { padding-inline: var(--star-left, 0px) var(--star-right, 0px); }
     .timeline { --gutter:10px; padding-left:calc(var(--gutter) + var(--star-left, 0px)); padding-right:calc(var(--gutter) + var(--star-right, 0px)); }
-    .top-frost {
-      --falloff:linear-gradient(#000 0%,#000c var(--safe-top),#0003 76%,transparent);
-      background:linear-gradient(var(--bar-bg),transparent 87%);
-      -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
-    }
     .modal-backdrop { padding-block:calc(12px + var(--safe-top)) calc(12px + var(--safe-bottom)); }
     .modal-card { max-height:100%; overflow:auto; }
     .sheet-card { max-height:calc(100dvh - var(--safe-top) - 12px); }
