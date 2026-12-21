@@ -110,7 +110,10 @@
     inputBaseUrl: $('inputBaseUrl'),
     pairingError: $('pairingError'),
     btnPairingSubmit: $('btnPairingSubmit'),
-    chatSheet: $('chatSheet'),
+    navRoot: $('navRoot'),
+    homeScreen: $('homeScreen'),
+    homeScrim: $('homeScrim'),
+    chatScreen: $('app'),
     chatList: $('chatList'),
     settingsSheet: $('settingsSheet'),
     chatNameForm: $('chatNameForm'),
@@ -1731,19 +1734,36 @@
     return `<span class="header-avatar is-group count-${members.length} ${extraClass}" aria-hidden="true">${members.map(r => `<span class="header-avatar-tile">${renderAvatarInner(r)}</span>`).join('')}</span>`;
   }
 
+  function formatHomeTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    if (sameDay) {
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (d.getFullYear() === yesterday.getFullYear() && d.getMonth() === yesterday.getMonth() && d.getDate() === yesterday.getDate()) {
+      return '昨天';
+    }
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
   function renderChatPickerList() {
     if (!state.chats.length) {
-      el.chatList.innerHTML = '<p class="sheet-hint">还没检测到聊天或群聊。</p>';
+      el.chatList.innerHTML = '<p class="sheet-hint" style="padding:24px 16px;text-align:center;">还没检测到聊天或群聊。</p>';
       return;
     }
     const q = ($('chatSearchInput')?.value || '').trim().toLowerCase();
     const filtered = state.chats.filter(c => {
       if (!q) return true;
-      const hay = `${c.name || ''} ${(c.roles || []).map(r => r.name).join(' ')}`.toLowerCase();
+      const hay = `${c.name || ''} ${(c.roles || []).map(r => r.name).join(' ')} ${c.lastPreview || ''}`.toLowerCase();
       return hay.includes(q);
     });
     if (!filtered.length) {
-      el.chatList.innerHTML = '<p class="sheet-hint">没有匹配的聊天对象或群聊。</p>';
+      el.chatList.innerHTML = '<p class="sheet-hint" style="padding:24px 16px;text-align:center;">没有匹配的聊天对象或群聊。</p>';
       return;
     }
     el.chatList.innerHTML = filtered.map((c) => {
@@ -1751,17 +1771,21 @@
       const isDm = c.kind === 'dm' || roles.length === 1;
       const roleSummary = roles.map(r => r.name).join(' · ');
       const preview = c.lastPreview || (isDm ? '点击开始私聊' : (roleSummary || '群聊对话'));
-      const active = c.id === state.chatId;
+      const timeLabel = formatHomeTime(c.lastAt);
       return `
-        <button type="button" class="drawer-chat-item ${active ? 'active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
+        <button type="button" class="home-chat-item" data-pick-chat="${escapeHtml(c.id)}">
           ${renderAvatarBadgeHtml(roles)}
-          <span class="drawer-chat-body">
-            <span class="drawer-chat-top">
-              <span class="drawer-chat-name">${escapeHtml(c.name || c.id)}</span>
-              <span class="drawer-chat-tag">${active ? '当前' : (isDm ? '私聊' : '群聊')}</span>
+          <span class="home-chat-body">
+            <span class="home-chat-top">
+              <span class="home-chat-name">${escapeHtml(c.name || c.id)}</span>
+              <span class="home-chat-time">${escapeHtml(timeLabel)}</span>
             </span>
-            <span class="drawer-chat-preview">${escapeHtml(preview)}</span>
+            <span class="home-chat-bottom">
+              <span class="home-chat-preview">${escapeHtml(preview)}</span>
+              ${!isDm ? '<span class="home-chat-badge">群聊</span>' : ''}
+            </span>
           </span>
+          <svg class="home-chat-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
         </button>
       `;
     }).join('');
@@ -3076,9 +3100,15 @@
       window.location.reload();
     });
 
-    const openChatDrawer = async () => {
-      renderChatPickerList();
-      openSheet(el.chatSheet);
+    // Native iOS 2-level Push / Pop Navigation (Home <-> Chat)
+    const clearNavInlineStyles = () => {
+      el.navRoot?.classList.remove('is-dragging');
+      if (el.chatScreen) el.chatScreen.style.transform = '';
+      if (el.homeScreen) el.homeScreen.style.transform = '';
+      if (el.homeScrim) el.homeScrim.style.opacity = '';
+    };
+
+    const refreshHomeListQuietly = async () => {
       try {
         const res = await apiFetch('/v1/chats');
         if (Array.isArray(res?.chats)) {
@@ -3087,41 +3117,114 @@
         }
       } catch {}
     };
-    el.btnChatPicker.addEventListener('click', () => void openChatDrawer());
-    $('btnOpenDrawer')?.addEventListener('click', () => void openChatDrawer());
-    $('chatSearchInput')?.addEventListener('input', () => renderChatPickerList());
 
-    // QQ-style left-edge swipe right to open drawer, swipe left to close drawer
-    let edgeStartX = 0;
-    let edgeStartY = 0;
-    let edgeTracking = false;
-    document.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      if (el.chatSheet.classList.contains('hidden')) {
-        if (t.clientX <= 28) {
-          edgeStartX = t.clientX;
-          edgeStartY = t.clientY;
-          edgeTracking = 'open';
-        }
-      } else if (el.chatSheet.classList.contains('is-open')) {
-        edgeStartX = t.clientX;
-        edgeStartY = t.clientY;
-        edgeTracking = 'close';
+    const pushToChat = async (cid) => {
+      clearNavInlineStyles();
+      el.navRoot?.classList.add('in-chat');
+      if (cid && cid !== state.chatId) {
+        await selectChat(cid);
+      } else {
+        scrollToBottom(false);
       }
+    };
+
+    const popToHome = () => {
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      showIsland();
+      clearNavInlineStyles();
+      el.navRoot?.classList.remove('in-chat');
+      renderChatPickerList();
+      void refreshHomeListQuietly();
+    };
+
+    $('btnOpenDrawer')?.addEventListener('click', () => popToHome());
+    el.btnChatPicker.addEventListener('click', () => openSettings());
+    $('chatSearchInput')?.addEventListener('input', () => renderChatPickerList());
+    $('btnHomeTheme')?.addEventListener('click', () => el.btnTheme.click());
+    $('btnHomeNewGroup')?.addEventListener('click', () => {
+      const wrap = $('homeCreateWrap');
+      if (!wrap) return;
+      const opening = wrap.classList.contains('hidden');
+      wrap.classList.toggle('hidden', !opening);
+      if (opening) $('newChatNameInput')?.focus();
+    });
+    $('btnCancelCreateChat')?.addEventListener('click', () => {
+      $('homeCreateWrap')?.classList.add('hidden');
+    });
+
+    // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture
+    const swipe = { active: false, locked: false, startX: 0, startY: 0, lastX: 0, prevX: 0, lastTime: 0, prevTime: 0, width: 390 };
+    const canStartSwipeBack = (e) => {
+      if (!el.navRoot?.classList.contains('in-chat')) return false;
+      if (!el.settingsSheet.classList.contains('hidden')) return false;
+      if (!el.pairingModal.classList.contains('hidden')) return false;
+      if (e.target.closest('input, textarea, .target-pills, #emojis')) return false;
+      return true;
+    };
+
+    el.chatScreen?.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || !canStartSwipeBack(e)) return;
+      const t = e.touches[0];
+      if (t.clientX > 44) return;
+      swipe.active = true;
+      swipe.locked = false;
+      swipe.startX = swipe.lastX = swipe.prevX = t.clientX;
+      swipe.startY = t.clientY;
+      swipe.lastTime = swipe.prevTime = performance.now();
+      swipe.width = el.navRoot?.clientWidth || window.innerWidth || 390;
     }, { passive: true });
-    document.addEventListener('touchend', (e) => {
-      if (!edgeTracking) return;
-      const t = e.changedTouches?.[0];
-      const mode = edgeTracking;
-      edgeTracking = false;
-      if (!t) return;
-      const dx = t.clientX - edgeStartX;
-      const dy = Math.abs(t.clientY - edgeStartY);
-      if (dy > 60) return;
-      if (mode === 'open' && dx > 54) void openChatDrawer();
-      else if (mode === 'close' && dx < -54) closeSheet(el.chatSheet);
-    }, { passive: true });
+
+    el.chatScreen?.addEventListener('touchmove', (e) => {
+      if (!swipe.active || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - swipe.startX;
+      const dy = t.clientY - swipe.startY;
+      if (!swipe.locked) {
+        if (dx < 0 || Math.abs(dy) > Math.abs(dx) * 0.85) {
+          if (Math.hypot(dx, dy) > 8) swipe.active = false;
+          return;
+        }
+        if (dx < 8) return;
+        swipe.locked = true;
+        if (document.activeElement && typeof document.activeElement.blur === 'function') {
+          document.activeElement.blur();
+        }
+        el.navRoot?.classList.add('is-dragging');
+      }
+      if (e.cancelable) e.preventDefault();
+      const clamped = Math.max(0, Math.min(swipe.width, dx));
+      const progress = clamped / swipe.width;
+      swipe.prevX = swipe.lastX;
+      swipe.prevTime = swipe.lastTime;
+      swipe.lastX = t.clientX;
+      swipe.lastTime = performance.now();
+      el.chatScreen.style.transform = `translate3d(${clamped}px, 0, 0)`;
+      if (el.homeScreen) el.homeScreen.style.transform = `translate3d(${(-28 * (1 - progress)).toFixed(2)}%, 0, 0)`;
+      if (el.homeScrim) el.homeScrim.style.opacity = ((1 - progress) * 0.14).toFixed(3);
+    }, { passive: false });
+
+    const finishSwipeBack = () => {
+      if (!swipe.active) return;
+      const wasLocked = swipe.locked;
+      swipe.active = false;
+      swipe.locked = false;
+      if (!wasLocked) return;
+      const dx = Math.max(0, swipe.lastX - swipe.startX);
+      const dt = Math.max(1, swipe.lastTime - swipe.prevTime);
+      const vx = (swipe.lastX - swipe.prevX) / dt; // px/ms
+      const progress = dx / swipe.width;
+      const shouldPop = progress > 0.30 || vx > 0.35;
+      clearNavInlineStyles();
+      if (shouldPop) {
+        popToHome();
+      } else {
+        el.navRoot?.classList.add('in-chat');
+      }
+    };
+    el.chatScreen?.addEventListener('touchend', finishSwipeBack, { passive: true });
+    el.chatScreen?.addEventListener('touchcancel', finishSwipeBack, { passive: true });
 
     el.btnSettings.addEventListener('click', openSettings);
     el.chatNameForm.addEventListener('submit', saveChatName);
@@ -3137,20 +3240,15 @@
       });
     });
 
-    [el.chatSheet, el.settingsSheet].forEach((backdrop) => {
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) closeSheet(backdrop);
-      });
+    el.settingsSheet.addEventListener('click', (e) => {
+      if (e.target === el.settingsSheet) closeSheet(el.settingsSheet);
     });
 
     el.chatList.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-pick-chat]');
       if (!btn) return;
       const cid = btn.getAttribute('data-pick-chat');
-      closeSheet(el.chatSheet);
-      if (cid && cid !== state.chatId) {
-        await selectChat(cid);
-      }
+      if (cid) await pushToChat(cid);
     });
 
     const createChatForm = $('createChatForm');
@@ -3163,9 +3261,9 @@
         try {
           const created = await apiFetch('/v1/chats', { method: 'POST', body: JSON.stringify({ name }) });
           if (input) input.value = '';
-          closeSheet(el.chatSheet);
+          $('homeCreateWrap')?.classList.add('hidden');
           await loadChats();
-          if (created?.id) await selectChat(created.id);
+          if (created?.id) await pushToChat(created.id);
           showToast(`已创建群聊「${name}」`);
         } catch {
           showToast('新建群聊失败，请稍后重试');

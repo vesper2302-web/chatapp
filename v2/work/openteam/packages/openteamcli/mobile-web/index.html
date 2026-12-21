@@ -13,29 +13,64 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="stylesheet" href="/styles.css?v=20261221qq2" />
+  <link rel="stylesheet" href="/styles.css?v=20261221ios1" />
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <div class="top-frost" aria-hidden="true"></div>
-
-    <div class="mast" id="mast">
-      <header class="topbar qq-topbar">
-        <div class="topbar-left">
-          <button id="btnOpenDrawer" class="icon-btn drawer-back-btn" type="button" title="消息列表" aria-label="打开消息列表">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-          </button>
-          <button id="btnChatPicker" class="chat-switcher" type="button" title="切换聊天或群聊">
-            <span id="headerAvatar" class="header-avatar" aria-hidden="true"></span>
-            <span class="chat-title-wrap">
-              <span id="chatTitle" class="chat-title">星语三人群聊</span>
-              <span id="statusLine" class="status-line">
-                <span id="statusDot" class="status-dot connecting"></span>
-                <span id="statusText">正在连接电脑网关…</span>
-              </span>
-            </span>
-          </button>
+  <div id="navRoot" class="nav-root">
+    <!-- Native iOS Home Screen (Messages & Groups) -->
+    <section id="homeScreen" class="nav-screen home-screen" aria-label="消息主界面">
+      <header class="home-header">
+        <div class="home-header-row">
+          <div class="home-title-group">
+            <h1>星语</h1>
+            <span class="home-online-pill"><span id="homeStatusDot" class="status-dot ok"></span><span id="homeSubText">消息</span></span>
+          </div>
+          <div class="home-header-actions">
+            <button id="btnHomeTheme" class="icon-btn" type="button" title="切换昼夜主题" aria-label="切换昼夜主题">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            </button>
+            <button id="btnHomeNewGroup" class="icon-btn" type="button" title="新建群聊" aria-label="新建群聊">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
         </div>
+        <div class="home-search-wrap">
+          <svg class="home-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="chatSearchInput" class="home-search" type="search" placeholder="搜索聊天对象或群聊" autocomplete="off" />
+        </div>
+        <div id="homeCreateWrap" class="home-create-wrap hidden">
+          <form id="createChatForm" class="create-chat-form">
+            <input id="newChatNameInput" type="text" placeholder="输入新群聊名称…" autocomplete="off" />
+            <button id="btnCreateChat" class="pill-btn active" type="submit">创建</button>
+            <button id="btnCancelCreateChat" class="pill-btn subtle" type="button">取消</button>
+          </form>
+        </div>
+      </header>
+      <div id="chatList" class="home-chat-list"></div>
+      <div id="homeScrim" class="home-scrim" aria-hidden="true"></div>
+    </section>
+
+    <!-- Native iOS Chat Screen -->
+    <div id="app" class="app-shell nav-screen chat-screen">
+      <div class="top-frost" aria-hidden="true"></div>
+
+      <div class="mast" id="mast">
+        <header class="topbar qq-topbar">
+          <div class="topbar-left">
+            <button id="btnOpenDrawer" class="icon-btn drawer-back-btn" type="button" title="返回消息列表" aria-label="返回消息列表">
+              <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button id="btnChatPicker" class="chat-switcher" type="button" title="群聊与角色设置">
+              <span id="headerAvatar" class="header-avatar" aria-hidden="true"></span>
+              <span class="chat-title-wrap">
+                <span id="chatTitle" class="chat-title">星语三人群聊</span>
+                <span id="statusLine" class="status-line">
+                  <span id="statusDot" class="status-dot connecting"></span>
+                  <span id="statusText">正在连接电脑网关…</span>
+                </span>
+              </span>
+            </button>
+          </div>
         <div class="topbar-actions">
           <button id="btnNewChat" class="icon-btn" type="button" title="新开对话（清空历史）" aria-label="新开对话">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
@@ -190,6 +225,7 @@
         </button>
       </div>
     </footer>
+    </div>
   </div>
 
   <!-- Pairing Overlay Modal -->
@@ -215,29 +251,6 @@
         </div>
       </form>
     </div>
-  </div>
-
-  <!-- QQ-style Full-Height Left Side Drawer for Chats & DMs -->
-  <div id="chatSheet" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="消息与群聊列表">
-    <aside class="drawer-panel">
-      <div class="drawer-header">
-        <div class="drawer-title-group">
-          <h3>消息</h3>
-          <span class="drawer-sub">私聊与群聊</span>
-        </div>
-        <button class="mini-close" data-close-sheet="chatSheet" type="button" aria-label="关闭列表">×</button>
-      </div>
-      <div class="drawer-search-wrap">
-        <input id="chatSearchInput" class="drawer-search" type="search" placeholder="搜索聊天对象或群聊…" autocomplete="off" />
-      </div>
-      <div id="chatList" class="drawer-chat-list"></div>
-      <div class="drawer-footer">
-        <form id="createChatForm" class="create-chat-form">
-          <input id="newChatNameInput" type="text" placeholder="新建群聊名称…" autocomplete="off" />
-          <button id="btnCreateChat" class="pill-btn active" type="submit">＋ 新建</button>
-        </form>
-      </div>
-    </aside>
   </div>
 
   <!-- Settings & Role Binding Bottom Sheet -->
@@ -344,6 +357,6 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="/app.js?v=20261221sv1"></script>
+  <script src="/app.js?v=20261221ios1"></script>
 </body>
 </html>
