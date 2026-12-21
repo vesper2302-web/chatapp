@@ -193,11 +193,15 @@ export function createLocalChatStore(options = {}) {
   const runsDir = options.runsDir || (storePath ? join(dirname(storePath), 'cli-runs') : undefined)
   const cliExecutor = options.runLocalCli || runLocalCli
   const apiExecutor = options.runHttpApi || runHttpApi
+  const batchDelayMs = Number.isFinite(options.batchDelayMs) ? Math.max(0, options.batchDelayMs) : 1500
+  const batchMaxWaitMs = Number.isFinite(options.batchMaxWaitMs) ? Math.max(batchDelayMs, options.batchMaxWaitMs) : 5500
 
   let store = loadFromDisk()
-  const activeRuns = new Map() // `${chatId}:${roleId}` -> AbortController
+  const activeRuns = new Map() // `${chatId}:${roleId}` -> { controller, messageIds, replyId, superseded }
   const roleQueues = new Map() // `${chatId}:${roleId}` -> Promise tail
   const roleEpochs = new Map() // `${chatId}:${roleId}` -> number (bumped on clear/reset)
+  const pendingBatches = new Map() // chatId -> { roleMessageIds: Map<string, Set<string>>, mode: string, timer: any, firstAt: number }
+  const activeDispatches = new Map() // chatId -> Set<{ pendingRoles: Map<string, string[]> }>
   const memoryAttachments = new Map() // attachmentId -> { mimeType, fileName, buffer }
   const listeners = new Set()
 
@@ -489,11 +493,24 @@ export function createLocalChatStore(options = {}) {
   function clearChat(chatId) {
     const chat = store.chatsById[chatId]
     if (!chat) return false
+    const pending = pendingBatches.get(chatId)
+    if (pending) {
+      clearTimeout(pending.timer)
+      pendingBatches.delete(chatId)
+    }
+    const dispatches = activeDispatches.get(chatId)
+    if (dispatches) {
+      for (const d of dispatches) d.pendingRoles.clear()
+      activeDispatches.delete(chatId)
+    }
     for (const roleId of chat.roleIds) {
       const runKey = `${chatId}:${roleId}`
       roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
-      const ctrl = activeRuns.get(runKey)
-      ctrl?.abort()
+      const active = activeRuns.get(runKey)
+      if (active) {
+        active.superseded = true
+        active.controller?.abort()
+      }
       const role = store.rolesById[roleId]
       if (role) {
         role.status = 'ready'
@@ -512,10 +529,25 @@ export function createLocalChatStore(options = {}) {
   function resetRole(chatId, roleId) {
     const role = store.rolesById[roleId]
     if (!role || role.chatId !== chatId) return null
+    const pending = pendingBatches.get(chatId)
+    if (pending) {
+      pending.roleMessageIds.delete(roleId)
+      if (pending.roleMessageIds.size === 0) {
+        clearTimeout(pending.timer)
+        pendingBatches.delete(chatId)
+      }
+    }
+    const dispatches = activeDispatches.get(chatId)
+    if (dispatches) {
+      for (const d of dispatches) d.pendingRoles.delete(roleId)
+    }
     const runKey = `${chatId}:${roleId}`
     roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
-    const ctrl = activeRuns.get(runKey)
-    ctrl?.abort()
+    const active = activeRuns.get(runKey)
+    if (active) {
+      active.superseded = true
+      active.controller?.abort()
+    }
     role.status = 'ready'
     delete role.lastPromptMessageId
     role.updatedAt = Date.now()
@@ -598,27 +630,130 @@ export function createLocalChatStore(options = {}) {
     persist()
     notify(chatId)
 
-    void dispatchTargets(chatId, message.id, targetRoleIds, mode)
+    scheduleBatchDispatch(chatId, message.id, targetRoleIds, mode)
     return { message, reused: false }
   }
 
-  async function dispatchTargets(chatId, userMessageId, targetRoleIds, mode) {
-    if (mode === 'parallel') {
-      await Promise.all(targetRoleIds.map(roleId => executeRoleReply(chatId, userMessageId, roleId)))
-      return
+  function supersedeActiveRoleRun(chatId, roleId) {
+    const carried = []
+    const dispatches = activeDispatches.get(chatId)
+    if (dispatches) {
+      for (const d of dispatches) {
+        const queuedIds = d.pendingRoles.get(roleId)
+        if (queuedIds) {
+          carried.push(...queuedIds)
+          d.pendingRoles.delete(roleId)
+        }
+      }
     }
-    for (const roleId of targetRoleIds) {
-      await executeRoleReply(chatId, userMessageId, roleId)
+    const runKey = `${chatId}:${roleId}`
+    const active = activeRuns.get(runKey)
+    if (active && !active.superseded) {
+      active.superseded = true
+      if (Array.isArray(active.messageIds)) carried.push(...active.messageIds)
+      // Silently remove the superseded unfinished assistant placeholder so no error bubble appears
+      const chat = store.chatsById[chatId]
+      let removedDraft = false
+      if (chat && active.replyId) {
+        const draft = store.messagesById[active.replyId]
+        if (draft && draft.type === 'assistant' && draft.status !== 'received') {
+          chat.messageIds = chat.messageIds.filter(mid => mid !== active.replyId)
+          delete store.messagesById[active.replyId]
+          removedDraft = true
+        }
+      }
+      if (removedDraft) {
+        persist()
+        notify(chatId)
+      }
+      try { active.controller.abort() } catch {}
+    }
+    return carried
+  }
+
+  function scheduleBatchDispatch(chatId, userMessageId, targetRoleIds, mode) {
+    let batch = pendingBatches.get(chatId)
+    const now = Date.now()
+    if (!batch) {
+      batch = { roleMessageIds: new Map(), mode, timer: null, firstAt: now }
+      pendingBatches.set(chatId, batch)
+    }
+    for (const rid of targetRoleIds) {
+      let msgSet = batch.roleMessageIds.get(rid)
+      if (!msgSet) {
+        msgSet = new Set()
+        batch.roleMessageIds.set(rid, msgSet)
+      }
+      const carried = supersedeActiveRoleRun(chatId, rid)
+      for (const oldId of carried) msgSet.add(oldId)
+      msgSet.add(userMessageId)
+    }
+    batch.mode = mode || batch.mode || 'sequential'
+
+    if (batch.timer) clearTimeout(batch.timer)
+    const flush = () => {
+      const current = pendingBatches.get(chatId)
+      if (!current) return
+      pendingBatches.delete(chatId)
+      const roleEntries = []
+      for (const [rid, msgSet] of current.roleMessageIds.entries()) {
+        const orderedIds = [...msgSet]
+          .filter(id => Boolean(store.messagesById[id]))
+          .sort((a, b) => (store.messagesById[a]?.seq ?? 0) - (store.messagesById[b]?.seq ?? 0))
+        if (orderedIds.length) roleEntries.push([rid, orderedIds])
+      }
+      if (!roleEntries.length) return
+      void dispatchTargets(chatId, roleEntries, current.mode)
+    }
+
+    const elapsed = now - batch.firstAt
+    const waitMs = batchDelayMs <= 0 ? 0 : Math.max(0, Math.min(batchDelayMs, batchMaxWaitMs - elapsed))
+    if (waitMs === 0) {
+      flush()
+    } else {
+      batch.timer = setTimeout(flush, waitMs)
     }
   }
 
-  function executeRoleReply(chatId, userMessageId, roleId) {
+  async function dispatchTargets(chatId, roleEntries, mode) {
+    const dispatchEntry = { pendingRoles: new Map(roleEntries) }
+    let set = activeDispatches.get(chatId)
+    if (!set) {
+      set = new Set()
+      activeDispatches.set(chatId, set)
+    }
+    set.add(dispatchEntry)
+    try {
+      if (mode === 'parallel') {
+        const tasks = roleEntries.map(([roleId]) => {
+          const ids = dispatchEntry.pendingRoles.get(roleId)
+          if (!ids) return Promise.resolve()
+          dispatchEntry.pendingRoles.delete(roleId)
+          return executeRoleReply(chatId, ids, roleId)
+        })
+        await Promise.all(tasks)
+        return
+      }
+      for (const [roleId] of roleEntries) {
+        const ids = dispatchEntry.pendingRoles.get(roleId)
+        if (!ids) continue
+        dispatchEntry.pendingRoles.delete(roleId)
+        await executeRoleReply(chatId, ids, roleId)
+      }
+    } finally {
+      set.delete(dispatchEntry)
+      if (set.size === 0) activeDispatches.delete(chatId)
+    }
+  }
+
+  function executeRoleReply(chatId, userMessageIds, roleId) {
+    const ids = Array.isArray(userMessageIds) ? userMessageIds : [userMessageIds]
     const runKey = `${chatId}:${roleId}`
     const epoch = roleEpochs.get(runKey) || 0
     const prev = roleQueues.get(runKey) || Promise.resolve()
     const next = prev.catch(() => {}).then(async () => {
       if ((roleEpochs.get(runKey) || 0) !== epoch) return
-      await runRoleReplyNow(chatId, userMessageId, roleId, epoch)
+      await runRoleReplyNow(chatId, ids, roleId, epoch)
     })
     roleQueues.set(runKey, next)
     next.finally(() => {
@@ -627,30 +762,37 @@ export function createLocalChatStore(options = {}) {
     return next
   }
 
-  async function runRoleReplyNow(chatId, userMessageId, roleId, epoch) {
+  async function runRoleReplyNow(chatId, userMessageIds, roleId, epoch) {
     const chat = store.chatsById[chatId]
     const rawRole = store.rolesById[roleId]
-    const userMessage = store.messagesById[userMessageId]
+    const batchMessages = userMessageIds.map(id => store.messagesById[id]).filter(Boolean)
+    const userMessage = batchMessages.at(-1)
     if (!chat || !rawRole || !userMessage) return
 
     const role = decorateRole(rawRole)
     const runKey = `${chatId}:${roleId}`
     if ((roleEpochs.get(runKey) || 0) !== epoch) return
     const controller = new AbortController()
-    activeRuns.set(runKey, controller)
+    const replyId = `msg-${randomUUID().slice(0, 12)}`
+    const runEntry = { controller, messageIds: batchMessages.map(m => m.id), replyId, superseded: false }
+    activeRuns.set(runKey, runEntry)
 
     rawRole.status = 'thinking'
-    rawRole.lastPromptMessageId = userMessageId
+    rawRole.lastPromptMessageId = userMessage.id
     rawRole.updatedAt = Date.now()
-    userMessage.deliveryStatus[roleId] = 'sent'
+    for (const um of batchMessages) {
+      um.deliveryStatus ??= {}
+      um.deliveryStatus[roleId] = 'sent'
+    }
     persist()
     notify(chatId)
 
+    const maxSeq = Math.max(...batchMessages.map(m => m.seq ?? 0))
     const chatMessages = chat.messageIds
       .map(id => store.messagesById[id])
-      .filter(m => m && (m.type !== 'user' || (m.seq ?? 0) <= (userMessage.seq ?? Infinity)))
+      .filter(m => m && (m.type !== 'user' || (m.seq ?? 0) <= maxSeq))
     const chatRoles = chat.roleIds.map(id => store.rolesById[id]).filter(Boolean)
-    const replyToId = userMessage.references?.[0]?.messageId
+    const replyToId = [...batchMessages].reverse().find(m => m.references?.[0]?.messageId)?.references?.[0]?.messageId
     const replyToMessage = replyToId ? store.messagesById[replyToId] : undefined
 
     const prompt = buildRoleTranscriptPrompt({
@@ -659,10 +801,10 @@ export function createLocalChatStore(options = {}) {
       roles: chatRoles,
       messages: chatMessages,
       userMessage,
+      userMessages: batchMessages,
       replyToMessage,
     })
 
-    const replyId = `msg-${randomUUID().slice(0, 12)}`
     const replyMessage = {
       id: replyId,
       chatId,
@@ -673,7 +815,8 @@ export function createLocalChatStore(options = {}) {
       createdAt: Date.now(),
       roleId: role.id,
       roleName: role.name,
-      sourceMessageId: userMessageId,
+      sourceMessageId: userMessage.id,
+      ...(batchMessages.length > 1 ? { sourceMessageIds: batchMessages.map(m => m.id) } : {}),
       backendMode: role.backendMode,
     }
     store.messagesById[replyId] = replyMessage
@@ -681,7 +824,7 @@ export function createLocalChatStore(options = {}) {
 
     let lastNotify = 0
     const onChunk = chunk => {
-      if (!chunk) return
+      if (!chunk || runEntry.superseded) return
       replyMessage.content += chunk
       replyMessage.status = 'streaming'
       const now = Date.now()
@@ -718,22 +861,28 @@ export function createLocalChatStore(options = {}) {
         throw new Error(`角色「${role.name}」当前设为「网页接口」，但电脑端 OpenTeam 浏览器扩展未连接。你可以在「设置 → 角色接口」切换为「本地 CLI」或「HTTP API」，或打开 Edge 加载 OpenTeam 扩展。`)
       }
 
+      if (runEntry.superseded) return
+
       replyMessage.content = result.text || replyMessage.content || '（模型未返回正文）'
       replyMessage.status = 'received'
       replyMessage.provider = result.provider
       replyMessage.model = result.model
-      // Remove any superseded failed reply placeholders for the same prompt & role
+      const batchIdSet = new Set(batchMessages.map(m => m.id))
+      // Remove any superseded failed reply placeholders for the same prompt batch & role
       chat.messageIds = chat.messageIds.filter(mid => {
         if (mid === replyId) return true
         const old = store.messagesById[mid]
         if (old && old.type === 'assistant' && old.status === 'error' &&
-            old.sourceMessageId === userMessageId && old.roleId === role.id) {
+            batchIdSet.has(old.sourceMessageId) && old.roleId === role.id) {
           delete store.messagesById[mid]
           return false
         }
         return true
       })
-      userMessage.deliveryStatus[roleId] = 'received'
+      for (const um of batchMessages) {
+        um.deliveryStatus ??= {}
+        um.deliveryStatus[roleId] = 'received'
+      }
       rawRole.status = 'ready'
       delete rawRole.lastPromptMessageId
       rawRole.updatedAt = Date.now()
@@ -741,10 +890,23 @@ export function createLocalChatStore(options = {}) {
       persist()
       notify(chatId)
     } catch (error) {
+      if (runEntry.superseded) {
+        // Silently absorbed into the new combined batch or cleared — no error bubble, no error state
+        if (store.messagesById[replyId]) {
+          chat.messageIds = chat.messageIds.filter(mid => mid !== replyId)
+          delete store.messagesById[replyId]
+          persist()
+          notify(chatId)
+        }
+        return
+      }
       const msg = error instanceof Error ? error.message : String(error)
       replyMessage.content = `⚠️ ${msg}`
       replyMessage.status = 'error'
-      userMessage.deliveryStatus[roleId] = 'error'
+      for (const um of batchMessages) {
+        um.deliveryStatus ??= {}
+        um.deliveryStatus[roleId] = 'error'
+      }
       rawRole.status = 'error'
       delete rawRole.lastPromptMessageId
       rawRole.updatedAt = Date.now()
@@ -752,7 +914,7 @@ export function createLocalChatStore(options = {}) {
       persist()
       notify(chatId)
     } finally {
-      if (activeRuns.get(runKey) === controller) activeRuns.delete(runKey)
+      if (activeRuns.get(runKey) === runEntry) activeRuns.delete(runKey)
     }
   }
 
@@ -760,8 +922,13 @@ export function createLocalChatStore(options = {}) {
     const chat = store.chatsById[chatId]
     if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
     let sourceId = messageId
+    let sourceIds = null
     if (sourceId && store.messagesById[sourceId]?.type === 'assistant') {
-      sourceId = store.messagesById[sourceId].sourceMessageId
+      const assistantMsg = store.messagesById[sourceId]
+      sourceId = assistantMsg.sourceMessageId
+      if (Array.isArray(assistantMsg.sourceMessageIds) && assistantMsg.sourceMessageIds.length) {
+        sourceIds = assistantMsg.sourceMessageIds.filter(id => Boolean(store.messagesById[id]))
+      }
     }
     if (!sourceId) {
       for (let i = chat.messageIds.length - 1; i >= 0; i--) {
@@ -775,7 +942,7 @@ export function createLocalChatStore(options = {}) {
     if (!sourceId || !store.messagesById[sourceId]) {
       throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
     }
-    void executeRoleReply(chatId, sourceId, roleId)
+    void executeRoleReply(chatId, sourceIds?.length ? sourceIds : [sourceId], roleId)
     return { messageId: sourceId }
   }
 

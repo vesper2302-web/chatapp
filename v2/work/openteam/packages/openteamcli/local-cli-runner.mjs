@@ -245,7 +245,9 @@ export function splitCommandArgs(raw) {
   return args
 }
 
-export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages = [], userMessage, replyToMessage }) {
+export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages = [], userMessage, userMessages, replyToMessage }) {
+  const batch = (Array.isArray(userMessages) && userMessages.length ? userMessages : [userMessage]).filter(Boolean)
+  const batchIds = new Set(batch.map(m => m.id).filter(Boolean))
   const partnerNames = roles.filter(r => r.id !== role.id).map(r => r.name).filter(Boolean)
   const lines = []
   if (role.systemPrompt && role.systemPrompt.trim()) {
@@ -257,7 +259,7 @@ export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages
     lines.push(`当前群聊成员还有：${partnerNames.join('、')}，以及用户（我）。`)
   }
   const recent = messages
-    .filter(m => m && m.id !== userMessage?.id && m.status !== 'pending' && m.status !== 'error' && String(m.content || '').trim())
+    .filter(m => m && !batchIds.has(m.id) && m.status !== 'pending' && m.status !== 'error' && String(m.content || '').trim())
     .slice(-16)
   if (recent.length) {
     lines.push('\n【最近群聊记录】')
@@ -270,9 +272,19 @@ export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages
     const refAuthor = replyToMessage.type === 'user' ? '用户' : (replyToMessage.roleName || '伙伴')
     lines.push(`\n【用户引用的消息】\n${refAuthor}：${String(replyToMessage.content).trim()}`)
   }
-  const userText = String(userMessage?.content || '').trim()
-  const imageCount = Array.isArray(userMessage?.attachments) ? userMessage.attachments.length : 0
-  lines.push(`\n【用户最新消息】\n${userText || `（用户发送了 ${imageCount} 张图片）`}`)
+  if (batch.length > 1) {
+    lines.push(`\n【用户连续发送的最新消息（共 ${batch.length} 条，请综合一起理解并统一回复）】`)
+    batch.forEach((m, idx) => {
+      const t = String(m?.content || '').trim()
+      const imgs = Array.isArray(m?.attachments) ? m.attachments.length : 0
+      lines.push(`${idx + 1}. ${t || `（用户发送了 ${imgs} 张图片）`}`)
+    })
+  } else {
+    const primary = batch[0] || userMessage
+    const userText = String(primary?.content || '').trim()
+    const imageCount = Array.isArray(primary?.attachments) ? primary.attachments.length : 0
+    lines.push(`\n【用户最新消息】\n${userText || `（用户发送了 ${imageCount} 张图片）`}`)
+  }
   lines.push(`\n请直接以「${role.name}」的身份回复，不要在开头重复自己的名字。`)
   return lines.join('\n')
 }
