@@ -55,7 +55,7 @@ function voiceError(code, status = 503) {
 
 export function spokenText(content) {
   return String(content ?? '')
-    .replace(/^[\s]*(?:琪琪|奈奈)[：:]\s*/, '')
+    .replace(/^[\s]*(?:GPT|Gemini|DeepSeek|DSH|琪琪|奈奈|深蓝)[：:]\s*/i, '')
     .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g, ' ')
     .replace(/\[\[表情[:：][^\]]+\]\]/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -67,6 +67,8 @@ export function spokenText(content) {
 function voiceId(role) {
   if (role?.site === 'chatgpt') return 'xingyu-qiqi'
   if (role?.site === 'gemini') return 'xingyu-nainai'
+  if (role?.site === 'deepseek') return 'xingyu-deepseek'
+  if (role?.site === 'dsh') return 'xingyu-dsh'
 }
 
 async function readAudio(response) {

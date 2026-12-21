@@ -94,6 +94,7 @@
           <div id="roleChipBar" class="role-chip-bar"></div>
         </div>
         <div class="stage-actions">
+          <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
           <button id="btnRelayMode" class="pill-btn subtle" type="button" title="切换接力/并行回复模式">⇄ 接力模式</button>
           <button id="btnClearChat" class="pill-btn subtle" type="button" title="清空当前聊天记录">清空</button>
           <button id="btnRefresh" class="icon-btn" type="button" title="刷新同步">↻</button>
@@ -142,12 +143,26 @@
         <div id="draftImages" class="draft-images hidden"></div>
         <div class="composer-targets">
           <div id="targetPills" class="target-pills"></div>
-          <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+          <div class="composer-right">
+            <button id="btnVoiceAutoSend" class="pill-btn subtle small active" type="button" title="开启后语音识别完成自动发送，关闭则填入输入框">⚡ 语音直发</button>
+            <span class="composer-hint">Enter 发送 · Alt+V 语音</span>
+          </div>
+        </div>
+        <div id="voiceBar" class="voice-bar hidden" role="status">
+          <div class="voice-bar-left">
+            <span class="voice-pulse"></span>
+            <span id="voiceStatusText">正在录音 00:00…</span>
+          </div>
+          <div class="voice-bar-actions">
+            <button id="btnVoiceStop" type="button" class="pill-btn active small">停止并转文字</button>
+            <button id="btnVoiceCancel" type="button" class="pill-btn subtle small">取消</button>
+          </div>
         </div>
         <div class="composer-input-row">
           <button id="btnAttach" class="icon-btn" type="button" title="上传图片">🖼</button>
           <input id="fileInput" type="file" accept="image/*" multiple hidden />
-          <textarea id="msgInput" rows="1" placeholder="说点什么…（支持粘贴截图）"></textarea>
+          <button id="btnVoiceInput" class="icon-btn voice-btn" type="button" title="点击开始/停止语音转文字（Alt+V）">🎤</button>
+          <textarea id="msgInput" rows="1" placeholder="说点什么…（支持语音输入、粘贴截图）"></textarea>
           <button id="btnSend" class="send-btn" type="button" disabled>发送</button>
         </div>
       </footer>

@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, Menu, Tray, shell, nativeImage, ipcMain, dialog } = require('electron')
+const { app, BrowserWindow, Menu, Tray, shell, nativeImage, ipcMain, dialog, session, systemPreferences } = require('electron')
 const { spawn } = require('node:child_process')
 const { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
@@ -338,10 +338,37 @@ ipcMain.handle('xingyu:setHostConfig', async (_event, next) => {
 ipcMain.handle('xingyu:openHostSettings', () => { openConnectScreen(); return true })
 ipcMain.handle('xingyu:syncClientUpdate', () => triggerClientUpdate())
 ipcMain.handle('xingyu:reloadApp', async () => { await loadConfiguredDestination({ forceReload: true }); return true })
+ipcMain.handle('xingyu:requestMicPermission', async () => {
+  if (process.platform === 'darwin' && typeof systemPreferences?.askForMediaAccess === 'function') {
+    try { return await systemPreferences.askForMediaAccess('microphone') } catch { return false }
+  }
+  return true
+})
 
 app.setName('星语')
 
+// Allow microphone/WebAudio capture on configured LAN/ZeroTier HTTP Windows host origins
+try {
+  const initialCfg = readHostConfig()
+  const origins = new Set()
+  if (initialCfg.mode === 'remote' && initialCfg.remoteUrl) {
+    origins.add(new URL(initialCfg.remoteUrl).origin)
+  }
+  if (origins.size) {
+    app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', [...origins].join(','))
+  }
+} catch {}
+
 app.whenReady().then(async () => {
+  try {
+    const allowedPerms = new Set(['media', 'microphone', 'audioCapture'])
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      callback(allowedPerms.has(permission))
+    })
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      return allowedPerms.has(permission)
+    })
+  } catch {}
   const dockIconPath = existsSync(ICON_MACOS) ? ICON_MACOS : ICON_512
   if (process.platform === 'darwin' && app.dock && existsSync(dockIconPath)) {
     try { app.dock.setIcon(nativeImage.createFromPath(dockIconPath)) } catch {}

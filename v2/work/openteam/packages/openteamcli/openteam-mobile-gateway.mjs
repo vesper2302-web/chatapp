@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { DEFAULT_PORT, DEFAULT_TOKEN_PATH, MAX_CONTROL_BYTES, readOrCreateToken, readWebSocketFrames, writeWebSocketFrame } from './openteam-daemon.mjs'
 import { createMobileVoice } from './mobile-voice.mjs'
+import { createVoiceService } from './voice-service.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
 import { detectLocalClis, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
@@ -127,6 +128,17 @@ async function jsonBody(request, optional = false) {
   return value
 }
 
+async function rawBody(request, maxBytes = 16 * 1024 * 1024) {
+  let size = 0
+  const chunks = []
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > maxBytes) throw apiError(413, 'body_too_large')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks, size)
+}
+
 function readUploads(images) {
   if (images === undefined) return undefined
   if (!Array.isArray(images) || images.length > 4) throw apiError(400, 'invalid_images')
@@ -224,6 +236,7 @@ export async function createMobileGateway(options = {}) {
   const views = new Map()
   const releasing = new Set()
   const voice = createMobileVoice(options.voice)
+  const voiceService = options.voiceService ?? createVoiceService()
   await voice.ready
   const roleView = (chatId, role, defaultSite) => {
     const override = localStore.getBackendOverride(role.id)
@@ -585,6 +598,47 @@ export async function createMobileGateway(options = {}) {
           })
         }
       }
+      if (method === 'GET' && url.pathname === '/v1/voice/status') {
+        return json(response, 200, await voiceService.status())
+      }
+      if (method === 'POST' && url.pathname === '/v1/voice/transcribe') {
+        const contentType = String(request.headers['content-type'] || '').toLowerCase()
+        let buffer
+        let mimeType = contentType.split(';')[0].trim() || 'audio/wav'
+        let language = url.searchParams.get('language') || 'zh'
+        if (contentType.includes('application/json')) {
+          const raw = await rawBody(request, 20 * 1024 * 1024)
+          let body
+          try { body = JSON.parse(raw.toString('utf8')) } catch { throw apiError(400, 'invalid_request') }
+          if (!body || typeof body.audioBase64 !== 'string' || !body.audioBase64.trim()) {
+            throw apiError(400, 'invalid_audio')
+          }
+          buffer = Buffer.from(body.audioBase64.trim(), 'base64')
+          if (typeof body.mimeType === 'string' && body.mimeType.trim()) mimeType = body.mimeType.trim()
+          if (typeof body.language === 'string' && body.language.trim()) language = body.language.trim()
+        } else {
+          buffer = await rawBody(request, 15 * 1024 * 1024)
+        }
+        const result = await voiceService.transcribe({ buffer, mimeType, language })
+        return json(response, 200, result)
+      }
+      if (method === 'POST' && url.pathname === '/v1/voice/tts') {
+        const body = await jsonBody(request)
+        if (typeof body.text !== 'string' || !body.text.trim()) throw apiError(400, 'invalid_request')
+        const audio = await voiceService.synthesize({
+          text: body.text,
+          roleOrSite: body.roleSite || body.roleName || '',
+          voice: body.voice,
+          rate: body.rate,
+        })
+        response.writeHead(200, {
+          'Content-Type': audio.mimeType,
+          'Content-Length': audio.buffer.length,
+          'X-Voice-Engine': audio.engine,
+          'Cache-Control': 'private, max-age=600',
+        })
+        return response.end(audio.buffer)
+      }
       const [, , resource, id, action, itemId, tail, ...extra] = url.pathname.split('/').map(decodeURIComponent)
       if (resource !== 'chats' || extra.length) throw apiError(404, 'not_found')
       if (id && action === 'attachments' && itemId && !tail && method === 'GET') return await serveAttachment(response, id, itemId)
@@ -682,9 +736,24 @@ export async function createMobileGateway(options = {}) {
         const item = view.messages.get(itemId)
         if (!item) throw apiError(404, 'message_not_found')
         const role = view.roles.find(candidate => candidate.id === item.roleId)
-        const audio = await voice.play(id, item, role)
-        response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': audio.length, 'Cache-Control': 'no-store' })
-        return response.end(audio)
+        try {
+          const audio = await voice.play(id, item, role)
+          response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': audio.length, 'Cache-Control': 'no-store' })
+          return response.end(audio)
+        } catch (err) {
+          if (err?.code === 'voice_no_text' || err?.status === 422) throw err
+          const fallback = await voiceService.synthesize({
+            text: item.content,
+            roleOrSite: role || item.roleName || '',
+          })
+          response.writeHead(200, {
+            'Content-Type': fallback.mimeType,
+            'Content-Length': fallback.buffer.length,
+            'X-Voice-Engine': fallback.engine,
+            'Cache-Control': 'private, max-age=600',
+          })
+          return response.end(fallback.buffer)
+        }
       }
       if (action === 'roles' && !itemId && !tail && method === 'POST') {
         if (!usingStandalone) throw apiError(400, 'extension_mode_only')
@@ -830,6 +899,7 @@ export async function createMobileGateway(options = {}) {
     port: server.address().port, token,
     close: () => new Promise(done => {
       clearInterval(timer)
+      try { voiceService.close?.() } catch {}
       for (const peer of peers) peer.socket.destroy()
       server.close(() => { void monitor.flush().then(done) })
       server.closeIdleConnections?.()

@@ -3151,6 +3151,159 @@
     el.btnSend.addEventListener('click', () => sendMessage());
     el.btnCancelReply.addEventListener('click', clearReply);
 
+    // Mobile voice-to-text input (16kHz WAV -> /v1/voice/transcribe, with Web Speech fallback)
+    const mVoice = { recording: false, transcribing: false, stream: null, ctx: null, src: null, proc: null, chunks: [], rate: 48000, startedAt: 0, timer: null, sr: null };
+    const mVoiceBtn = $('btnVoiceInput');
+    const mVoiceBar = $('voiceBar');
+    const mVoiceStatus = $('voiceStatusText');
+    const mVoiceStop = $('btnVoiceStop');
+    const mVoiceCancel = $('btnVoiceCancel');
+
+    function encodeMobileWav16k(chunks, inputRate) {
+      let total = 0;
+      for (const c of chunks) total += c.length;
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) { merged.set(c, off); off += c.length; }
+      const target = 16000;
+      const ratio = inputRate / target;
+      const len = Math.max(1, Math.round(merged.length / ratio));
+      const out = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        const idx = i * ratio;
+        const i0 = Math.floor(idx);
+        const i1 = Math.min(i0 + 1, merged.length - 1);
+        const f = idx - i0;
+        out[i] = merged[i0] * (1 - f) + merged[i1] * f;
+      }
+      const buf = new ArrayBuffer(44 + out.length * 2);
+      const v = new DataView(buf);
+      const ws = (p, s) => { for (let i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
+      ws(0, 'RIFF'); v.setUint32(4, 36 + out.length * 2, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, target, true); v.setUint32(28, target * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      ws(36, 'data'); v.setUint32(40, out.length * 2, true);
+      for (let i = 0, p = 44; i < out.length; i++, p += 2) {
+        const s = Math.max(-1, Math.min(1, out[i]));
+        v.setInt16(p, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+
+    function stopMobileMicTracks() {
+      clearInterval(mVoice.timer);
+      mVoice.timer = null;
+      try { mVoice.proc?.disconnect(); } catch {}
+      try { mVoice.src?.disconnect(); } catch {}
+      try { mVoice.stream?.getTracks().forEach(t => t.stop()); } catch {}
+      try { mVoice.ctx?.close(); } catch {}
+      mVoice.proc = mVoice.src = mVoice.stream = mVoice.ctx = null;
+      mVoice.recording = false;
+    }
+
+    function setMobileVoiceUI(mode, text = '') {
+      if (mVoiceBar) mVoiceBar.classList.toggle('hidden', mode === 'idle');
+      if (mVoiceStatus && text) mVoiceStatus.textContent = text;
+      if (mVoiceBtn) {
+        mVoiceBtn.classList.toggle('recording', mode === 'recording');
+        mVoiceBtn.textContent = mode === 'recording' ? '⏹' : (mode === 'transcribing' ? '⏳' : '🎤');
+      }
+    }
+
+    async function startMobileVoice() {
+      if (mVoice.recording || mVoice.transcribing) return;
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AudioCtx();
+          const src = ctx.createMediaStreamSource(stream);
+          const proc = ctx.createScriptProcessor(4096, 1, 1);
+          mVoice.stream = stream; mVoice.ctx = ctx; mVoice.src = src; mVoice.proc = proc;
+          mVoice.chunks = []; mVoice.rate = ctx.sampleRate || 48000; mVoice.recording = true; mVoice.startedAt = Date.now();
+          proc.onaudioprocess = ev => { if (mVoice.recording) mVoice.chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0))); };
+          src.connect(proc); proc.connect(ctx.destination);
+          setMobileVoiceUI('recording', '🎙 正在录音 00:00…');
+          mVoice.timer = setInterval(() => {
+            const sec = Math.floor((Date.now() - mVoice.startedAt) / 1000);
+            setMobileVoiceUI('recording', `🎙 正在录音 ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}…`);
+            if (sec >= 90) void finishMobileVoice();
+          }, 250);
+          return;
+        } catch (err) {
+          stopMobileMicTracks();
+          showToast(`麦克风启动失败：${err.message || err.name}`);
+          return;
+        }
+      }
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SR) {
+        const sr = new SR();
+        sr.lang = 'zh-CN';
+        sr.interimResults = false;
+        mVoice.sr = sr;
+        mVoice.recording = true;
+        setMobileVoiceUI('recording', '🎙 请说话（系统语音识别中）…');
+        sr.onresult = ev => {
+          const text = ev.results?.[0]?.[0]?.transcript?.trim();
+          mVoice.recording = false; mVoice.sr = null; setMobileVoiceUI('idle');
+          if (text) {
+            el.msgInput.value = text;
+            autoResizeInput();
+            void sendMessage();
+          }
+        };
+        sr.onerror = () => { mVoice.recording = false; mVoice.sr = null; setMobileVoiceUI('idle'); showToast('语音识别未成功，请重试'); };
+        sr.onend = () => { if (mVoice.recording) { mVoice.recording = false; mVoice.sr = null; setMobileVoiceUI('idle'); } };
+        sr.start();
+        return;
+      }
+      showToast('当前浏览器不支持录音，请使用星语桌面端或 iOS 键盘麦克风');
+    }
+
+    async function finishMobileVoice() {
+      if (mVoice.sr) { try { mVoice.sr.stop(); } catch {} return; }
+      if (!mVoice.recording) return;
+      const chunks = mVoice.chunks.slice();
+      const rate = mVoice.rate;
+      const elapsed = Date.now() - mVoice.startedAt;
+      stopMobileMicTracks();
+      mVoice.chunks = [];
+      if (!chunks.length || elapsed < 350) { setMobileVoiceUI('idle'); showToast('录音太短'); return; }
+      mVoice.transcribing = true;
+      setMobileVoiceUI('transcribing', '⏳ 正在转文字…');
+      try {
+        const wav = encodeMobileWav16k(chunks, rate);
+        const resp = await fetch(`${getApiOrigin()}/v1/voice/transcribe?language=zh`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'audio/wav',
+            ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+          },
+          body: wav,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) throw new Error(data?.error?.message || data?.error || `HTTP ${resp.status}`);
+        const text = String(data.text || '').trim();
+        if (!text) { showToast('未识别到清晰语音'); return; }
+        el.msgInput.value = text;
+        autoResizeInput();
+        await sendMessage();
+      } catch (err) {
+        showToast(`语音识别失败：${err.message}`);
+      } finally {
+        mVoice.transcribing = false;
+        setMobileVoiceUI('idle');
+      }
+    }
+
+    if (mVoiceBtn) mVoiceBtn.addEventListener('click', () => { if (mVoice.recording) void finishMobileVoice(); else void startMobileVoice(); });
+    if (mVoiceStop) mVoiceStop.addEventListener('click', () => void finishMobileVoice());
+    if (mVoiceCancel) mVoiceCancel.addEventListener('click', () => {
+      if (mVoice.sr) { try { mVoice.sr.abort(); } catch {} mVoice.sr = null; }
+      stopMobileMicTracks(); mVoice.chunks = []; setMobileVoiceUI('idle');
+    });
+
     // Quick starters
     el.emptyState.addEventListener('click', (e) => {
       const chip = e.target.closest('.starter-chip');

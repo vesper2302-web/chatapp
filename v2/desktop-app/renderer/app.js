@@ -8,6 +8,8 @@
     font: 'xingyu_mobile_font_v1',
     fontSize: 'xingyu_mobile_font_size_v1',
     sequential: 'xingyu_mobile_seq_v1',
+    voiceAutoSend: 'xingyu_voice_autosend_v1',
+    autoSpeak: 'xingyu_voice_autospeak_v1',
   };
 
   const state = {
@@ -19,6 +21,9 @@
     messages: [],
     selectedRoleIds: null, // null => all
     sequential: localStorage.getItem(STORAGE.sequential) !== '0',
+    voiceAutoSend: localStorage.getItem(STORAGE.voiceAutoSend) !== '0',
+    autoSpeak: localStorage.getItem(STORAGE.autoSpeak) === '1',
+    speakingMsgId: null,
     replyTo: null,
     draftImages: [],
     detected: null,
@@ -373,8 +378,9 @@
       const attachmentsHtml = (m.attachments || []).length
         ? `<div class="msg-images">${m.attachments.map(a => `<img data-att="${escapeHtml(a.id)}" alt="${escapeHtml(a.fileName || 'image')}" />`).join('')}</div>`
         : '';
+      const isSpeaking = state.speakingMsgId === m.id;
       return `
-        <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''}" data-msg-id="${escapeHtml(m.id)}">
+        <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''}" data-msg-id="${escapeHtml(m.id)}">
           ${isUser ? '' : `<img class="msg-avatar" src="${avatarFor(role || m.roleName)}" alt="" />`}
           <div class="msg-body">
             <div class="msg-meta">
@@ -384,6 +390,7 @@
             </div>
             <div class="bubble">${renderMarkdown(m.content || (m.status === 'streaming' ? '…' : ''))}${attachmentsHtml}</div>
             <div class="msg-actions">
+              ${!isUser && m.content && m.status !== 'streaming' ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
               <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
               <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
               ${!isUser && m.status === 'error' ? `<button type="button" class="msg-action-btn" data-retry="${escapeHtml(m.id)}">重试</button>` : ''}
@@ -414,10 +421,288 @@
 
   function upsertMessage(msg) {
     const idx = state.messages.findIndex(m => m.id === msg.id);
-    if (idx >= 0) state.messages[idx] = { ...state.messages[idx], ...msg };
+    const prev = idx >= 0 ? state.messages[idx] : null;
+    if (idx >= 0) state.messages[idx] = { ...prev, ...msg };
     else state.messages.push(msg);
     state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
     renderMessages(true);
+    const merged = idx >= 0 ? state.messages[idx] : msg;
+    if (state.autoSpeak && merged.type === 'assistant' && merged.status === 'received' && merged.content &&
+        (!prev || prev.status !== 'received')) {
+      void speakMessage(merged.id, true);
+    }
+  }
+
+  // ===== Unified Voice System (STT: 16kHz WAV -> /v1/voice/transcribe, TTS: /v1/voice/tts) =====
+  let activeAudio = null;
+  let activeAudioUrl = null;
+  const spokenAutoIds = new Set();
+
+  function stopSpeaking() {
+    if (activeAudio) {
+      try { activeAudio.pause(); activeAudio.src = ''; } catch {}
+      activeAudio = null;
+    }
+    if (activeAudioUrl) {
+      try { URL.revokeObjectURL(activeAudioUrl); } catch {}
+      activeAudioUrl = null;
+    }
+    if (state.speakingMsgId) {
+      state.speakingMsgId = null;
+      renderMessages(false);
+    }
+  }
+
+  async function speakMessage(msgId, isAuto = false) {
+    if (isAuto && spokenAutoIds.has(msgId)) return;
+    const m = state.messages.find(x => x.id === msgId);
+    if (!m || !m.content) return;
+    if (!isAuto && state.speakingMsgId === msgId) {
+      stopSpeaking();
+      return;
+    }
+    if (isAuto) spokenAutoIds.add(msgId);
+    stopSpeaking();
+    state.speakingMsgId = msgId;
+    renderMessages(false);
+    const role = state.roles.find(r => r.id === m.roleId);
+    try {
+      const res = await fetch('/v1/voice/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+        },
+        body: JSON.stringify({
+          text: m.content,
+          roleSite: role?.site || '',
+          roleName: m.roleName || role?.name || '',
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (state.speakingMsgId !== msgId) return;
+      activeAudioUrl = URL.createObjectURL(blob);
+      activeAudio = new Audio(activeAudioUrl);
+      activeAudio.onended = () => stopSpeaking();
+      activeAudio.onerror = () => stopSpeaking();
+      await activeAudio.play();
+    } catch (err) {
+      stopSpeaking();
+      if (!isAuto) showToast(`语音播报失败：${err.message}`, 3000);
+    }
+  }
+
+  function updateVoiceToggleUI() {
+    const autoSendBtn = $('btnVoiceAutoSend');
+    if (autoSendBtn) {
+      autoSendBtn.classList.toggle('active', state.voiceAutoSend);
+      autoSendBtn.textContent = state.voiceAutoSend ? '⚡ 语音直发' : '✏️ 语音填入';
+    }
+    const autoSpeakBtn = $('btnAutoSpeak');
+    if (autoSpeakBtn) {
+      autoSpeakBtn.classList.toggle('active', state.autoSpeak);
+      autoSpeakBtn.textContent = state.autoSpeak ? '🔊 自动播报' : '🔇 自动播报';
+    }
+  }
+
+  const voiceRec = {
+    recording: false,
+    transcribing: false,
+    stream: null,
+    ctx: null,
+    source: null,
+    processor: null,
+    chunks: [],
+    sampleRate: 48000,
+    startedAt: 0,
+    timer: null,
+  };
+
+  function encodeWav16k(chunks, inputSampleRate) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) { merged.set(c, offset); offset += c.length; }
+    const targetRate = 16000;
+    let samples;
+    if (inputSampleRate === targetRate) {
+      samples = merged;
+    } else {
+      const ratio = inputSampleRate / targetRate;
+      const newLen = Math.max(1, Math.round(merged.length / ratio));
+      samples = new Float32Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const idx = i * ratio;
+        const i0 = Math.floor(idx);
+        const i1 = Math.min(i0 + 1, merged.length - 1);
+        const frac = idx - i0;
+        samples[i] = merged[i0] * (1 - frac) + merged[i1] * frac;
+      }
+    }
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (pos, str) => { for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+    let p = 44;
+    for (let i = 0; i < samples.length; i++, p += 2) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(p, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  function cleanupRecorder() {
+    clearInterval(voiceRec.timer);
+    voiceRec.timer = null;
+    try { voiceRec.processor?.disconnect(); } catch {}
+    try { voiceRec.source?.disconnect(); } catch {}
+    try { voiceRec.stream?.getTracks().forEach(t => t.stop()); } catch {}
+    try { voiceRec.ctx?.close(); } catch {}
+    voiceRec.processor = null;
+    voiceRec.source = null;
+    voiceRec.stream = null;
+    voiceRec.ctx = null;
+    voiceRec.recording = false;
+  }
+
+  function setVoiceBarState(mode, text = '') {
+    const bar = $('voiceBar');
+    const btn = $('btnVoiceInput');
+    const label = $('voiceStatusText');
+    const stopBtn = $('btnVoiceStop');
+    if (bar) bar.classList.toggle('hidden', mode === 'idle');
+    if (label && text) label.textContent = text;
+    if (stopBtn) stopBtn.classList.toggle('hidden', mode !== 'recording');
+    if (btn) {
+      btn.classList.toggle('recording', mode === 'recording');
+      btn.classList.toggle('transcribing', mode === 'transcribing');
+      btn.textContent = mode === 'recording' ? '⏹' : (mode === 'transcribing' ? '⏳' : '🎤');
+    }
+  }
+
+  async function startVoiceRecording() {
+    if (voiceRec.recording || voiceRec.transcribing) return;
+    if (window.xingyuDesktop?.requestMicPermission) {
+      const granted = await window.xingyuDesktop.requestMicPermission().catch(() => true);
+      if (!granted) {
+        showToast('请在系统设置 → 隐私与安全性 → 麦克风 中允许「星语」使用麦克风', 4500);
+        return;
+      }
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('当前环境不支持麦克风录音，请更新桌面端客户端或使用 HTTPS/本机地址', 4000);
+      return;
+    }
+    try {
+      stopSpeaking();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      voiceRec.stream = stream;
+      voiceRec.ctx = ctx;
+      voiceRec.source = source;
+      voiceRec.processor = processor;
+      voiceRec.chunks = [];
+      voiceRec.sampleRate = ctx.sampleRate || 48000;
+      voiceRec.recording = true;
+      voiceRec.startedAt = Date.now();
+      processor.onaudioprocess = ev => {
+        if (!voiceRec.recording) return;
+        const data = ev.inputBuffer.getChannelData(0);
+        voiceRec.chunks.push(new Float32Array(data));
+      };
+      source.connect(processor);
+      processor.connect(ctx.destination);
+      setVoiceBarState('recording', '正在录音 00:00… 说完点停止即可转文字');
+      voiceRec.timer = setInterval(() => {
+        const sec = Math.floor((Date.now() - voiceRec.startedAt) / 1000);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        setVoiceBarState('recording', `正在录音 ${mm}:${ss}… 说完点停止即可转文字`);
+        if (sec >= 90) void stopVoiceRecording();
+      }, 250);
+    } catch (err) {
+      cleanupRecorder();
+      setVoiceBarState('idle');
+      showToast(`无法打开麦克风：${err.message || err.name}`, 4000);
+    }
+  }
+
+  function cancelVoiceRecording() {
+    cleanupRecorder();
+    voiceRec.chunks = [];
+    setVoiceBarState('idle');
+    showToast('已取消录音');
+  }
+
+  async function stopVoiceRecording() {
+    if (!voiceRec.recording) return;
+    const chunks = voiceRec.chunks.slice();
+    const rate = voiceRec.sampleRate;
+    const elapsed = Date.now() - voiceRec.startedAt;
+    cleanupRecorder();
+    voiceRec.chunks = [];
+    if (!chunks.length || elapsed < 350) {
+      setVoiceBarState('idle');
+      showToast('录音时间太短，请按住或说话久一点');
+      return;
+    }
+    voiceRec.transcribing = true;
+    setVoiceBarState('transcribing', '正在识别语音为文字…');
+    try {
+      const wavBlob = encodeWav16k(chunks, rate);
+      const res = await fetch('/v1/voice/transcribe?language=zh', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/wav',
+          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+        },
+        body: wavBlob,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.error?.message || data?.error || `HTTP ${res.status}`);
+      }
+      const text = String(data.text || '').trim();
+      if (!text) {
+        showToast('未识别到清晰语音，请重试');
+        return;
+      }
+      const input = $('msgInput');
+      const existing = input.value.trim();
+      input.value = existing ? `${existing} ${text}` : text;
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+      updateSendEnabled();
+      if (state.voiceAutoSend && !existing) {
+        showToast(`🎙 已识别并发送：「${text.slice(0, 24)}${text.length > 24 ? '…' : ''}」`, 2600);
+        await sendMessage();
+      } else {
+        input.focus();
+        showToast('🎙 语音已转为文字，按 Enter 发送', 2600);
+      }
+    } catch (err) {
+      showToast(`语音识别失败：${err.message}`, 4000);
+    } finally {
+      voiceRec.transcribing = false;
+      setVoiceBarState('idle');
+    }
   }
 
   function connectWs() {
@@ -695,6 +980,33 @@
   });
   $('btnSend').addEventListener('click', () => void sendMessage());
   $('btnAttach').addEventListener('click', () => $('fileInput').click());
+  $('btnVoiceInput')?.addEventListener('click', () => {
+    if (voiceRec.recording) void stopVoiceRecording();
+    else void startVoiceRecording();
+  });
+  $('btnVoiceStop')?.addEventListener('click', () => void stopVoiceRecording());
+  $('btnVoiceCancel')?.addEventListener('click', () => cancelVoiceRecording());
+  $('btnVoiceAutoSend')?.addEventListener('click', () => {
+    state.voiceAutoSend = !state.voiceAutoSend;
+    localStorage.setItem(STORAGE.voiceAutoSend, state.voiceAutoSend ? '1' : '0');
+    updateVoiceToggleUI();
+    showToast(state.voiceAutoSend ? '已开启：语音识别后自动发送' : '已切换：语音识别后先填入输入框');
+  });
+  $('btnAutoSpeak')?.addEventListener('click', () => {
+    state.autoSpeak = !state.autoSpeak;
+    localStorage.setItem(STORAGE.autoSpeak, state.autoSpeak ? '1' : '0');
+    if (!state.autoSpeak) stopSpeaking();
+    updateVoiceToggleUI();
+    showToast(state.autoSpeak ? '已开启 AI 回复自动语音播报' : '已关闭自动语音播报');
+  });
+  document.addEventListener('keydown', e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyV') {
+      e.preventDefault();
+      if (voiceRec.recording) void stopVoiceRecording();
+      else void startVoiceRecording();
+    }
+  });
+  updateVoiceToggleUI();
   $('fileInput').addEventListener('change', e => { addImageFiles(e.target.files); e.target.value = ''; });
   $('draftImages').addEventListener('click', e => {
     const btn = e.target.closest('[data-rm-img]');
@@ -705,6 +1017,11 @@
   });
   $('btnCancelReply').addEventListener('click', () => { state.replyTo = null; $('replyBar').classList.add('hidden'); });
   $('messageList').addEventListener('click', async e => {
+    const speakId = e.target.closest('[data-speak]')?.dataset.speak;
+    if (speakId) {
+      void speakMessage(speakId, false);
+      return;
+    }
     const copyId = e.target.closest('[data-copy]')?.dataset.copy;
     if (copyId) {
       const m = state.messages.find(x => x.id === copyId);

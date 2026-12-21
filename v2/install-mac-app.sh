@@ -51,6 +51,8 @@ cat > "$APP_PATH/Contents/Info.plist" <<'PLIST'
   <string>210</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>星语需要使用麦克风进行语音转文字输入。</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld('xingyuDesktop', {
   openHostSettings: () => ipcRenderer.invoke('xingyu:openHostSettings'),
   syncClientUpdate: () => ipcRenderer.invoke('xingyu:syncClientUpdate'),
   reloadApp: () => ipcRenderer.invoke('xingyu:reloadApp'),
+  requestMicPermission: () => ipcRenderer.invoke('xingyu:requestMicPermission'),
 })

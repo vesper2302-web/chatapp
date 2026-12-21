@@ -2469,3 +2469,22 @@ html, body {
   font: inherit;
   font-size: 13px;
 }
+.mobile-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: rgba(230, 85, 110, 0.12);
+  border: 1px solid rgba(230, 85, 110, 0.30);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.mobile-voice-actions { display: flex; gap: 6px; }
+.voice-input-btn.recording {
+  background: #e6556e;
+  color: #fff;
+  border-radius: 50%;
+}
