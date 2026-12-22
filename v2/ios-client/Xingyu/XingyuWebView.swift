@@ -16,7 +16,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
         Coordinator(self)
     }
 
-    func makeUIViewController(context: Context) -> UINavigationController {
+    func makeUIViewController(context: Context) -> XingyuRootViewController {
         let coordinator = context.coordinator
         let homeVC = NativeHomeViewController(coordinator: coordinator)
         coordinator.homeVC = homeVC
@@ -28,25 +28,28 @@ struct XingyuWebView: UIViewControllerRepresentable {
         nav.interactivePopGestureRecognizer?.delegate = coordinator
         coordinator.navigationController = nav
 
-        homeVC.applyTheme(isDark: isDarkTheme)
+        let rootVC = XingyuRootViewController(coordinator: coordinator, homeVC: homeVC, stackNav: nav)
+        coordinator.rootVC = rootVC
+
+        rootVC.applyTheme(isDark: isDarkTheme)
         coordinator.startInitialLoad(endpoint: endpoint)
-        return nav
+        return rootVC
     }
 
-    func updateUIViewController(_ nav: UINavigationController, context: Context) {
+    func updateUIViewController(_ root: XingyuRootViewController, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         if coordinator.lastReloadToken != reloadToken || coordinator.currentEndpoint != endpoint {
             coordinator.lastReloadToken = reloadToken
             coordinator.startInitialLoad(endpoint: endpoint)
         }
-        coordinator.homeVC?.applyTheme(isDark: isDarkTheme)
+        root.applyTheme(isDark: isDarkTheme)
         if let webView = coordinator.webView {
             coordinator.pushSafeAreaInsets(to: webView)
         }
     }
 
-    static func dismantleUIViewController(_ nav: UINavigationController, coordinator: Coordinator) {
+    static func dismantleUIViewController(_ root: XingyuRootViewController, coordinator: Coordinator) {
         if let webView = coordinator.webView {
             let controller = webView.configuration.userContentController
             controller.removeScriptMessageHandler(forName: "xingyuTheme")
@@ -61,14 +64,18 @@ struct XingyuWebView: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
+        private static let lastChatStorageKey = "xingyu.lastActiveChatId.v1"
+
         var parent: XingyuWebView
         weak var webView: SafeAreaAwareWebView?
+        weak var rootVC: XingyuRootViewController?
         weak var navigationController: UINavigationController?
         weak var homeVC: NativeHomeViewController?
         var chatVC: NativeChatViewController?
 
         var currentOrigin: String = ""
         var currentToken: String = ""
+        var activeChatId: String = ""
         var lastReloadToken: UUID
         var currentEndpoint: Endpoint
 
@@ -76,6 +83,8 @@ struct XingyuWebView: UIViewControllerRepresentable {
         private var audioFileURL: URL?
         private var hasNotifiedHomeReady = false
         private var pendingWebViewLoad = false
+        private var pendingSplitOpenChatId: String?
+        private var webPageFinished = false
 
         init(_ parent: XingyuWebView) {
             self.parent = parent
@@ -98,7 +107,12 @@ struct XingyuWebView: UIViewControllerRepresentable {
             let wv = createWebView()
             let vc = NativeChatViewController(webView: wv)
             chatVC = vc
-            homeVC?.mountBackgroundWebView(wv)
+            if rootVC?.isSplitMode == true {
+                vc.attachWebView(wv)
+                rootVC?.mountDetailChat(vc)
+            } else {
+                homeVC?.mountBackgroundWebView(wv)
+            }
             return wv
         }
 
@@ -115,8 +129,18 @@ struct XingyuWebView: UIViewControllerRepresentable {
             controller.add(self, name: "xingyuVoice")
             controller.add(self, name: "xingyuNav")
 
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            let isSplit = rootVC?.isSplitMode ?? false
+            let collapsed = rootVC?.isSidebarCollapsed ?? false
             let bootNavScript = WKUserScript(
-                source: "window.__xingyuNativeNav = true; document.documentElement.classList.add('native-nav');",
+                source: """
+                window.__xingyuNativeNav = true;
+                window.__xingyuLayout = { isPad: \(isPad ? "true" : "false"), isSplit: \(isSplit ? "true" : "false"), sidebarCollapsed: \(collapsed ? "true" : "false") };
+                document.documentElement.classList.add('native-nav');
+                if (\(isPad ? "true" : "false")) document.documentElement.classList.add('ipad-layout');
+                if (\(isSplit ? "true" : "false")) document.documentElement.classList.add('ipad-split');
+                if (\(collapsed ? "true" : "false")) document.documentElement.classList.add('ipad-sidebar-collapsed');
+                """,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
@@ -184,6 +208,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
                 parent.onNavigationError("无效的星语链接")
                 return
             }
+            webPageFinished = false
             webView?.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
         }
 
@@ -204,22 +229,69 @@ struct XingyuWebView: UIViewControllerRepresentable {
                 }
                 DispatchQueue.main.async {
                     self.homeVC?.updateChats(parsed)
+                    self.ensureSplitDefaultChatSelected()
                 }
             }.resume()
         }
 
+        func pushLayoutStateToWeb() {
+            guard let webView else { return }
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            let isSplit = rootVC?.isSplitMode ?? false
+            let collapsed = rootVC?.isSidebarCollapsed ?? false
+            let js = "window.__xingyuSetLayout?.({ isPad: \(isPad ? "true" : "false"), isSplit: \(isSplit ? "true" : "false"), sidebarCollapsed: \(collapsed ? "true" : "false") });"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        func ensureSplitDefaultChatSelected() {
+            guard rootVC?.isSplitMode == true else { return }
+            if !activeChatId.isEmpty {
+                homeVC?.setActiveChatId(activeChatId)
+                return
+            }
+            let saved = UserDefaults.standard.string(forKey: Self.lastChatStorageKey)
+            guard let initialId = homeVC?.preferredInitialChatId(savedId: saved) else { return }
+            activeChatId = initialId
+            homeVC?.setActiveChatId(initialId)
+            pendingSplitOpenChatId = initialId
+            if webPageFinished {
+                openChatFromNative(initialId)
+            }
+        }
+
         func openChatFromNative(_ chatId: String) {
+            activeChatId = chatId
+            UserDefaults.standard.set(chatId, forKey: Self.lastChatStorageKey)
+            homeVC?.setActiveChatId(chatId)
             let webView = ensureWebViewReady()
-            guard let nav = navigationController, let chatVC else { return }
+            guard let chatVC else { return }
             if webView.url == nil {
                 loadWebView(endpoint: currentEndpoint)
             }
-            chatVC.attachWebView(webView)
-            chatVC.view.layoutIfNeeded()
-            pushSafeAreaInsets(to: webView)
             let escaped = chatId
                 .replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "'", with: "\\'")
+
+            if rootVC?.isSplitMode == true {
+                chatVC.attachWebView(webView)
+                rootVC?.mountDetailChat(chatVC)
+                chatVC.view.layoutIfNeeded()
+                pushSafeAreaInsets(to: webView)
+                pushLayoutStateToWeb()
+                if webPageFinished {
+                    pendingSplitOpenChatId = nil
+                    webView.evaluateJavaScript("window.__xingyuOpenChat?.('\(escaped)');", completionHandler: nil)
+                } else {
+                    pendingSplitOpenChatId = chatId
+                }
+                return
+            }
+
+            guard let nav = navigationController else { return }
+            chatVC.attachWebView(webView)
+            chatVC.view.layoutIfNeeded()
+            pushSafeAreaInsets(to: webView)
+            pushLayoutStateToWeb()
             webView.evaluateJavaScript("window.__xingyuOpenChat?.('\(escaped)');", completionHandler: nil)
             if !nav.viewControllers.contains(chatVC) {
                 nav.pushViewController(chatVC, animated: true)
@@ -246,9 +318,10 @@ struct XingyuWebView: UIViewControllerRepresentable {
         func pushSafeAreaInsets(to webView: WKWebView) {
             let viewInsets = webView.safeAreaInsets
             let windowInsets = webView.window?.safeAreaInsets ?? .zero
+            let sidebarVisible = (rootVC?.isSplitMode == true) && (rootVC?.isSidebarCollapsed == false)
             let insets = UIEdgeInsets(
                 top: max(viewInsets.top, windowInsets.top),
-                left: max(viewInsets.left, windowInsets.left),
+                left: sidebarVisible ? viewInsets.left : max(viewInsets.left, windowInsets.left),
                 bottom: max(viewInsets.bottom, windowInsets.bottom),
                 right: max(viewInsets.right, windowInsets.right)
             )
@@ -303,7 +376,17 @@ struct XingyuWebView: UIViewControllerRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard let url = webView.url?.absoluteString, currentEndpoint.owns(url) else { return }
+            webPageFinished = true
             pushSafeAreaInsets(to: webView)
+            pushLayoutStateToWeb()
+            if rootVC?.isSplitMode == true {
+                if let pending = pendingSplitOpenChatId, !pending.isEmpty {
+                    pendingSplitOpenChatId = nil
+                    openChatFromNative(pending)
+                } else {
+                    ensureSplitDefaultChatSelected()
+                }
+            }
             if let clean = try? Endpoint.parse(currentEndpoint.home) {
                 parent.onPageCommitted(clean)
             }
@@ -335,7 +418,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
                         : UIColor(red: 0.965, green: 0.961, blue: 0.980, alpha: 1.0)
                     webView.backgroundColor = bg
                     webView.scrollView.backgroundColor = bg
-                    self.homeVC?.applyTheme(isDark: dark)
+                    self.rootVC?.applyTheme(isDark: dark)
                     self.chatVC?.view.backgroundColor = bg
                 }
             case "xingyuHaptic":
@@ -369,11 +452,23 @@ struct XingyuWebView: UIViewControllerRepresentable {
         private func handleNavMessage(type: String, dict: [String: Any]) {
             switch type {
             case "pop":
-                if let nav = navigationController, nav.viewControllers.count > 1 {
+                if rootVC?.isSplitMode == true {
+                    rootVC?.toggleSidebar(animated: true)
+                } else if let nav = navigationController, nav.viewControllers.count > 1 {
                     nav.popViewController(animated: true)
                 }
+            case "toggleSidebar":
+                if rootVC?.isSplitMode == true {
+                    rootVC?.toggleSidebar(animated: true)
+                }
             case "push":
-                if let nav = navigationController, let chatVC, let webView {
+                if rootVC?.isSplitMode == true {
+                    if let chatVC, let webView {
+                        chatVC.attachWebView(webView)
+                        rootVC?.mountDetailChat(chatVC)
+                        chatVC.view.layoutIfNeeded()
+                    }
+                } else if let nav = navigationController, let chatVC, let webView {
                     chatVC.attachWebView(webView)
                     chatVC.view.layoutIfNeeded()
                     if !nav.viewControllers.contains(chatVC) {
@@ -381,7 +476,13 @@ struct XingyuWebView: UIViewControllerRepresentable {
                     }
                 }
             case "needPairing":
-                if let nav = navigationController, let chatVC, let webView {
+                if rootVC?.isSplitMode == true {
+                    if let chatVC, let webView {
+                        chatVC.attachWebView(webView)
+                        rootVC?.mountDetailChat(chatVC)
+                        chatVC.view.layoutIfNeeded()
+                    }
+                } else if let nav = navigationController, let chatVC, let webView {
                     chatVC.attachWebView(webView)
                     chatVC.view.layoutIfNeeded()
                     if !nav.viewControllers.contains(chatVC) {
@@ -401,7 +502,14 @@ struct XingyuWebView: UIViewControllerRepresentable {
                     if parent.isDarkTheme != dark {
                         parent.isDarkTheme = dark
                     }
-                    homeVC?.applyTheme(isDark: dark)
+                    rootVC?.applyTheme(isDark: dark)
+                }
+                if let active = dict["activeChatId"] as? String, !active.isEmpty {
+                    if pendingSplitOpenChatId == nil || pendingSplitOpenChatId == active {
+                        activeChatId = active
+                        UserDefaults.standard.set(active, forKey: Self.lastChatStorageKey)
+                        homeVC?.setActiveChatId(active)
+                    }
                 }
                 if let rawChats = dict["chats"] as? [[String: Any]] {
                     if let encoded = try? JSONSerialization.data(withJSONObject: rawChats) {
@@ -409,6 +517,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
                     }
                     let parsed = rawChats.compactMap(NativeChatSummary.init(dict:))
                     homeVC?.updateChats(parsed)
+                    ensureSplitDefaultChatSelected()
                 }
             default:
                 break
@@ -467,7 +576,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
                 session.requestRecordPermission { [weak self] granted in
                     guard let self else { return }
                     guard granted else {
-                        self.emitVoiceEvent(["type": "error", "message": "请在 iPhone 设置 → 隐私与安全性 → 麦克风 中允许「星语」使用麦克风"])
+                        self.emitVoiceEvent(["type": "error", "message": "请在系统设置 → 隐私与安全性 → 麦克风 中允许「星语」使用麦克风"])
                         return
                     }
                     DispatchQueue.main.async {
@@ -680,6 +789,346 @@ final class NativeImageLoader {
     }
 }
 
+// MARK: - Adaptive iPadOS Split / iPhone Stack Root Container
+
+final class XingyuRootViewController: UIViewController {
+    private weak var coordinator: XingyuWebView.Coordinator?
+    let homeVC: NativeHomeViewController
+    let stackNav: UINavigationController
+
+    private let splitContainer = UIView()
+    private let sidebarContainer = UIView()
+    private let dividerView = UIView()
+    private let detailContainer = UIView()
+    private let emptyDetailView = UIView()
+    private let emptyLogoView = UIImageView()
+    private let emptyTitleLabel = UILabel()
+    private let emptySubLabel = UILabel()
+
+    private var sidebarWidthConstraint: NSLayoutConstraint?
+    private(set) var isSplitMode = false
+    private(set) var isSidebarCollapsed = false
+    private var hasAppliedInitialLayout = false
+    private var isDark = false
+
+    private var isPadDevice: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    private var shouldUseSplitLayout: Bool {
+        let width = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        return isPadDevice && traitCollection.horizontalSizeClass == .regular && width >= 680
+    }
+
+    private func preferredSidebarWidth(for totalWidth: CGFloat) -> CGFloat {
+        return totalWidth >= 1000 ? 344 : 316
+    }
+
+    init(coordinator: XingyuWebView.Coordinator, homeVC: NativeHomeViewController, stackNav: UINavigationController) {
+        self.coordinator = coordinator
+        self.homeVC = homeVC
+        self.stackNav = stackNav
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var cmds: [UIKeyCommand] = [
+            UIKeyCommand(title: "搜索会话", action: #selector(cmdFocusSearch), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: "新建群聊", action: #selector(cmdNewGroup), input: "n", modifierFlags: .command),
+            UIKeyCommand(title: "刷新消息列表", action: #selector(cmdRefreshChats), input: "r", modifierFlags: .command),
+            UIKeyCommand(title: "连接与主机设置", action: #selector(cmdOpenConnection), input: ",", modifierFlags: .command),
+            UIKeyCommand(title: "上一个会话", action: #selector(cmdPrevChat), input: UIKeyCommand.inputUpArrow, modifierFlags: [.command, .alternate]),
+            UIKeyCommand(title: "下一个会话", action: #selector(cmdNextChat), input: UIKeyCommand.inputDownArrow, modifierFlags: [.command, .alternate]),
+        ]
+        if isSplitMode {
+            cmds.insert(
+                UIKeyCommand(title: "显示/隐藏会话列表", action: #selector(cmdToggleSidebar), input: "\\", modifierFlags: .command),
+                at: 0
+            )
+        }
+        return cmds
+    }
+
+    @objc private func cmdToggleSidebar() {
+        toggleSidebar(animated: true)
+    }
+
+    @objc private func cmdFocusSearch() {
+        if isSplitMode && isSidebarCollapsed {
+            toggleSidebar(animated: true)
+        }
+        homeVC.focusSearchField()
+    }
+
+    @objc private func cmdNewGroup() {
+        homeVC.triggerNewGroupPrompt()
+    }
+
+    @objc private func cmdRefreshChats() {
+        coordinator?.refreshChatsFromNative()
+    }
+
+    @objc private func cmdOpenConnection() {
+        NotificationCenter.default.post(name: .xingyuOpenConnectionMenu, object: nil)
+    }
+
+    @objc private func cmdPrevChat() {
+        homeVC.selectRelativeChat(delta: -1)
+    }
+
+    @objc private func cmdNextChat() {
+        homeVC.selectRelativeChat(delta: 1)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        setupSplitChrome()
+        applyTheme(isDark: isDark)
+        updateLayoutModeIfNeeded(force: true)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateLayoutModeIfNeeded(force: false)
+        if isSplitMode && !isSidebarCollapsed {
+            let target = preferredSidebarWidth(for: view.bounds.width)
+            if let c = sidebarWidthConstraint, abs(c.constant - target) > 0.5 {
+                c.constant = target
+            }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateLayoutModeIfNeeded(force: false)
+    }
+
+    private func setupSplitChrome() {
+        splitContainer.translatesAutoresizingMaskIntoConstraints = false
+        splitContainer.isHidden = true
+        view.addSubview(splitContainer)
+
+        sidebarContainer.translatesAutoresizingMaskIntoConstraints = false
+        sidebarContainer.clipsToBounds = true
+        splitContainer.addSubview(sidebarContainer)
+
+        detailContainer.translatesAutoresizingMaskIntoConstraints = false
+        detailContainer.clipsToBounds = true
+        splitContainer.addSubview(detailContainer)
+
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+        splitContainer.addSubview(dividerView)
+
+        emptyDetailView.translatesAutoresizingMaskIntoConstraints = false
+        detailContainer.addSubview(emptyDetailView)
+
+        emptyLogoView.translatesAutoresizingMaskIntoConstraints = false
+        emptyLogoView.image = UIImage(named: "LaunchLogo")
+        emptyLogoView.contentMode = .scaleAspectFit
+        emptyLogoView.alpha = 0.85
+        emptyDetailView.addSubview(emptyLogoView)
+
+        emptyTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        emptyTitleLabel.text = "星语 · iPad"
+        emptyTitleLabel.font = UIFont.systemFont(ofSize: 18, weight: .semibold)
+        emptyTitleLabel.textAlignment = .center
+        emptyDetailView.addSubview(emptyTitleLabel)
+
+        emptySubLabel.translatesAutoresizingMaskIntoConstraints = false
+        emptySubLabel.text = "从左侧选择一个群聊或私聊开始对话"
+        emptySubLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .regular)
+        emptySubLabel.textAlignment = .center
+        emptyDetailView.addSubview(emptySubLabel)
+
+        let widthConstraint = sidebarContainer.widthAnchor.constraint(equalToConstant: 330)
+        sidebarWidthConstraint = widthConstraint
+
+        NSLayoutConstraint.activate([
+            splitContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            splitContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            splitContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            splitContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            sidebarContainer.topAnchor.constraint(equalTo: splitContainer.topAnchor),
+            sidebarContainer.bottomAnchor.constraint(equalTo: splitContainer.bottomAnchor),
+            sidebarContainer.leadingAnchor.constraint(equalTo: splitContainer.leadingAnchor),
+            widthConstraint,
+
+            detailContainer.topAnchor.constraint(equalTo: splitContainer.topAnchor),
+            detailContainer.bottomAnchor.constraint(equalTo: splitContainer.bottomAnchor),
+            detailContainer.leadingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            detailContainer.trailingAnchor.constraint(equalTo: splitContainer.trailingAnchor),
+
+            dividerView.topAnchor.constraint(equalTo: splitContainer.topAnchor),
+            dividerView.bottomAnchor.constraint(equalTo: splitContainer.bottomAnchor),
+            dividerView.leadingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            dividerView.widthAnchor.constraint(equalToConstant: 0.5),
+
+            emptyDetailView.topAnchor.constraint(equalTo: detailContainer.topAnchor),
+            emptyDetailView.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor),
+            emptyDetailView.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
+            emptyDetailView.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
+
+            emptyLogoView.centerXAnchor.constraint(equalTo: emptyDetailView.centerXAnchor),
+            emptyLogoView.centerYAnchor.constraint(equalTo: emptyDetailView.centerYAnchor, constant: -30),
+            emptyLogoView.widthAnchor.constraint(equalToConstant: 72),
+            emptyLogoView.heightAnchor.constraint(equalToConstant: 72),
+
+            emptyTitleLabel.topAnchor.constraint(equalTo: emptyLogoView.bottomAnchor, constant: 14),
+            emptyTitleLabel.centerXAnchor.constraint(equalTo: emptyDetailView.centerXAnchor),
+
+            emptySubLabel.topAnchor.constraint(equalTo: emptyTitleLabel.bottomAnchor, constant: 6),
+            emptySubLabel.centerXAnchor.constraint(equalTo: emptyDetailView.centerXAnchor),
+        ])
+    }
+
+    func applyTheme(isDark dark: Bool) {
+        isDark = dark
+        homeVC.applyTheme(isDark: dark)
+        guard isViewLoaded else { return }
+        let rootBg = dark
+            ? UIColor(red: 0.039, green: 0.043, blue: 0.059, alpha: 1.0)
+            : UIColor.white
+        let detailBg = dark
+            ? UIColor(red: 0.055, green: 0.059, blue: 0.078, alpha: 1.0)
+            : UIColor(red: 0.965, green: 0.961, blue: 0.980, alpha: 1.0)
+        view.backgroundColor = rootBg
+        splitContainer.backgroundColor = rootBg
+        sidebarContainer.backgroundColor = rootBg
+        detailContainer.backgroundColor = detailBg
+        emptyDetailView.backgroundColor = detailBg
+        dividerView.backgroundColor = dark
+            ? UIColor.white.withAlphaComponent(0.09)
+            : UIColor(red: 0.078, green: 0.082, blue: 0.110, alpha: 0.09)
+        emptyTitleLabel.textColor = dark
+            ? UIColor(red: 0.949, green: 0.953, blue: 0.980, alpha: 1.0)
+            : UIColor(red: 0.137, green: 0.141, blue: 0.212, alpha: 1.0)
+        emptySubLabel.textColor = dark
+            ? UIColor(red: 0.560, green: 0.576, blue: 0.651, alpha: 1.0)
+            : UIColor(red: 0.451, green: 0.467, blue: 0.545, alpha: 1.0)
+        overrideUserInterfaceStyle = dark ? .dark : .light
+    }
+
+    func toggleSidebar(animated: Bool = true) {
+        guard isSplitMode else { return }
+        isSidebarCollapsed.toggle()
+        let width = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        sidebarWidthConstraint?.constant = isSidebarCollapsed ? 0 : preferredSidebarWidth(for: width)
+        dividerView.isHidden = isSidebarCollapsed
+        if animated {
+            UIView.animate(
+                withDuration: 0.30,
+                delay: 0,
+                usingSpringWithDamping: 0.92,
+                initialSpringVelocity: 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.view.layoutIfNeeded()
+            }
+        } else {
+            view.layoutIfNeeded()
+        }
+        coordinator?.pushLayoutStateToWeb()
+        if let webView = coordinator?.webView {
+            coordinator?.pushSafeAreaInsets(to: webView)
+        }
+    }
+
+    func mountDetailChat(_ chatVC: NativeChatViewController) {
+        loadViewIfNeeded()
+        if chatVC.parent !== self {
+            detachChild(chatVC)
+            addChild(chatVC)
+            chatVC.view.translatesAutoresizingMaskIntoConstraints = false
+            detailContainer.addSubview(chatVC.view)
+            NSLayoutConstraint.activate([
+                chatVC.view.topAnchor.constraint(equalTo: detailContainer.topAnchor),
+                chatVC.view.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor),
+                chatVC.view.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
+                chatVC.view.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
+            ])
+            chatVC.didMove(toParent: self)
+        }
+        emptyDetailView.isHidden = true
+    }
+
+    private func detachChild(_ vc: UIViewController) {
+        if vc.parent != nil {
+            vc.willMove(toParent: nil)
+            vc.view.removeFromSuperview()
+            vc.removeFromParent()
+            vc.view.translatesAutoresizingMaskIntoConstraints = true
+            vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+    }
+
+    private func embedChild(_ vc: UIViewController, into container: UIView) {
+        if vc.parent === self && vc.view.superview === container { return }
+        detachChild(vc)
+        addChild(vc)
+        vc.view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(vc.view)
+        NSLayoutConstraint.activate([
+            vc.view.topAnchor.constraint(equalTo: container.topAnchor),
+            vc.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            vc.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            vc.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        vc.didMove(toParent: self)
+    }
+
+    func updateLayoutModeIfNeeded(force: Bool) {
+        let targetSplit = shouldUseSplitLayout
+        if hasAppliedInitialLayout && targetSplit == isSplitMode && !force { return }
+        let wasInitialized = hasAppliedInitialLayout
+        hasAppliedInitialLayout = true
+        isSplitMode = targetSplit
+
+        if targetSplit {
+            stackNav.setViewControllers([], animated: false)
+            detachChild(stackNav)
+            splitContainer.isHidden = false
+            embedChild(homeVC, into: sidebarContainer)
+            homeVC.setSplitMode(true)
+            let w = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+            sidebarWidthConstraint?.constant = isSidebarCollapsed ? 0 : preferredSidebarWidth(for: w)
+            dividerView.isHidden = isSidebarCollapsed
+            if let chatVC = coordinator?.chatVC, let webView = coordinator?.webView {
+                chatVC.attachWebView(webView)
+                mountDetailChat(chatVC)
+            }
+            coordinator?.ensureSplitDefaultChatSelected()
+        } else {
+            let shouldRestoreChat = wasInitialized && !(coordinator?.activeChatId.isEmpty ?? true) && coordinator?.chatVC != nil
+            detachChild(homeVC)
+            if let chatVC = coordinator?.chatVC {
+                detachChild(chatVC)
+            }
+            splitContainer.isHidden = true
+            homeVC.setSplitMode(false)
+            embedChild(stackNav, into: view)
+            if shouldRestoreChat, let chatVC = coordinator?.chatVC, let webView = coordinator?.webView {
+                chatVC.attachWebView(webView)
+                stackNav.setViewControllers([homeVC, chatVC], animated: false)
+            } else {
+                stackNav.setViewControllers([homeVC], animated: false)
+                if let webView = coordinator?.webView {
+                    homeVC.mountBackgroundWebView(webView)
+                }
+            }
+        }
+
+        coordinator?.pushLayoutStateToWeb()
+        if let webView = coordinator?.webView {
+            coordinator?.pushSafeAreaInsets(to: webView)
+        }
+    }
+}
+
 // MARK: - Native 120Hz ProMotion Home ViewController
 
 final class NativeHomeViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate {
@@ -692,6 +1141,8 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
     private var origin: String = ""
     private var isDark = false
     private var appliedDarkTheme: Bool?
+    private var isSplitMode = false
+    private var activeChatId: String = ""
 
     private let headerContainer = UIView()
     private let brandCircle = UIView()
@@ -763,6 +1214,51 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
         if changed && isViewLoaded && !filteredChats.isEmpty {
             tableView.reloadData()
         }
+    }
+
+    func setSplitMode(_ split: Bool) {
+        guard isSplitMode != split else { return }
+        isSplitMode = split
+        if isViewLoaded {
+            tableView.reloadData()
+        }
+    }
+
+    func setActiveChatId(_ id: String) {
+        guard activeChatId != id else { return }
+        activeChatId = id
+        if isViewLoaded && isSplitMode {
+            tableView.reloadData()
+        }
+    }
+
+    func preferredInitialChatId(savedId: String?) -> String? {
+        if let savedId, !savedId.isEmpty, allChats.contains(where: { $0.id == savedId }) {
+            return savedId
+        }
+        return allChats.first?.id
+    }
+
+    func selectRelativeChat(delta: Int) {
+        guard !filteredChats.isEmpty else { return }
+        let currentIdx = filteredChats.firstIndex(where: { $0.id == activeChatId }) ?? -1
+        let nextIdx: Int
+        if currentIdx < 0 {
+            nextIdx = 0
+        } else {
+            nextIdx = max(0, min(filteredChats.count - 1, currentIdx + delta))
+        }
+        let target = filteredChats[nextIdx]
+        coordinator?.openChatFromNative(target.id)
+        tableView.scrollToRow(at: IndexPath(row: nextIdx, section: 0), at: .none, animated: true)
+    }
+
+    func focusSearchField() {
+        searchField.becomeFirstResponder()
+    }
+
+    func triggerNewGroupPrompt() {
+        onTapNewGroup()
     }
 
     func updateChats(_ chats: [NativeChatSummary]) {
@@ -851,11 +1347,13 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
         headerContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerContainer)
 
-        // Left Star-Knot Brand Medallion + Emerald Online Dot
+        // Left Star-Knot Brand Medallion + Emerald Online Dot (tap for host/connection menu on iPad & iPhone)
         brandCircle.translatesAutoresizingMaskIntoConstraints = false
         brandCircle.layer.cornerRadius = 18
         brandCircle.layer.borderWidth = 0.5
         brandCircle.clipsToBounds = false
+        brandCircle.isUserInteractionEnabled = true
+        brandCircle.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onTapBrandMenu)))
         headerContainer.addSubview(brandCircle)
 
         brandImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -982,6 +1480,24 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
         ])
     }
 
+    @objc private func onTapBrandMenu() {
+        let subtitle = origin.isEmpty ? "管理星语主机连接" : "当前主机：\(origin)"
+        let sheet = UIAlertController(title: "星语", message: subtitle, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "更换主机入口 / 扫码连接", style: .default) { _ in
+            NotificationCenter.default.post(name: .xingyuOpenConnectionMenu, object: nil)
+        })
+        sheet.addAction(UIAlertAction(title: "刷新消息列表", style: .default) { [weak self] _ in
+            self?.coordinator?.refreshChatsFromNative()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = brandCircle
+            popover.sourceRect = brandCircle.bounds
+            popover.permittedArrowDirections = [.up, .left]
+        }
+        present(sheet, animated: true)
+    }
+
     @objc private func onTapTheme() {
         coordinator?.toggleThemeFromNative()
     }
@@ -1029,8 +1545,10 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
             return UITableViewCell()
         }
         let item = filteredChats[indexPath.row]
+        let isActive = isSplitMode && item.id == activeChatId
+        let nextIsActive = isSplitMode && (indexPath.row + 1 < filteredChats.count) && filteredChats[indexPath.row + 1].id == activeChatId
         let isLast = indexPath.row == filteredChats.count - 1
-        cell.configure(item: item, origin: origin, isDark: isDark, hideDivider: isLast)
+        cell.configure(item: item, origin: origin, isDark: isDark, hideDivider: isLast || isActive || nextIsActive, isActive: isActive)
         return cell
     }
 
@@ -1059,6 +1577,7 @@ final class NativeChatCell: UITableViewCell {
         return f
     }()
 
+    private let selectionCard = UIView()
     private let avatarContainer = UIView()
     private let singleAvatar = UIImageView()
     private var mosaicViews: [UIImageView] = []
@@ -1076,6 +1595,11 @@ final class NativeChatCell: UITableViewCell {
         let selectedBg = UIView()
         selectedBg.backgroundColor = UIColor.label.withAlphaComponent(0.06)
         selectedBackgroundView = selectedBg
+
+        selectionCard.translatesAutoresizingMaskIntoConstraints = false
+        selectionCard.layer.cornerRadius = 13
+        selectionCard.isHidden = true
+        contentView.addSubview(selectionCard)
 
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
         avatarContainer.clipsToBounds = true
@@ -1124,6 +1648,11 @@ final class NativeChatCell: UITableViewCell {
         contentView.addSubview(divider)
 
         NSLayoutConstraint.activate([
+            selectionCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
+            selectionCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
+            selectionCard.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
+            selectionCard.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3),
+
             avatarContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             avatarContainer.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             avatarContainer.widthAnchor.constraint(equalToConstant: 50),
@@ -1175,17 +1704,27 @@ final class NativeChatCell: UITableViewCell {
         }
     }
 
-    func configure(item: NativeChatSummary, origin: String, isDark: Bool, hideDivider: Bool) {
+    func configure(item: NativeChatSummary, origin: String, isDark: Bool, hideDivider: Bool, isActive: Bool = false) {
         currentChatId = item.id
         nameLabel.text = item.name
         previewLabel.text = item.preview
         timeLabel.text = Self.formatTime(item.lastAt)
         groupBadge.isHidden = !item.isGroup
         divider.isHidden = hideDivider
+        selectionCard.isHidden = !isActive
+        selectionCard.backgroundColor = isDark
+            ? UIColor(red: 0.698, green: 0.635, blue: 0.988, alpha: 0.16)
+            : UIColor(red: 0.518, green: 0.447, blue: 0.831, alpha: 0.12)
 
-        nameLabel.textColor = isDark
-            ? UIColor(red: 0.953, green: 0.957, blue: 0.973, alpha: 1.0)
-            : UIColor(red: 0.078, green: 0.082, blue: 0.110, alpha: 1.0)
+        if isActive {
+            nameLabel.textColor = isDark
+                ? UIColor(red: 0.875, green: 0.839, blue: 1.0, alpha: 1.0)
+                : UIColor(red: 0.349, green: 0.255, blue: 0.620, alpha: 1.0)
+        } else {
+            nameLabel.textColor = isDark
+                ? UIColor(red: 0.953, green: 0.957, blue: 0.973, alpha: 1.0)
+                : UIColor(red: 0.078, green: 0.082, blue: 0.110, alpha: 1.0)
+        }
         previewLabel.textColor = isDark
             ? UIColor(red: 0.518, green: 0.533, blue: 0.604, alpha: 1.0)
             : UIColor(red: 0.486, green: 0.502, blue: 0.573, alpha: 1.0)

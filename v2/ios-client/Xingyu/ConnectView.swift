@@ -59,12 +59,13 @@ struct ConnectView: View {
                     Text("连接星语 v2")
                         .font(.title2.bold())
                         .foregroundStyle(Color(red: 0.122, green: 0.133, blue: 0.200))
-                    Text("粘贴电脑星语桌面端或终端复制的手机链接，支持局域网 IP、Tailscale 与 HTTPS。")
+                    Text("粘贴电脑星语桌面端或终端复制的配对链接，支持局域网 IP、Tailscale 与 HTTPS。")
                         .font(.subheadline)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Color(red: 0.384, green: 0.400, blue: 0.502))
                         .padding(.horizontal, 28)
                 }
+                .frame(maxWidth: 460)
 
                 VStack(alignment: .leading, spacing: 12) {
                     SecureField("粘贴完整星语链接（含 #token=...）", text: $inputURL)
@@ -139,6 +140,7 @@ struct ConnectView: View {
                 .padding(18)
                 .background(.ultraThinMaterial)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .frame(maxWidth: 460)
                 .padding(.horizontal, 20)
 
                 Spacer()

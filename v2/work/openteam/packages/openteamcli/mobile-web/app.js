@@ -1798,8 +1798,9 @@
       const roleSummary = roles.map(r => r.name).join(' · ');
       const preview = c.lastPreview || (isDm ? '点击开始私聊' : (roleSummary || '群聊对话'));
       const timeLabel = formatHomeTime(c.lastAt);
+      const isActive = c.id === state.chatId;
       return `
-        <button type="button" class="home-chat-item" data-pick-chat="${escapeHtml(c.id)}">
+        <button type="button" class="home-chat-item${isActive ? ' active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
           ${renderAvatarBadgeHtml(roles)}
           <span class="home-chat-body">
             <span class="home-chat-top">
@@ -1938,6 +1939,7 @@
     renderRolesUI();
     applyHistory(history, false);
     el.timeline.scrollTop = el.timeline.scrollHeight;
+    renderChatPickerList();
     lastScrollTop = el.timeline.scrollTop;
     updateConnectionUI();
   }
@@ -3266,7 +3268,7 @@
         el.timeline.scrollTop = el.timeline.scrollHeight;
         lastScrollTop = el.timeline.scrollTop;
       }
-      if (window.__xingyuNativeNav) {
+      if (window.__xingyuNativeNav || isWebTabletSplit()) {
         if (switching && hydratedFromCache) {
           connectWebSocket();
           void resyncCurrentChat();
@@ -3345,7 +3347,44 @@
       }
     };
 
-    $('btnOpenDrawer')?.addEventListener('click', () => popToHome(400));
+    const BACK_CHEVRON_SVG = '<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+    const SIDEBAR_TOGGLE_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="9" y1="4" x2="9" y2="20"/></svg>';
+
+    const webTabletMq = window.matchMedia ? window.matchMedia('(min-width: 768px) and (min-height: 540px)') : null;
+    const isWebTabletSplit = () => Boolean(!window.__xingyuNativeNav && webTabletMq?.matches);
+
+    const syncDrawerButtonForLayout = () => {
+      const btn = $('btnOpenDrawer');
+      if (!btn) return;
+      const inNativeSplit = document.documentElement.classList.contains('ipad-split');
+      const inWebSplit = isWebTabletSplit();
+      document.documentElement.classList.toggle('web-tablet-split', inWebSplit);
+      if (inNativeSplit || inWebSplit) {
+        btn.innerHTML = SIDEBAR_TOGGLE_SVG;
+        btn.title = '显示/隐藏会话列表';
+        btn.setAttribute('aria-label', '显示/隐藏会话列表');
+      } else {
+        btn.innerHTML = BACK_CHEVRON_SVG;
+        btn.title = '返回消息列表';
+        btn.setAttribute('aria-label', '返回消息列表');
+      }
+    };
+
+    window.addEventListener('xingyu-layout-change', syncDrawerButtonForLayout);
+    webTabletMq?.addEventListener?.('change', syncDrawerButtonForLayout);
+    syncDrawerButtonForLayout();
+
+    $('btnOpenDrawer')?.addEventListener('click', () => {
+      if (document.documentElement.classList.contains('ipad-split')) {
+        try { window.webkit?.messageHandlers?.xingyuNav?.postMessage({ type: 'toggleSidebar' }); } catch {}
+        return;
+      }
+      if (isWebTabletSplit()) {
+        document.documentElement.classList.toggle('web-tablet-sidebar-collapsed');
+        return;
+      }
+      popToHome(400);
+    });
     el.btnChatPicker.addEventListener('click', () => openSettings());
     $('chatSearchInput')?.addEventListener('input', () => renderChatPickerList());
     $('btnHomeTheme')?.addEventListener('click', () => el.btnTheme.click());
@@ -3363,7 +3402,7 @@
     // Native iOS interactive 1:1 finger-tracking swipe-right pop gesture (velocity-matched release)
     const swipe = { active: false, locked: false, startX: 0, startY: 0, lastX: 0, prevX: 0, lastTime: 0, prevTime: 0, width: 390, rafId: 0, pendingDx: 0 };
     const canStartSwipeBack = (e) => {
-      if (window.__xingyuNativeNav) return false;
+      if (window.__xingyuNativeNav || isWebTabletSplit()) return false;
       if (!el.navRoot?.classList.contains('in-chat')) return false;
       if (!el.settingsSheet.classList.contains('hidden')) return false;
       if (!el.pairingModal.classList.contains('hidden')) return false;
@@ -3654,12 +3693,22 @@
     });
     el.msgInput.addEventListener('input', autoResizeInput);
     el.msgInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        // On desktop Enter sends; on touch keyboards let Shift+Enter or Send button work naturally
-        const isCoarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-        if (!isCoarse) {
+      if (e.key === 'Enter' && !e.isComposing) {
+        if (e.metaKey || e.ctrlKey) {
           e.preventDefault();
           sendMessage();
+          return;
+        }
+        if (!e.shiftKey) {
+          // On desktop or iPad with Magic Keyboard/trackpad (any-pointer: fine), Enter sends; on pure touch keep newline
+          const isCoarseOnly = Boolean(
+            window.matchMedia?.('(pointer: coarse)').matches &&
+            !window.matchMedia?.('(any-pointer: fine)').matches
+          );
+          if (!isCoarseOnly) {
+            e.preventDefault();
+            sendMessage();
+          }
         }
       }
     });

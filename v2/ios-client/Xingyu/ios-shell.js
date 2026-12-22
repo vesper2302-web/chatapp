@@ -10,6 +10,19 @@
   window.__xingyuNativeNav = true;
   doc.classList.add('native-nav');
 
+  const applyLayoutClasses = (layout) => {
+    if (!layout || typeof layout !== 'object') return;
+    window.__xingyuLayout = layout;
+    doc.classList.toggle('ipad-layout', Boolean(layout.isPad));
+    doc.classList.toggle('ipad-split', Boolean(layout.isSplit));
+    doc.classList.toggle('ipad-sidebar-collapsed', Boolean(layout.sidebarCollapsed));
+    try {
+      window.dispatchEvent(new CustomEvent('xingyu-layout-change', { detail: layout }));
+    } catch {}
+  };
+  window.__xingyuSetLayout = applyLayoutClasses;
+  if (window.__xingyuLayout) applyLayoutClasses(window.__xingyuLayout);
+
   const style = document.createElement('style');
   style.textContent = `
     .app-shell { padding-inline: var(--star-left, 0px) var(--star-right, 0px); }

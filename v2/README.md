@@ -1,4 +1,4 @@
-# 星语 v2（Xingyu v2）· 多接口 AI 协作聊天平台（桌面端 + iPhone + Android + 网页）
+# 星语 v2（Xingyu v2）· 多接口 AI 协作聊天平台（桌面端 + iPhone + iPad + Android + 网页）
 
 基于 `lottechar045-blip/xingyu` 深度审查与二次开发升级，在保留原有 **浅紫星结（Star-Violet）美学、群聊接力、浏览器扩展网页复用与 Android 原生壳** 的基础上，全面新增：
 
@@ -11,8 +11,8 @@
    - **实时推送更新机制**：网关提供 `/v1/version`、`/v1/updates/check`、`/v1/updates/apply`、`/v1/updates/notify`，主机更新后通过 WebSocket `app.update` 实时向全部在线 Mac 桌面端与 iPhone/Android 手机端推送顶部同步横幅，各端一键同步最新界面与功能；Mac 客户端壳与图标可通过 `Update-Mac-Client.command` 一键同步。
 3. **同风格桌面端（`desktop-app/`）**：
    - 与手机端统一的浅紫星结玻璃拟态设计、昼夜主题与三种阅读字体（清雅 / 温润楷 / 书卷宋），三栏桌面交互（左侧群聊/快捷私聊边栏 + 中央实时时间线 + 右侧接口切换与本机 CLI 检测面板），支持截图粘贴、一键复制手机/Mac 连接链接。
-4. **iPhone 原生工程源码（`ios-client/`）**：
-   - SwiftUI + `WKWebView` 原生 iOS 16+ 工程源码（含 `Xingyu.xcodeproj`），内置 `Endpoint.swift` 安全校验、原生剪贴板与 `AVFoundation` 扫码配对、安全区 / 主题 / Taptic 触感 / 相册保存桥接及 `XCTest` 单元测试。
+4. **iPhone / iPad 原生通用工程源码（`ios-client/`）**：
+   - Universal SwiftUI + UIKit 120Hz ProMotion + `WKWebView` 原生 iOS/iPadOS 16+ 工程源码（含 `Xingyu.xcodeproj`），iPad 自动启用原生双栏分屏工作区、侧边栏一键折叠、外接键盘快捷键与 Popover 主机菜单；内置 `Endpoint.swift` 安全校验、原生剪贴板与 `AVFoundation` 扫码配对、安全区 / 主题 / Taptic 触感 / 相册保存桥接及 `XCTest` 单元测试。
 
 ---
 

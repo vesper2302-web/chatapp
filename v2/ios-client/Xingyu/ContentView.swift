@@ -132,7 +132,7 @@ struct ContentView: View {
                 connectionError = nil
             }
         } message: {
-            Text(connectionError ?? "请确认电脑已启动星语 v2 网关，且手机与电脑处于同一局域网或 Tailscale 网络。")
+            Text(connectionError ?? "请确认电脑已启动星语 v2 网关，且设备与电脑处于同一局域网或 Tailscale / ZeroTier 网络。")
         }
         .onShakeOrMenu {
             if endpoint != nil {
