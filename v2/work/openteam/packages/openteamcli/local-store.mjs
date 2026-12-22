@@ -823,16 +823,10 @@ export function createLocalChatStore(options = {}) {
     store.messagesById[replyId] = replyMessage
     chat.messageIds.push(replyId)
 
-    let lastNotify = 0
+    let streamedText = ''
     const onChunk = chunk => {
       if (!chunk || runEntry.superseded) return
-      replyMessage.content += chunk
-      replyMessage.status = 'streaming'
-      const now = Date.now()
-      if (now - lastNotify > 180) {
-        lastNotify = now
-        notify(chatId)
-      }
+      streamedText += chunk
     }
 
     const imageInputs = []
@@ -886,7 +880,7 @@ export function createLocalChatStore(options = {}) {
 
       if (runEntry.superseded) return
 
-      replyMessage.content = result.text || replyMessage.content || '（模型未返回正文）'
+      replyMessage.content = result.text || streamedText || '（模型未返回正文）'
       replyMessage.status = 'received'
       replyMessage.provider = result.provider
       replyMessage.model = result.model

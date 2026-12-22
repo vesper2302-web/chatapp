@@ -682,7 +682,7 @@ export async function createMobileGateway(options = {}) {
             let lastAt = c.updatedAt || c.createdAt || 0
             for (let i = (c.messageIds?.length || 0) - 1; i >= 0; i--) {
               const m = store.messagesById[c.messageIds[i]]
-              if (!m || m.status === 'pending') continue
+              if (!m || m.status === 'pending' || m.status === 'streaming') continue
               const raw = String(m.content || '').replace(/\s+/g, ' ').trim()
               if (raw) {
                 const who = m.type === 'user' ? '我' : (m.roleName || '')

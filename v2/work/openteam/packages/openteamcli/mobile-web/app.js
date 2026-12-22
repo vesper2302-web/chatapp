@@ -850,7 +850,7 @@
     // A role heartbeat may outlive the actual turn. Both a reply and an error end its indicator.
     const finished = new Set(state.messages.filter(message =>
       latestUser && message.type === 'assistant' && replyCoversMessage(message, latestUser.id) &&
-      message.status !== 'pending').map(message => message.roleId));
+      message.status !== 'pending' && message.status !== 'streaming').map(message => message.roleId));
     const activeRoles = getOrderedRoles();
     const findLiveRole = (roleId) => activeRoles.find(r => r.id === roleId && r.state !== 'error' && r.state !== 'stopped');
     const deliveryByRoleId = new Map(deliveries.map(d => [d.roleId, d]));
@@ -1354,23 +1354,23 @@
     return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${hm}`;
   }
 
-  function splitAssistantParagraphs(m, hasRegularAttachments = false) {
-    if (!m || m.type !== 'assistant' || isFailedReply(m) || hasRegularAttachments) return null;
-    const text = String(m.content || '').replace(/\r\n/g, '\n').trim();
-    if (!text || /```|^\s*([-*•]|\d+\.)\s/m.test(text)) return null;
-    const parts = text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-    return parts.length >= 2 && parts.length <= 8 ? parts : null;
+  function splitAssistantParagraphs() {
+    // Deliver each assistant reply as one complete unified bubble (no multi-bubble splitting or staggered reveals).
+    return null;
   }
 
   function renderMessages(forceScroll = false) {
-    el.emptyState.classList.toggle('hidden', !state.historyReady || state.messages.length > 0);
+    const visibleMessages = state.messages.filter(item =>
+      !(item && item.type === 'assistant' && (item.status === 'pending' || item.status === 'streaming'))
+    );
+    el.emptyState.classList.toggle('hidden', !state.historyReady || visibleMessages.length > 0);
     el.loadOlderWrap.classList.toggle('hidden', !state.hasMoreOlder);
 
     let lastDividerTs = 0;
     // Preserve transport sequence for pagination, but place late replies in their original turn.
     const grouped = new Map();
     const ordered = [];
-    for (const item of state.messages) {
+    for (const item of visibleMessages) {
       const parent = item.type === 'assistant' && grouped.get(item.sourceMessageId);
       if (parent) parent.push(item);
       else {
@@ -1499,56 +1499,6 @@
       el.btnScrollBottom.textContent = '↓ ' + name + ' · ' + preview;
     }
     const animateNew = existing.size > 0 || (state.sending && latest?.type === 'user');
-    function runTelegramReveal(bubble) {
-      if (!bubble || reducedMotion?.matches) return;
-      if (bubble.classList.contains('bubble-sticker') || bubble.classList.contains('bubble-voice')) return;
-      const body = bubble.querySelector('.bubble-body');
-      if (!body) return;
-      requestAnimationFrame(() => {
-        if (!bubble.isConnected) return;
-        const fullHeight = bubble.scrollHeight;
-        if (fullHeight <= 44) return;
-        const startHeight = Math.min(34, fullHeight);
-        const duration = Math.min(1100, Math.max(460, 300 + fullHeight * 2.0));
-        let done = false;
-        let rafId = 0;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          if (rafId) cancelAnimationFrame(rafId);
-          bubble.style.maxHeight = '';
-          bubble.style.overflow = '';
-          body.classList.remove('tg-revealing');
-          body.style.removeProperty('--tg-reveal');
-          bubble.removeEventListener('click', finish);
-          if (state.stickToBottom && !isUserTouching) scrollToBottom(false, false);
-        };
-        bubble.style.maxHeight = `${startHeight}px`;
-        bubble.style.overflow = 'hidden';
-        body.classList.add('tg-revealing');
-        body.style.setProperty('--tg-reveal', '8%');
-        bubble.addEventListener('click', finish, { once: true });
-        const t0 = performance.now();
-        const step = (now) => {
-          if (done || !bubble.isConnected) return;
-          const p = Math.min(1, (now - t0) / duration);
-          const ease = 1 - Math.pow(1 - p, 3);
-          const curH = startHeight + (fullHeight - startHeight) * ease;
-          bubble.style.maxHeight = `${Math.ceil(curH)}px`;
-          body.style.setProperty('--tg-reveal', `${Math.round(8 + ease * 124)}%`);
-          if (state.stickToBottom && !isUserTouching) {
-            el.timeline.scrollTop = el.timeline.scrollHeight;
-            lastScrollTop = el.timeline.scrollTop;
-          }
-          if (p >= 1) {
-            finish();
-          } else {
-            rafId = requestAnimationFrame(step);
-          }
-        };
-        rafId = requestAnimationFrame(step);
-      });
-    }
     const template = document.createElement('template');
     rows.forEach((html, index) => {
       const { id } = display[index];
@@ -1558,41 +1508,14 @@
       if (!row || renderedRows.get(row) !== html) {
         template.innerHTML = html.trim();
         const next = template.content.firstElementChild;
-        const pendingReveals = [];
-        if (animateNew && isNewRow && index >= state.messages.length - 4 && !seenAnimatedMsgIds.has(id)) {
+        if (animateNew && isNewRow && index >= display.length - 4 && !seenAnimatedMsgIds.has(id)) {
           seenAnimatedMsgIds.add(id);
           const bubbles = next.querySelectorAll('.bubble');
           const msgObj = display[index];
           const isAssistantMsg = msgObj && msgObj.type === 'assistant';
-          let accDelay = 0;
-          bubbles.forEach((bubble, bi) => {
-            if (bi === 0) {
-              bubble.classList.add(isAssistantMsg ? 'bubble-pop-in' : 'bubble-tg-send');
-              if (isAssistantMsg) pendingReveals.push(bubble);
-            } else {
-              const isStickerBubble = bubble.classList.contains('bubble-sticker');
-              const prevLen = (bubbles[bi - 1].textContent || '').trim().length;
-              accDelay += isStickerBubble ? 260 : Math.min(540, Math.max(240, 220 + prevLen * 5));
-              bubble.classList.add('bubble-pending');
-              const revealDelay = accDelay;
-              setTimeout(() => {
-                if (!bubble.isConnected) return;
-                const shouldScroll = state.stickToBottom && !isUserTouching;
-                bubble.classList.remove('bubble-pending');
-                bubble.classList.add('bubble-pop-in');
-                if (isAssistantMsg) runTelegramReveal(bubble);
-                if (shouldScroll) {
-                  scrollToBottom(true, false);
-                } else {
-                  el.btnScrollBottom.classList.remove('hidden');
-                }
-              }, revealDelay);
-            }
+          bubbles.forEach((bubble) => {
+            bubble.classList.add(isAssistantMsg ? 'bubble-pop-in' : 'bubble-tg-send');
           });
-          if (isAssistantMsg && bubbles.length > 0) {
-            const cascadeEnd = Date.now() + accDelay + 480;
-            lastReplyCascadeEndAt = Math.max(lastReplyCascadeEndAt, cascadeEnd);
-          }
         } else {
           seenAnimatedMsgIds.add(id);
         }
@@ -1608,7 +1531,6 @@
         const anchor = el.messageList.children[index];
         if (anchor !== row) el.messageList.insertBefore(row, anchor ?? null);
         for (const image of row.querySelectorAll('.message-image')) watchAttachment(image);
-        for (const b of pendingReveals) runTelegramReveal(b);
       } else {
         const anchor = el.messageList.children[index];
         if (anchor !== row) el.messageList.insertBefore(row, anchor ?? null);

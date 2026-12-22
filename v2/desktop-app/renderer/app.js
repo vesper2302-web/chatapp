@@ -409,8 +409,11 @@
     const list = $('messageList');
     const tl = $('timeline');
     const shouldStick = scrollBottom || state.stickToBottom || isNearBottom(tl);
-    empty.classList.toggle('hidden', state.messages.length > 0);
-    list.innerHTML = state.messages.map(m => {
+    const visibleMessages = state.messages.filter(m =>
+      !(m && m.type === 'assistant' && (m.status === 'pending' || m.status === 'streaming'))
+    );
+    empty.classList.toggle('hidden', visibleMessages.length > 0);
+    list.innerHTML = visibleMessages.map(m => {
       const isUser = m.type === 'user';
       const role = state.roles.find(r => r.id === m.roleId);
       const kind = isUser ? 'user' : siteKind(role?.site || m.roleName);
