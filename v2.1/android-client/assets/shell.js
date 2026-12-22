@@ -1,48 +1,96 @@
 (() => {
   if (window.starInsets) return;
   const doc = document.documentElement;
-  // The web frontend owns chat, pairing and audio. This adapter only knows the UI.
+  const send = (channel, payload) => {
+    try {
+      const value = typeof payload === 'string' ? payload : JSON.stringify(payload ?? '');
+      window.prompt(channel, value);
+    } catch {}
+  };
+
+  // Native 120Hz Android Home & Tablet Split bridge (100% protocol parity with iOS/iPadOS)
+  window.__xingyuNativeNav = true;
+  doc.classList.add('native-nav', 'android-native');
+
+  window.webkit = window.webkit || {};
+  window.webkit.messageHandlers = window.webkit.messageHandlers || {};
+  window.webkit.messageHandlers.xingyuNav = {
+    postMessage: payload => send('xingyu:nav', payload),
+  };
+  window.webkit.messageHandlers.xingyuVoice = {
+    postMessage: action => send('xingyu:voice', String(action || '')),
+  };
+  window.webkit.messageHandlers.xingyuTheme = {
+    postMessage: theme => send('xingyu:theme', String(theme || 'light')),
+  };
+  window.webkit.messageHandlers.xingyuHaptic = {
+    postMessage: kind => send('xingyu:haptic', String(kind || 'tap')),
+  };
+  window.webkit.messageHandlers.xingyuSaveImage = {
+    postMessage: dataUrl => send('xingyu:save', String(dataUrl || '')),
+  };
+
+  const applyLayoutClasses = (layout) => {
+    if (!layout || typeof layout !== 'object') return;
+    window.__xingyuLayout = layout;
+    doc.classList.toggle('ipad-layout', Boolean(layout.isPad));
+    doc.classList.toggle('ipad-split', Boolean(layout.isSplit));
+    doc.classList.toggle('ipad-sidebar-collapsed', Boolean(layout.sidebarCollapsed));
+    try {
+      window.dispatchEvent(new CustomEvent('xingyu-layout-change', { detail: layout }));
+    } catch {}
+  };
+  window.__xingyuSetLayout = applyLayoutClasses;
+  if (window.__xingyuLayout) applyLayoutClasses(window.__xingyuLayout);
+
+  // GPU-friendly styles: no backdrop-filter blur over chat timeline (prevents Android 120Hz frame drops)
   const style = document.createElement('style');
   style.textContent = `
-    .app-shell { padding-inline: var(--star-left) var(--star-right); }
-    .timeline { --gutter:10px; padding-left:calc(var(--gutter) + var(--star-left));padding-right:calc(var(--gutter) + var(--star-right)); }
+    html.native-nav #xingyuSplash { display: none !important; }
+    .app-shell { padding-inline: var(--star-left, 0px) var(--star-right, 0px); }
+    .timeline { --gutter:10px; padding-left:calc(var(--gutter) + var(--star-left, 0px)); padding-right:calc(var(--gutter) + var(--star-right, 0px)); }
     @media(max-width:360px){.timeline{--gutter:10px}}
     .top-frost {
-      --falloff:linear-gradient(#000 0%,#000c var(--safe-top),#0003 76%,transparent);
-      background:linear-gradient(var(--bar-bg),transparent 87%);
-      -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+      background: linear-gradient(var(--bar-bg), transparent 88%);
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
     }
     .modal-backdrop { padding-block:calc(12px + var(--safe-top)) calc(12px + var(--safe-bottom)); }
-    .modal-card { max-height:100%;overflow:auto; }
+    .modal-card { max-height:100%; overflow:auto; }
     .sheet-card { max-height:calc(100dvh - var(--safe-top) - 12px); }
-    .app-shell::after {
-      position:absolute; inset:auto 0 0; height:calc(var(--safe-bottom) + 9px);
-      content:""; pointer-events:none; z-index:2;
-      background:linear-gradient(transparent,color-mix(in srgb,var(--bar-bg) 68%,transparent));
-    }
+    input, textarea, select { font-size: 16px; }
   `;
   document.head.append(style);
-  window.starHaptic = kind => window.prompt('xingyu:haptic', kind);
-  window.starInsets = (left,top,right,bottom) => {
-    const px = value => Math.ceil(value / (devicePixelRatio || 1)) + 'px';
-    for (const [key,value] of Object.entries({'--star-left':left,'--safe-top':top,
-      '--star-right':right,'--safe-bottom':bottom})) {
-      doc.style.setProperty(key,px(value));
+
+  window.starHaptic = kind => send('xingyu:haptic', String(kind || 'tap'));
+
+  window.starInsets = (left, top, right, bottom) => {
+    const px = value => Math.ceil((Number(value) || 0) / (devicePixelRatio || 1)) + 'px';
+    for (const [key, value] of Object.entries({
+      '--star-left': left,
+      '--safe-top': top,
+      '--star-right': right,
+      '--safe-bottom': bottom,
+    })) {
+      doc.style.setProperty(key, px(value));
     }
   };
-  const theme = () => window.prompt('xingyu:theme', doc.dataset.theme || 'light');
-  new MutationObserver(theme).observe(doc,{attributes:true,attributeFilter:['data-theme']});
-  theme();
+
+  const syncTheme = () => send('xingyu:theme', doc.dataset.theme || 'light');
+  new MutationObserver(syncTheme).observe(doc, { attributes: true, attributeFilter: ['data-theme'] });
+  syncTheme();
+
   window.starBack = () => {
     const modal = document.querySelector('dialog[open]');
     if (modal) { modal.close(); return true; }
     const close = document.querySelector('.sheet-backdrop:not(.hidden) [data-close-sheet]');
     if (close) { close.click(); return true; }
     const open = document.querySelector('button[aria-expanded=true][aria-controls]');
-    if (open) { document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return true; }
+    if (open) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return true; }
     return false;
   };
-  document.addEventListener('click',async event => {
+
+  document.addEventListener('click', async event => {
     const link = event.target.closest('a[download]');
     if (!link || !event.isTrusted || !link.href.startsWith('blob:')) return;
     event.preventDefault();
@@ -50,9 +98,14 @@
       const image = await (await fetch(link.href)).blob();
       if (image.size > 10 * 1024 * 1024) throw Error();
       const reader = new FileReader();
-      reader.onload = () => window.prompt('xingyu:save',reader.result);
+      reader.onload = () => send('xingyu:save', String(reader.result || ''));
       reader.onerror = () => alert('图片读取失败');
       reader.readAsDataURL(image);
     } catch { alert('图片过大或读取失败'); }
-  },true);
+  }, true);
+
+  // Trigger an immediate chat/state sync into native Android Home/Sidebar once handlers are live
+  setTimeout(() => {
+    try { window.__xingyuRefreshChats?.(); } catch {}
+  }, 60);
 })();
