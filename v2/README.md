@@ -23,6 +23,7 @@
 - **前台终端启动网关**：双击 `Start-Xingyu-v2.cmd`（默认端口 `19310`，终端输出桌面端与局域网/ZeroTier 连接链接）
 - **一键拉取更新并推送到 Mac 与手机**：双击 `Update-Xingyu-v2.cmd`（或在桌面端左下角点「🔄 更新与推送」）
 - **一键打开星语桌面端窗口**：双击 `Start-Desktop.cmd`
+- **一键下载离线语音识别模型**：双击 `Download-Voice-Models.cmd`（macOS/Linux 运行 `bash Download-Voice-Models.sh`，默认下载 `SenseVoice-Small` 约 158 MB 并自动检查 `sherpa-onnx`/`edge-tts`，也支持 `--model qwen3` / `--model all` 与断点续传）
 - **停止服务**：双击 `Stop-Xingyu-v2.cmd`
 
 ### macOS 纯客户端连接 Windows 主机（不运行本机 Agent）
