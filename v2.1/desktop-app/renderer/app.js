@@ -404,11 +404,52 @@
     });
   }
 
-  function renderMessages(scrollBottom = false) {
+  function scrollToReplyAnchor(replyMsg) {
+    const tl = $('timeline');
+    const list = $('messageList');
+    if (!tl || !list || !replyMsg) return false;
+    const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape : (s => String(s).replace(/["\\]/g, '\\$&'));
+    const replyRow = list.querySelector(`[data-msg-id="${esc(replyMsg.id)}"]`);
+    if (!replyRow) return false;
+    const sourceId = replyMsg.sourceMessageId || (Array.isArray(replyMsg.sourceMessageIds) ? replyMsg.sourceMessageIds[0] : null);
+    const userRow = sourceId ? list.querySelector(`[data-msg-id="${esc(sourceId)}"]`) : null;
+    const tlRect = tl.getBoundingClientRect();
+    const padTop = parseFloat(getComputedStyle(tl).paddingTop) || 14;
+    const viewH = Math.max(120, tl.clientHeight - padTop);
+    const replyTop = replyRow.getBoundingClientRect().top - tlRect.top + tl.scrollTop;
+    const userTop = userRow ? (userRow.getBoundingClientRect().top - tlRect.top + tl.scrollTop) : null;
+    let targetTop = replyTop - padTop;
+    if (userTop !== null && (replyTop - userTop) <= viewH * 0.65) {
+      targetTop = userTop - padTop;
+    }
+    targetTop = Math.max(0, Math.round(targetTop));
+    const maxScroll = Math.max(0, tl.scrollHeight - tl.clientHeight);
+    if (maxScroll <= targetTop + 24) {
+      return false;
+    }
+    if (scrollRaf) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+    }
+    state.stickToBottom = false;
+    const pin = () => {
+      tl.scrollTop = targetTop;
+      updateJumpBottomBtn();
+    };
+    pin();
+    scrollRaf = requestAnimationFrame(() => {
+      pin();
+      scrollRaf = 0;
+    });
+    return true;
+  }
+
+  function renderMessages(scrollBottom = false, newAssistantReply = null) {
     const empty = $('emptyState');
     const list = $('messageList');
     const tl = $('timeline');
-    const shouldStick = scrollBottom || state.stickToBottom || isNearBottom(tl);
+    const wasAtBottom = state.stickToBottom || isNearBottom(tl);
+    const shouldStick = scrollBottom || wasAtBottom;
     const visibleMessages = state.messages.filter(m =>
       !(m && m.type === 'assistant' && (m.status === 'pending' || m.status === 'streaming'))
     );
@@ -459,7 +500,15 @@
       } catch {}
     });
 
-    if (shouldStick) {
+    if (newAssistantReply && !scrollBottom) {
+      if (wasAtBottom) {
+        if (!scrollToReplyAnchor(newAssistantReply)) {
+          scrollToBottom(false);
+        }
+      } else {
+        updateJumpBottomBtn();
+      }
+    } else if (shouldStick) {
       scrollToBottom(scrollBottom);
     } else {
       updateJumpBottomBtn();
@@ -469,11 +518,14 @@
   function upsertMessage(msg) {
     const idx = state.messages.findIndex(m => m.id === msg.id);
     const prev = idx >= 0 ? state.messages[idx] : null;
+    const prevVisible = Boolean(prev && !(prev.type === 'assistant' && (prev.status === 'pending' || prev.status === 'streaming')));
     if (idx >= 0) state.messages[idx] = { ...prev, ...msg };
     else state.messages.push(msg);
     state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-    const forceScroll = msg.type === 'user' || !prev;
-    renderMessages(forceScroll);
+    const nowVisible = !(msg.type === 'assistant' && (msg.status === 'pending' || msg.status === 'streaming'));
+    const isNewAssistantReply = msg.type === 'assistant' && nowVisible && !prevVisible;
+    const forceScroll = msg.type === 'user';
+    renderMessages(forceScroll, isNewAssistantReply ? msg : null);
     const merged = idx >= 0 ? state.messages[idx] : msg;
     if (state.autoSpeak && merged.type === 'assistant' && merged.status === 'received' && merged.content &&
         (!prev || prev.status !== 'received')) {

@@ -1491,6 +1491,7 @@
     });
 
     const existing = new Map([...el.messageList.children].map(row => [row.dataset.msgId, row]));
+    const hadExistingRows = existing.size > 0;
     const latest = display.at(-1);
     const newReply = latest?.type === 'assistant' && !existing.has(latest.id);
     if (newReply && !state.stickToBottom) {
@@ -1545,11 +1546,55 @@
 
     if (forceScroll) {
       scrollToBottom(false, true);
+    } else if (newReply && hadExistingRows && state.stickToBottom && !isUserTouching) {
+      if (!scrollToReplyAnchor(latest)) {
+        scrollToBottom(false, false);
+      }
     } else if (state.stickToBottom && !isUserTouching) {
       scrollToBottom(false, false);
     } else if (newReply && !state.stickToBottom) {
       el.btnScrollBottom.classList.remove('hidden');
     }
+  }
+
+  function scrollToReplyAnchor(replyMsg) {
+    if (!replyMsg || !el.timeline || !el.messageList) return false;
+    const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape : (s => String(s).replace(/["\\]/g, '\\$&'));
+    const replyRow = el.messageList.querySelector(`[data-msg-id="${esc(replyMsg.id)}"]`);
+    if (!replyRow) return false;
+    const sourceId = replyMsg.sourceMessageId || (Array.isArray(replyMsg.sourceMessageIds) ? replyMsg.sourceMessageIds[0] : null);
+    const userRow = sourceId ? el.messageList.querySelector(`[data-msg-id="${esc(sourceId)}"]`) : null;
+    const tlRect = el.timeline.getBoundingClientRect();
+    const cs = getComputedStyle(el.timeline);
+    const padTop = parseFloat(cs.paddingTop) || 70;
+    const padBottom = parseFloat(cs.paddingBottom) || 12;
+    const viewH = Math.max(120, el.timeline.clientHeight - padTop - padBottom);
+    const replyTop = replyRow.getBoundingClientRect().top - tlRect.top + el.timeline.scrollTop;
+    const userTop = userRow ? (userRow.getBoundingClientRect().top - tlRect.top + el.timeline.scrollTop) : null;
+    let targetTop = replyTop - padTop;
+    if (userTop !== null && (replyTop - userTop) <= viewH * 0.65) {
+      targetTop = userTop - padTop;
+    }
+    targetTop = Math.max(0, Math.round(targetTop));
+    const maxScroll = Math.max(0, el.timeline.scrollHeight - el.timeline.clientHeight);
+    if (maxScroll <= targetTop + 24) {
+      return false;
+    }
+    cancelPendingAutoScroll();
+    state.stickToBottom = false;
+    programmaticScrollUntil = Date.now() + 260;
+    const pin = () => {
+      el.timeline.scrollTop = targetTop;
+      lastScrollTop = el.timeline.scrollTop;
+      el.btnScrollBottom.textContent = '↓ 回到底部';
+      el.btnScrollBottom.classList.remove('hidden');
+    };
+    pin();
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      if (!isUserTouching) pin();
+    });
+    return true;
   }
 
   let programmaticScrollUntil = 0;
