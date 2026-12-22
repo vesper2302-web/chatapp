@@ -95,9 +95,17 @@ let inFlightDetection = null
 
 export function buildCliEnv(baseEnv = process.env) {
   const home = homedir()
+  const out = { ...baseEnv }
+  const existingPaths = []
+  for (const k of Object.keys(out)) {
+    if (k.toLowerCase() === 'path') {
+      if (out[k]) existingPaths.push(String(out[k]))
+      delete out[k]
+    }
+  }
   if (process.platform === 'win32') {
     const sep = ';'
-    const current = String(baseEnv.PATH || baseEnv.Path || '').split(sep).filter(Boolean)
+    const current = existingPaths.join(sep).split(sep).filter(Boolean)
     const extra = [
       join(home, 'AppData', 'Roaming', 'npm'),
       join(home, 'AppData', 'Local', 'agy', 'bin'),
@@ -106,17 +114,19 @@ export function buildCliEnv(baseEnv = process.env) {
       join(home, '.local', 'bin'),
       'C:\\Program Files\\nodejs',
     ]
-    const merged = [...current]
-    for (const dir of extra) {
-      if (!merged.some(item => item.toLowerCase() === dir.toLowerCase()) && existsSync(dir)) {
-        merged.push(dir)
+    const merged = []
+    for (const dir of [...current, ...extra]) {
+      const trimmed = dir.trim()
+      if (!trimmed) continue
+      if (!merged.some(item => item.toLowerCase() === trimmed.toLowerCase()) && (current.includes(dir) || existsSync(trimmed))) {
+        merged.push(trimmed)
       }
     }
-    return { ...baseEnv, PATH: merged.join(sep), NO_COLOR: '1' }
+    return { ...out, PATH: merged.join(sep), NO_COLOR: '1' }
   }
 
   const sep = ':'
-  const current = String(baseEnv.PATH || '').split(sep).filter(Boolean)
+  const current = existingPaths.join(sep).split(sep).filter(Boolean)
   const extra = [
     '/opt/homebrew/bin',
     '/opt/homebrew/sbin',
@@ -144,13 +154,40 @@ export function buildCliEnv(baseEnv = process.env) {
   for (const dir of extra) {
     if (!merged.includes(dir) && existsSync(dir)) merged.push(dir)
   }
-  return { ...baseEnv, PATH: merged.join(sep), NO_COLOR: '1' }
+  return { ...out, PATH: merged.join(sep), NO_COLOR: '1' }
+}
+
+function findExecutableInPathDirs(cmd, env) {
+  const sep = process.platform === 'win32' ? ';' : ':'
+  const rawPath = String(env?.PATH || env?.Path || '')
+  const dirs = rawPath.split(sep).map(s => s.trim().replace(/^"|"$/g, '')).filter(Boolean)
+  if (!dirs.length) return null
+  if (process.platform === 'win32') {
+    const hasExt = /\.(exe|cmd|bat|com)$/i.test(cmd)
+    const exts = hasExt ? [''] : ['.exe', '.cmd', '.bat', '']
+    for (const ext of exts) {
+      for (const dir of dirs) {
+        const candidate = join(dir, `${cmd}${ext}`)
+        if (existsSync(candidate)) return candidate
+      }
+    }
+    return null
+  }
+  for (const dir of dirs) {
+    const candidate = join(dir, cmd)
+    if (existsSync(candidate)) return candidate
+  }
+  return null
 }
 
 export function resolveCliBinary(cmd, env = buildCliEnv()) {
   const clean = String(cmd || '').trim()
   if (!clean) return null
   if ((clean.includes('/') || clean.includes('\\')) && existsSync(clean)) return clean
+  const direct = findExecutableInPathDirs(clean, env)
+  if (direct) return direct
+  const cachedPath = cachedDetection?.tools?.[clean.toLowerCase()]?.path
+  if (cachedPath && existsSync(cachedPath)) return cachedPath
   try {
     const finder = process.platform === 'win32' ? 'where.exe' : 'which'
     const out = execFileSync(finder, [clean], {
@@ -175,6 +212,21 @@ export function resolveCliBinary(cmd, env = buildCliEnv()) {
   }
 }
 
+export function parseCliVersionOutput(raw) {
+  const lines = String(raw || '')
+    .replace(ANSI_PATTERN, '')
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+  if (!lines.length) return ''
+  for (const line of lines) {
+    const clientMatch = line.match(/client version is\s+([0-9A-Za-z._-]+)/i)
+    if (clientMatch) return clientMatch[1].slice(0, 80)
+  }
+  const nonWarning = lines.find(l => !/^warning\s*:/i.test(l))
+  return (nonWarning || lines[0]).slice(0, 80)
+}
+
 function probeVersion(binPath, env) {
   if (!binPath) return ''
   try {
@@ -192,7 +244,7 @@ function probeVersion(binPath, env) {
           env,
           stdio: ['ignore', 'pipe', 'pipe'],
         })
-    return out.replace(ANSI_PATTERN, '').trim().split(/\r?\n/)[0]?.slice(0, 80) || ''
+    return parseCliVersionOutput(out)
   } catch {
     return ''
   }
@@ -235,6 +287,8 @@ async function resolveCliBinaryAsync(cmd, env) {
   const clean = String(cmd || '').trim()
   if (!clean) return null
   if ((clean.includes('/') || clean.includes('\\')) && existsSync(clean)) return clean
+  const direct = findExecutableInPathDirs(clean, env)
+  if (direct) return direct
   try {
     const finder = process.platform === 'win32' ? 'where.exe' : 'which'
     const { stdout } = await execFileAsync(finder, [clean], {
@@ -263,7 +317,7 @@ async function probeVersionAsync(binPath, env) {
   if (!binPath) return ''
   try {
     const isWinScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binPath)
-    const { stdout } = isWinScript
+    const { stdout, stderr } = isWinScript
       ? await execFileAsync('cmd.exe', ['/d', '/c', binPath, '--version'], {
           encoding: 'utf8',
           timeout: 4000,
@@ -276,7 +330,7 @@ async function probeVersionAsync(binPath, env) {
           env,
           windowsHide: true,
         })
-    return String(stdout || '').replace(ANSI_PATTERN, '').trim().split(/\r?\n/)[0]?.slice(0, 80) || ''
+    return parseCliVersionOutput(stdout || stderr)
   } catch {
     return ''
   }
@@ -493,9 +547,26 @@ export async function runLocalCli({
   }
 
   const env = buildCliEnv()
-  const binPath = resolveCliBinary(cmdName, env)
+  let binPath = resolveCliBinary(cmdName, env)
   if (!binPath) {
-    throw new Error(`本机未检测到 ${cmdName} CLI。请在电脑安装并登录该工具，或在角色设置中切换为「网页接口」或「HTTP API」。`)
+    // If the CLI was previously detected (or its install folder exists, e.g., agy self-updating in AppData\Local\agy\bin),
+    // wait quietly up to 25s for the atomic binary replacement to finish instead of failing immediately.
+    const wasAvailable = Boolean(cachedDetection?.tools?.[lower]?.available)
+    const hasAgyDir = lower === 'agy' && process.platform === 'win32' && existsSync(join(homedir(), 'AppData', 'Local', 'agy', 'bin'))
+    if (wasAvailable || hasAgyDir) {
+      console.warn(`[cli-wait] ${cmdName} temporarily missing (likely self-updating), waiting up to 25s...`)
+      const waitUntil = Date.now() + 25_000
+      while (!binPath && Date.now() < waitUntil) {
+        await sleepAbortable(1000, signal)
+        binPath = resolveCliBinary(cmdName, env)
+      }
+      if (!binPath) {
+        throw new Error(`暂未找到 ${cmdName} 可执行文件（可能正在后台自动更新，请稍后点「重试」）。`)
+      }
+      console.warn(`[cli-wait] ${cmdName} recovered at ${binPath}`)
+    } else {
+      throw new Error(`本机未检测到 ${cmdName} CLI。请在电脑安装并登录该工具，或在角色设置中切换为「网页接口」或「HTTP API」。`)
+    }
   }
 
   const baseRuns = runsDir || join(tmpdir(), 'xingyu-v2-cli-runs')

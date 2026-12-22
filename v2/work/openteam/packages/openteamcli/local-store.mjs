@@ -218,9 +218,9 @@ export function createLocalChatStore(options = {}) {
         if (parsed && typeof parsed === 'object' && parsed.chatsById && parsed.rolesById) {
           parsed.roleBackendOverrides ??= {}
           parsed.messagesById ??= {}
-          // Recover any stale thinking states left after a crash
+          // Recover any stale thinking or error states left after a crash / restart
           for (const role of Object.values(parsed.rolesById)) {
-            if (role && role.status === 'thinking') role.status = 'ready'
+            if (role && (role.status === 'thinking' || role.status === 'error')) role.status = 'ready'
           }
           // Migration: remove redundant DSH DM room (keep DeepSeek DM, which already uses DSH CLI when available)
           let migrated = false
