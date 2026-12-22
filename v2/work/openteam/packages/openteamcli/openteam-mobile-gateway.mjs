@@ -11,7 +11,7 @@ import { DEFAULT_PORT, DEFAULT_TOKEN_PATH, MAX_CONTROL_BYTES, readOrCreateToken,
 import { createMobileVoice } from './mobile-voice.mjs'
 import { createVoiceService } from './voice-service.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
-import { detectLocalClis, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
+import { detectLocalClisAsync, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -240,6 +240,9 @@ export async function createMobileGateway(options = {}) {
     runHttpApi: options.runHttpApi,
   })
   let usingStandalone = standalonePolicy === true
+  let daemonUnavailableUntil = 0
+  // Pre-warm CLI detection asynchronously at startup so first /v1/status never stalls the event loop
+  void detectLocalClisAsync().catch(() => {})
   const peers = new Set()
   const views = new Map()
   const releasing = new Set()
@@ -264,14 +267,19 @@ export async function createMobileGateway(options = {}) {
     command('message.resync', { chatId, messageId, roleId }))
 
   async function daemon(path, payload) {
+    if (standalonePolicy === 'auto' && !payload && Date.now() < daemonUnavailableUntil) {
+      throw apiError(503, 'daemon_unavailable', 'Local OpenTeam daemon is unavailable', true)
+    }
     try {
       const response = await fetch(daemonUrl + path, payload ? {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
         headers: { Authorization: `Bearer ${options.daemonToken ?? (await readFile(options.daemonTokenPath ?? DEFAULT_TOKEN_PATH, 'utf8')).trim()}`, 'Content-Type': 'application/json', 'X-OpenTeam': '1' },
         body: JSON.stringify(payload),
-      } : { redirect: 'error', signal: AbortSignal.timeout(2500) })
+      } : { redirect: 'error', signal: AbortSignal.timeout(standalonePolicy === 'auto' ? 450 : 2500) })
+      daemonUnavailableUntil = 0
       return await response.json()
     } catch {
+      if (standalonePolicy === 'auto') daemonUnavailableUntil = Date.now() + 10_000
       throw apiError(503, 'daemon_unavailable', 'Local OpenTeam daemon is unavailable', true)
     }
   }
@@ -406,7 +414,7 @@ export async function createMobileGateway(options = {}) {
   }
 
   function snapshot() {
-    if (standalonePolicy === true) {
+    if (standalonePolicy === true || (standalonePolicy === 'auto' && Date.now() < daemonUnavailableUntil)) {
       usingStandalone = true
       const store = localStore.getStore()
       for (const id of views.keys()) {
@@ -483,7 +491,12 @@ export async function createMobileGateway(options = {}) {
       if (error.status) throw error
       throw apiError(404, 'not_found')
     })
-    response.writeHead(200, { 'Content-Type': mime[extname(asset.file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' })
+    const ext = extname(asset.file)
+    const isMediaAsset = ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.ico'].includes(ext)
+    response.writeHead(200, {
+      'Content-Type': mime[ext] ?? 'application/octet-stream',
+      'Cache-Control': isMediaAsset ? 'public, max-age=86400' : 'no-cache',
+    })
     response.end(request.method === 'HEAD' ? undefined : asset.content)
   }
 
@@ -500,7 +513,7 @@ export async function createMobileGateway(options = {}) {
         const details = status?.extensionConnected ? await snapshot().catch(() => undefined) : undefined
         if (standalonePolicy === true || (standalonePolicy === 'auto' && !status?.extensionConnected)) {
           usingStandalone = true
-          const detected = detectLocalClis()
+          const detected = await detectLocalClisAsync()
           return json(response, 200, {
             daemonConnected: Boolean(status?.ok),
             extensionConnected: false,
@@ -518,8 +531,9 @@ export async function createMobileGateway(options = {}) {
       if (method === 'GET' && url.pathname === '/v1/backends/detect') {
         const force = url.searchParams.get('force') === '1'
         const status = standalonePolicy === true ? undefined : await daemon('/status').catch(() => undefined)
+        const detected = await detectLocalClisAsync({ force })
         return json(response, 200, {
-          ...detectLocalClis({ force }),
+          ...detected,
           presets: PROVIDER_DEFAULTS,
           extensionConnected: Boolean(status?.extensionConnected),
           standaloneMode: usingStandalone,

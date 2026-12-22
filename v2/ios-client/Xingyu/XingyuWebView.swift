@@ -8,6 +8,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
     let endpoint: Endpoint
     let reloadToken: UUID
     @Binding var isDarkTheme: Bool
+    let onHomeReady: () -> Void
     let onNavigationError: (String) -> Void
     let onPageCommitted: (Endpoint) -> Void
 
@@ -17,12 +18,8 @@ struct XingyuWebView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UINavigationController {
         let coordinator = context.coordinator
-        let webView = coordinator.createWebView()
         let homeVC = NativeHomeViewController(coordinator: coordinator)
-        let chatVC = NativeChatViewController(webView: webView)
-
         coordinator.homeVC = homeVC
-        coordinator.chatVC = chatVC
 
         let nav = UINavigationController(rootViewController: homeVC)
         nav.isNavigationBarHidden = true
@@ -31,10 +28,8 @@ struct XingyuWebView: UIViewControllerRepresentable {
         nav.interactivePopGestureRecognizer?.delegate = coordinator
         coordinator.navigationController = nav
 
-        // Host WebView full-size invisibly behind Home on cold launch so JS + WS pre-warm immediately
-        homeVC.mountBackgroundWebView(webView)
         homeVC.applyTheme(isDark: isDarkTheme)
-        coordinator.load(endpoint: endpoint)
+        coordinator.startInitialLoad(endpoint: endpoint)
         return nav
     }
 
@@ -43,7 +38,7 @@ struct XingyuWebView: UIViewControllerRepresentable {
         coordinator.parent = self
         if coordinator.lastReloadToken != reloadToken || coordinator.currentEndpoint != endpoint {
             coordinator.lastReloadToken = reloadToken
-            coordinator.load(endpoint: endpoint)
+            coordinator.startInitialLoad(endpoint: endpoint)
         }
         coordinator.homeVC?.applyTheme(isDark: isDarkTheme)
         if let webView = coordinator.webView {
@@ -79,12 +74,32 @@ struct XingyuWebView: UIViewControllerRepresentable {
 
         private var audioRecorder: AVAudioRecorder?
         private var audioFileURL: URL?
+        private var hasNotifiedHomeReady = false
+        private var pendingWebViewLoad = false
 
         init(_ parent: XingyuWebView) {
             self.parent = parent
             self.lastReloadToken = parent.reloadToken
             self.currentEndpoint = parent.endpoint
             super.init()
+        }
+
+        func notifyHomeReady() {
+            guard !hasNotifiedHomeReady else { return }
+            hasNotifiedHomeReady = true
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onHomeReady()
+            }
+        }
+
+        @discardableResult
+        func ensureWebViewReady() -> SafeAreaAwareWebView {
+            if let existing = webView { return existing }
+            let wv = createWebView()
+            let vc = NativeChatViewController(webView: wv)
+            chatVC = vc
+            homeVC?.mountBackgroundWebView(wv)
+            return wv
         }
 
         func createWebView() -> SafeAreaAwareWebView {
@@ -142,18 +157,34 @@ struct XingyuWebView: UIViewControllerRepresentable {
             return ""
         }
 
-        func load(endpoint: Endpoint) {
+        func startInitialLoad(endpoint: Endpoint) {
             currentEndpoint = endpoint
             currentOrigin = endpoint.origin
             let extracted = extractToken(from: endpoint.launch)
             if !extracted.isEmpty { currentToken = extracted }
             homeVC?.configureOrigin(endpoint.origin)
             fetchChatsDirectly()
+            if webView != nil {
+                loadWebView(endpoint: endpoint)
+            } else if !pendingWebViewLoad {
+                pendingWebViewLoad = true
+                // Defer heavy WKWebView WebContent process spawn by 1 frame so launch renders at 120fps
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self else { return }
+                    self.pendingWebViewLoad = false
+                    let target = self.currentEndpoint
+                    _ = self.ensureWebViewReady()
+                    self.loadWebView(endpoint: target)
+                }
+            }
+        }
+
+        func loadWebView(endpoint: Endpoint) {
             guard let url = URL(string: endpoint.launch) else {
                 parent.onNavigationError("无效的星语链接")
                 return
             }
-            webView?.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+            webView?.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
         }
 
         func fetchChatsDirectly() {
@@ -162,7 +193,9 @@ struct XingyuWebView: UIViewControllerRepresentable {
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
             req.setValue("Bearer \(currentToken)", forHTTPHeaderField: "Authorization")
             URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-                guard let self, let data,
+                guard let self else { return }
+                defer { self.notifyHomeReady() }
+                guard let data,
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let rawChats = obj["chats"] as? [[String: Any]] else { return }
                 let parsed = rawChats.compactMap(NativeChatSummary.init(dict:))
@@ -176,7 +209,11 @@ struct XingyuWebView: UIViewControllerRepresentable {
         }
 
         func openChatFromNative(_ chatId: String) {
-            guard let nav = navigationController, let chatVC, let webView else { return }
+            let webView = ensureWebViewReady()
+            guard let nav = navigationController, let chatVC else { return }
+            if webView.url == nil {
+                loadWebView(endpoint: currentEndpoint)
+            }
             chatVC.attachWebView(webView)
             chatVC.view.layoutIfNeeded()
             pushSafeAreaInsets(to: webView)
@@ -580,11 +617,42 @@ struct NativeChatSummary {
 final class NativeImageLoader {
     static let shared = NativeImageLoader()
     private let cache = NSCache<NSString, UIImage>()
+    private let diskDir: URL? = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dir = base?.appendingPathComponent("xingyu-img-cache", isDirectory: true)
+        if let dir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }()
+
+    private func diskFileURL(for urlString: String) -> URL? {
+        guard let diskDir else { return nil }
+        let safe = Data(urlString.utf8).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        return diskDir.appendingPathComponent(safe + ".img")
+    }
+
+    static func bundledImage(for role: NativeRoleSummary) -> UIImage? {
+        let s = "\(role.site) \(role.name)".lowercased()
+        if s.contains("gemini") || s.contains("google") { return UIImage(named: "AvatarGemini") }
+        if s.contains("deepseek") || s.contains("dsh") { return UIImage(named: "AvatarDeepSeek") }
+        return UIImage(named: "AvatarGPT")
+    }
 
     func load(urlString: String, completion: @escaping (UIImage?) -> Void) {
         let key = urlString as NSString
         if let cached = cache.object(forKey: key) {
             completion(cached)
+            return
+        }
+        if let fileURL = diskFileURL(for: urlString),
+           let data = try? Data(contentsOf: fileURL),
+           let diskImg = UIImage(data: data) {
+            cache.setObject(diskImg, forKey: key)
+            completion(diskImg)
             return
         }
         guard let url = URL(string: urlString) else {
@@ -597,6 +665,9 @@ final class NativeImageLoader {
                 return
             }
             self?.cache.setObject(image, forKey: key)
+            if let fileURL = self?.diskFileURL(for: urlString) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
             DispatchQueue.main.async { completion(image) }
         }.resume()
     }
@@ -617,6 +688,7 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
     private weak var coordinator: XingyuWebView.Coordinator?
     private var allChats: [NativeChatSummary] = []
     private var filteredChats: [NativeChatSummary] = []
+    private var lastChatsSignature: String = ""
     private var origin: String = ""
     private var isDark = false
     private var appliedDarkTheme: Bool?
@@ -651,9 +723,15 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
             if !cached.isEmpty {
                 allChats = cached
                 filteredChats = cached
+                lastChatsSignature = Self.chatsSignature(cached)
+                coordinator?.notifyHomeReady()
             }
         }
         applyTheme(isDark: isDark)
+    }
+
+    private static func chatsSignature(_ chats: [NativeChatSummary]) -> String {
+        chats.map { "\($0.id)|\($0.name)|\($0.preview)|\($0.lastAt)|\($0.roles.count)" }.joined(separator: "\n")
     }
 
     func mountBackgroundWebView(_ webView: WKWebView) {
@@ -672,19 +750,33 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
     }
 
     func configureOrigin(_ newOrigin: String) {
+        let changed = origin != newOrigin
         origin = newOrigin
-        NativeImageLoader.shared.load(urlString: "\(origin)/icon-192.png") { [weak self] img in
-            if let img { self?.brandImageView.image = img }
+        if brandImageView.image == nil {
+            brandImageView.image = UIImage(named: "LaunchLogo")
         }
-        tableView.reloadData()
+        if !origin.isEmpty && brandImageView.image == nil {
+            NativeImageLoader.shared.load(urlString: "\(origin)/icon-192.png") { [weak self] img in
+                if let img { self?.brandImageView.image = img }
+            }
+        }
+        if changed && isViewLoaded && !filteredChats.isEmpty {
+            tableView.reloadData()
+        }
     }
 
     func updateChats(_ chats: [NativeChatSummary]) {
+        let sig = Self.chatsSignature(chats)
+        let changed = sig != lastChatsSignature
         allChats = chats
-        applyFilter()
+        lastChatsSignature = sig
+        if changed {
+            applyFilter()
+        }
         if refreshControl.isRefreshing {
             refreshControl.endRefreshing()
         }
+        coordinator?.notifyHomeReady()
     }
 
     private func applyFilter() {
@@ -767,6 +859,7 @@ final class NativeHomeViewController: UIViewController, UITableViewDataSource, U
         headerContainer.addSubview(brandCircle)
 
         brandImageView.translatesAutoresizingMaskIntoConstraints = false
+        brandImageView.image = UIImage(named: "LaunchLogo")
         brandImageView.contentMode = .scaleAspectFill
         brandImageView.layer.cornerRadius = 17
         brandImageView.clipsToBounds = true
@@ -1119,29 +1212,43 @@ final class NativeChatCell: UITableViewCell {
         if !item.isGroup {
             avatarContainer.layer.cornerRadius = 25
             singleAvatar.isHidden = false
-            singleAvatar.image = nil
             mosaicViews.forEach { $0.isHidden = true }
-            if let role = item.roles.first, !origin.isEmpty {
-                let targetId = item.id
-                let urlStr = origin + NativeImageLoader.avatarPath(for: role)
-                NativeImageLoader.shared.load(urlString: urlStr) { [weak self] img in
-                    guard self?.currentChatId == targetId else { return }
-                    self?.singleAvatar.image = img
+            if let role = item.roles.first {
+                if let bundled = NativeImageLoader.bundledImage(for: role) {
+                    singleAvatar.image = bundled
+                } else {
+                    singleAvatar.image = nil
+                    if !origin.isEmpty {
+                        let targetId = item.id
+                        let urlStr = origin + NativeImageLoader.avatarPath(for: role)
+                        NativeImageLoader.shared.load(urlString: urlStr) { [weak self] img in
+                            guard self?.currentChatId == targetId else { return }
+                            self?.singleAvatar.image = img
+                        }
+                    }
                 }
+            } else {
+                singleAvatar.image = nil
             }
         } else {
             avatarContainer.layer.cornerRadius = 14
             singleAvatar.isHidden = true
             let members = Array(item.roles.prefix(4))
             for (idx, iv) in mosaicViews.enumerated() {
-                if idx < members.count && !origin.isEmpty {
+                if idx < members.count {
                     iv.isHidden = false
-                    iv.image = nil
-                    let targetId = item.id
-                    let urlStr = origin + NativeImageLoader.avatarPath(for: members[idx])
-                    NativeImageLoader.shared.load(urlString: urlStr) { [weak self] img in
-                        guard self?.currentChatId == targetId else { return }
-                        iv.image = img
+                    if let bundled = NativeImageLoader.bundledImage(for: members[idx]) {
+                        iv.image = bundled
+                    } else {
+                        iv.image = nil
+                        if !origin.isEmpty {
+                            let targetId = item.id
+                            let urlStr = origin + NativeImageLoader.avatarPath(for: members[idx])
+                            NativeImageLoader.shared.load(urlString: urlStr) { [weak self] img in
+                                guard self?.currentChatId == targetId else { return }
+                                iv.image = img
+                            }
+                        }
                     }
                 } else {
                     iv.isHidden = true

@@ -937,23 +937,31 @@
     applyFontSize(localStorage.getItem(STORAGE.fontSize) || 'md');
 
     if (!state.token) {
+      window.__xingyuDismissSplash?.();
       $('authDialog').showModal();
       return;
     }
     try {
-      const ver = await fetch('/v1/version').then(r => r.ok ? r.json() : null).catch(() => null);
+      const [ver, status, chatsPayload] = await Promise.all([
+        fetch('/v1/version').then(r => r.ok ? r.json() : null).catch(() => null),
+        api('/v1/status'),
+        api('/v1/chats'),
+      ]);
       if (ver?.buildId) {
         if (state.buildId && state.buildId !== ver.buildId) showUpdateBanner(ver);
         state.build = ver;
         state.buildId = ver.buildId;
       }
-      state.status = await api('/v1/status');
+      state.status = status;
       updateStatusUI();
-      state.detected = await api('/v1/backends/detect');
-      renderDetect();
-      const { chats } = await api('/v1/chats');
-      state.chats = chats || [];
+      state.chats = chatsPayload?.chats || [];
       renderChatList();
+      // Load CLI environment detection asynchronously so it never blocks first chat render
+      void api('/v1/backends/detect').then(det => {
+        state.detected = det;
+        renderDetect();
+        if (state.roles.length) renderRoleCards();
+      }).catch(() => {});
       if (state.chats.length) {
         const chosen = state.chats.find(c => c.id === state.chatId) || state.chats[0];
         await selectChat(chosen.id);
@@ -964,6 +972,8 @@
       } else {
         showToast(`连接网关失败：${err.message}`, 3500);
       }
+    } finally {
+      window.__xingyuDismissSplash?.();
     }
   }
 

@@ -1955,9 +1955,11 @@
   }
 
   async function openRoom(chatId) {
-    const detail = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}`);
-    // Commit the room only after all pages arrive. On error keep the old socket and draft.
-    const history = await fetchHistory(chatId, 0, 100);
+    const [detail, history] = await Promise.all([
+      apiFetch(`/v1/chats/${encodeURIComponent(chatId)}`),
+      fetchHistory(chatId, 0, 100),
+    ]);
+    // Commit the room only after both arrive. On error keep the old socket and draft.
     roomCache.set(chatId, { detail, history });
     commitRoomSnapshot(chatId, detail, history);
     connectWebSocket();
@@ -1966,7 +1968,7 @@
     if (state.gatewayStatus.extensionConnected && !state.gatewayStatus.browserReady) {
       activateCurrentChat(true);
     }
-    setTimeout(() => void warmRoomCache(), 500);
+    setTimeout(() => void warmRoomCache(), 1200);
   }
 
   async function fetchHistory(chatId, afterSeq, limit) {
@@ -2877,16 +2879,21 @@
   async function bootstrap() {
     el.currentGatewayLabel.textContent = getApiOrigin();
     if (!state.token) {
+      window.__xingyuDismissSplash?.();
       openPairingModal();
       return;
     }
-    const ok = await loadStatus();
-    if (!ok) return;
     try {
-      await loadChats();
-    } catch (err) {
-      if (!state.historyReady) $('historyProblem').classList.remove('hidden');
-      else showToast('群聊列表暂时没加载出来');
+      const [statusRes, chatsRes] = await Promise.allSettled([loadStatus(), loadChats()]);
+      if (statusRes.status === 'fulfilled' && !statusRes.value) {
+        return;
+      }
+      if (chatsRes.status === 'rejected') {
+        if (!state.historyReady) $('historyProblem').classList.remove('hidden');
+        else showToast('群聊列表暂时没加载出来');
+      }
+    } finally {
+      window.__xingyuDismissSplash?.();
     }
   }
 

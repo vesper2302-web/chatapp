@@ -1,8 +1,13 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+const DETECT_CACHE_TTL_MS = 10 * 60_000
+const CLI_COMMANDS = ['codex', 'agy', 'gemini', 'dsh', 'ollama', 'lms', 'deepseek', 'claude', 'opencode']
 
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007|\r/g
 
@@ -63,6 +68,7 @@ export const PROVIDER_DEFAULTS = {
 
 let cachedDetection = null
 let cachedAt = 0
+let inFlightDetection = null
 
 export function buildCliEnv(baseEnv = process.env) {
   const home = homedir()
@@ -169,23 +175,8 @@ function probeVersion(binPath, env) {
   }
 }
 
-export function detectLocalClis({ force = false } = {}) {
-  if (!force && cachedDetection && Date.now() - cachedAt < 30_000) {
-    return cachedDetection
-  }
-  const env = buildCliEnv()
-  const commands = ['codex', 'agy', 'gemini', 'dsh', 'ollama', 'lms', 'deepseek', 'claude', 'opencode']
-  const tools = {}
-  for (const cmd of commands) {
-    const binPath = resolveCliBinary(cmd, env)
-    tools[cmd] = {
-      command: cmd,
-      available: Boolean(binPath),
-      path: binPath || '',
-      version: binPath ? probeVersion(binPath, env) : '',
-    }
-  }
-  cachedDetection = {
+function buildDetectionResult(tools) {
+  return {
     checkedAt: Date.now(),
     tools,
     providers: {
@@ -215,6 +206,108 @@ export function detectLocalClis({ force = false } = {}) {
       },
     },
   }
+}
+
+async function resolveCliBinaryAsync(cmd, env) {
+  const clean = String(cmd || '').trim()
+  if (!clean) return null
+  if ((clean.includes('/') || clean.includes('\\')) && existsSync(clean)) return clean
+  try {
+    const finder = process.platform === 'win32' ? 'where.exe' : 'which'
+    const { stdout } = await execFileAsync(finder, [clean], {
+      encoding: 'utf8',
+      timeout: 3500,
+      env,
+      windowsHide: true,
+    })
+    const lines = String(stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    if (!lines.length) return null
+    if (process.platform === 'win32') {
+      return (
+        lines.find(p => p.toLowerCase().endsWith('.exe')) ||
+        lines.find(p => p.toLowerCase().endsWith('.cmd')) ||
+        lines.find(p => p.toLowerCase().endsWith('.bat')) ||
+        lines[0]
+      )
+    }
+    return lines[0]
+  } catch {
+    return null
+  }
+}
+
+async function probeVersionAsync(binPath, env) {
+  if (!binPath) return ''
+  try {
+    const isWinScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binPath)
+    const { stdout } = isWinScript
+      ? await execFileAsync('cmd.exe', ['/d', '/c', binPath, '--version'], {
+          encoding: 'utf8',
+          timeout: 4000,
+          env,
+          windowsHide: true,
+        })
+      : await execFileAsync(binPath, ['--version'], {
+          encoding: 'utf8',
+          timeout: 4000,
+          env,
+          windowsHide: true,
+        })
+    return String(stdout || '').replace(ANSI_PATTERN, '').trim().split(/\r?\n/)[0]?.slice(0, 80) || ''
+  } catch {
+    return ''
+  }
+}
+
+export async function detectLocalClisAsync({ force = false } = {}) {
+  if (!force && cachedDetection) {
+    if (Date.now() - cachedAt >= DETECT_CACHE_TTL_MS && !inFlightDetection) {
+      void detectLocalClisAsync({ force: true }).catch(() => {})
+    }
+    return cachedDetection
+  }
+  if (!force && inFlightDetection) return inFlightDetection
+  const run = (async () => {
+    const env = buildCliEnv()
+    const entries = await Promise.all(
+      CLI_COMMANDS.map(async cmd => {
+        const binPath = await resolveCliBinaryAsync(cmd, env)
+        const version = binPath ? await probeVersionAsync(binPath, env) : ''
+        return [cmd, { command: cmd, available: Boolean(binPath), path: binPath || '', version }]
+      }),
+    )
+    const tools = Object.fromEntries(entries)
+    cachedDetection = buildDetectionResult(tools)
+    cachedAt = Date.now()
+    return cachedDetection
+  })()
+  inFlightDetection = run
+  try {
+    return await run
+  } finally {
+    if (inFlightDetection === run) inFlightDetection = null
+  }
+}
+
+export function detectLocalClis({ force = false } = {}) {
+  if (!force && cachedDetection) {
+    if (Date.now() - cachedAt >= DETECT_CACHE_TTL_MS && !inFlightDetection) {
+      void detectLocalClisAsync({ force: true }).catch(() => {})
+    }
+    return cachedDetection
+  }
+  const env = buildCliEnv()
+  const tools = {}
+  for (const cmd of CLI_COMMANDS) {
+    const binPath = resolveCliBinary(cmd, env)
+    tools[cmd] = {
+      command: cmd,
+      available: Boolean(binPath),
+      path: binPath || '',
+      version: binPath ? probeVersion(binPath, env) : '',
+    }
+  }
+  cachedDetection = buildDetectionResult(tools)
   cachedAt = Date.now()
   return cachedDetection
 }

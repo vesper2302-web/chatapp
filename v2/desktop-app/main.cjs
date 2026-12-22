@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, Menu, Tray, shell, nativeImage, ipcMain, dialog, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, Tray, shell, nativeImage, nativeTheme, ipcMain, dialog, session, systemPreferences } = require('electron')
 const { spawn } = require('node:child_process')
 const { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
@@ -296,13 +296,15 @@ function setupAppMenu() {
 
 function createWindow() {
   const isMac = process.platform === 'darwin'
+  const initialBg = nativeTheme.shouldUseDarkColors ? '#0a0b0f' : '#ffffff'
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 820,
     minWidth: 920,
     minHeight: 620,
+    show: false,
     title: '星语 · Xingyu v2',
-    backgroundColor: '#f3f3f7',
+    backgroundColor: initialBg,
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),
     webPreferences: {
@@ -312,6 +314,15 @@ function createWindow() {
       sandbox: true,
     },
   })
+
+  let revealed = false
+  const revealWindow = () => {
+    if (revealed || !mainWindow || mainWindow.isDestroyed()) return
+    revealed = true
+    mainWindow.show()
+  }
+  mainWindow.once('ready-to-show', revealWindow)
+  setTimeout(revealWindow, 750)
 
   if (!isMac) mainWindow.setMenuBarVisibility(false)
 

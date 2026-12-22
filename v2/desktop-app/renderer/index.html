@@ -5,9 +5,104 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>星语桌面端 · GPT / Gemini / DeepSeek / DSH</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="stylesheet" href="/desktop/styles.css" />
+  <script>
+    (function(){
+      try{
+        var t=localStorage.getItem('xingyu_mobile_theme_v1');
+        var d=t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme=d?'dark':'light';
+      }catch(e){}
+      window.__xingyuSplashBoot=Date.now();
+      window.__xingyuDismissSplash=function(){
+        var el=document.getElementById('xingyuSplash');
+        if(!el||el.dataset.leaving)return;
+        el.dataset.leaving='1';
+        var wait=Math.max(0,380-(Date.now()-(window.__xingyuSplashBoot||0)));
+        setTimeout(function(){
+          el.classList.add('is-leaving');
+          setTimeout(function(){try{el.remove();}catch(e){}},440);
+        },wait);
+      };
+      setTimeout(function(){window.__xingyuDismissSplash&&window.__xingyuDismissSplash();},1350);
+    })();
+  </script>
+  <style>
+    #xingyuSplash{
+      position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;
+      align-items:center;justify-content:center;pointer-events:auto;
+      background:radial-gradient(ellipse 62% 48% at 50% 42%,rgba(155,140,245,.15),transparent 72%),#ffffff;
+      transition:opacity .38s cubic-bezier(.22,1,.36,1);
+      will-change:opacity;
+    }
+    html[data-theme="dark"] #xingyuSplash{
+      background:radial-gradient(ellipse 62% 48% at 50% 42%,rgba(155,140,245,.20),transparent 72%),#0a0b0f;
+    }
+    #xingyuSplash .splash-core{
+      display:flex;flex-direction:column;align-items:center;gap:14px;
+      animation:xyDeskSplashIn .48s cubic-bezier(.22,1,.36,1) both;
+      transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .32s ease;
+    }
+    #xingyuSplash .splash-emblem{position:relative;width:112px;height:112px;display:grid;place-items:center;}
+    #xingyuSplash .splash-halo{
+      position:absolute;inset:-16px;border-radius:50%;
+      background:radial-gradient(circle,rgba(166,148,255,.32) 0%,rgba(166,148,255,0) 70%);
+      animation:xyDeskSplashBreath 1.8s ease-in-out infinite;
+    }
+    #xingyuSplash .splash-emblem svg{width:102px;height:102px;position:relative;z-index:1;filter:drop-shadow(0 12px 28px rgba(128,110,224,.24));}
+    #xingyuSplash .splash-brand{
+      position:fixed;bottom:42px;left:0;right:0;
+      display:flex;flex-direction:column;align-items:center;gap:4px;
+      animation:xyDeskSplashTextIn .52s cubic-bezier(.22,1,.36,1) .08s both;
+      transition:opacity .26s ease,transform .32s ease;
+    }
+    #xingyuSplash .splash-name{
+      font-size:21px;font-weight:600;letter-spacing:.3em;padding-left:.3em;color:#232436;
+      font-family:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI",system-ui,sans-serif;
+    }
+    html[data-theme="dark"] #xingyuSplash .splash-name{color:#f2f3fa;}
+    #xingyuSplash .splash-sub{
+      font-size:11px;letter-spacing:.24em;padding-left:.24em;color:rgba(98,102,128,.75);
+      font-family:system-ui,-apple-system,sans-serif;
+    }
+    html[data-theme="dark"] #xingyuSplash .splash-sub{color:rgba(165,168,192,.62);}
+    #xingyuSplash.is-leaving{opacity:0;pointer-events:none;}
+    #xingyuSplash.is-leaving .splash-core{transform:scale(1.12);opacity:0;}
+    #xingyuSplash.is-leaving .splash-brand{opacity:0;transform:translateY(8px);}
+    @keyframes xyDeskSplashIn{from{opacity:0;transform:scale(.90)}to{opacity:1;transform:scale(1)}}
+    @keyframes xyDeskSplashTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+    @keyframes xyDeskSplashBreath{0%,100%{transform:scale(.94);opacity:.72}50%{transform:scale(1.08);opacity:1}}
+  </style>
+  <link rel="stylesheet" href="/desktop/styles.css?v=20261222splash1" />
 </head>
 <body>
+  <div id="xingyuSplash" aria-hidden="true">
+    <div class="splash-core">
+      <div class="splash-emblem">
+        <span class="splash-halo"></span>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+          <defs>
+            <linearGradient id="dspRibbon" gradientUnits="userSpaceOnUse" x1="86" y1="86" x2="222" y2="119">
+              <stop stop-color="#9f96d3"/><stop offset=".26" stop-color="#b4a9e5"/><stop offset=".66" stop-color="#d5ccfa"/><stop offset="1" stop-color="#bbaee9"/>
+            </linearGradient>
+            <linearGradient id="dspBeam" x2=".65" y2="1"><stop stop-color="#c3b7ed"/><stop offset="1" stop-color="#9584cf"/></linearGradient>
+            <mask id="dspUnder" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+              <rect width="256" height="256" fill="white"/>
+              <path d="M143.955 159.153C150.159 158.311 156.259 156.975 162.135 155.180C168.011 153.385 173.663 151.130 178.982 148.469C184.300 145.809 189.286 142.743 193.844 139.347C198.401 135.951 202.531 132.225 206.156 128.259C209.780 124.294 212.900 120.089 215.461 115.749" stroke="black" stroke-width="38" transform="rotate(-120 128 116)" fill="none"/>
+              <path d="M143.955 159.153C150.159 158.311 156.259 156.975 162.135 155.180C168.011 153.385 173.663 151.130 178.982 148.469C184.300 145.809 189.286 142.743 193.844 139.347C198.401 135.951 202.531 132.225 206.156 128.259C209.780 124.294 212.900 120.089 215.461 115.749" stroke="black" stroke-width="38" transform="rotate(120 128 116)" fill="none"/>
+            </mask>
+          </defs>
+          <g transform="rotate(0 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#dspUnder)" stroke="url(#dspRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g>
+          <g transform="rotate(120 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#dspUnder)" stroke="url(#dspRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g>
+          <g transform="rotate(240 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#dspUnder)" stroke="url(#dspRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g>
+          <path transform="translate(128 114) scale(.86) translate(-128 -116)" fill="url(#dspBeam)" d="M128 86 Q131 108 142 102 Q136 113 158 116 Q136 119 142 130 Q131 124 128 146 Q125 124 114 130 Q120 119 98 116 Q120 113 114 102 Q125 108 128 86Z"/>
+        </svg>
+      </div>
+    </div>
+    <div class="splash-brand">
+      <span class="splash-name">星 语</span>
+      <span class="splash-sub">XINGYU</span>
+    </div>
+  </div>
   <div class="desktop-bg" aria-hidden="true">
     <svg class="sky-silk" viewBox="0 0 1200 420" preserveAspectRatio="none">
       <defs>
@@ -282,6 +377,6 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/desktop/app.js"></script>
+  <script src="/desktop/app.js?v=20261222splash1"></script>
 </body>
 </html>
