@@ -1667,9 +1667,10 @@
 
   function upsertMessage(msg) {
     if (!msg || !msg.id) return false;
-    if (msg.type === 'assistant' && msg.status === 'received' && msg.sourceMessageId && !isFailedReply(msg)) {
-      for (const previous of state.messages) {
-        if (previous.id !== msg.id && previous.seq < msg.seq && previous.sourceMessageId === msg.sourceMessageId &&
+    if (msg.type === 'assistant' && (msg.status === 'received' || msg.status === 'streaming') && msg.sourceMessageId && !isFailedReply(msg)) {
+      for (const previous of [...state.messages]) {
+        if (previous.id !== msg.id && previous.seq < msg.seq &&
+            (previous.sourceMessageId === msg.sourceMessageId || replyCoversMessage(msg, previous.sourceMessageId)) &&
             previous.roleId === msg.roleId && isFailedReply(previous)) removeMessage(previous.id);
       }
     }
@@ -1989,11 +1990,21 @@
     return history;
   }
 
-  async function loadMessages(afterSeq = 0, limit = 100, scroll = false) {
+  async function loadMessages(afterSeq = 0, limit = 100, scroll = false, reconcileFailed = false) {
     const { chatId, timelineRevision } = state;
     if (!chatId) return;
     const history = await fetchHistory(chatId, afterSeq, limit);
-    if (state.chatId === chatId && state.timelineRevision === timelineRevision) applyHistory(history, scroll);
+    if (state.chatId === chatId && state.timelineRevision === timelineRevision) {
+      if (reconcileFailed) {
+        const serverIds = new Set(history.map((m) => m.id));
+        for (const existing of [...state.messages]) {
+          if ((existing.seq ?? 0) > afterSeq && isFailedReply(existing) && !serverIds.has(existing.id)) {
+            removeMessage(existing.id);
+          }
+        }
+      }
+      applyHistory(history, scroll);
+    }
   }
 
   function applyHistory(history, scroll) {
@@ -2208,7 +2219,7 @@
         renderMessages(false);
         if (manual) showToast('已刷新发送状态');
         // Pull any new or updated streaming replies that might have landed
-        await loadMessages(Math.max(0, state.lastSeq - 15), 60, false);
+        await loadMessages(Math.max(0, state.lastSeq - 15), 60, false, true);
       }
     } catch (err) {
       if (manual && chatId === state.chatId) showToast('发送未确认，请稍后再查');
@@ -2490,6 +2501,7 @@
           if (state.messagesById.has(id)) {
             removeMessage(id);
             renderMessages(false);
+            updateConnectionUI();
           }
           break;
         }
@@ -2546,7 +2558,7 @@
         state.eventCursor = detail.eventCursor;
         localStorage.setItem(STORAGE_KEYS.eventCursorPrefix + state.chatId, String(state.eventCursor));
       }
-      await loadMessages(Math.max(0, state.lastSeq - 25), 80, false);
+      await loadMessages(Math.max(0, state.lastSeq - 25), 80, false, true);
       // Re-check any pending deliveries
       for (const [msgId, deliveries] of state.deliveriesByMsgId.entries()) {
         if (deliveries.some((d) => d.state === 'queued' || d.state === 'submitted' || d.state === 'delivery_unknown')) {
@@ -2678,10 +2690,14 @@
           updateDelivery(sid, { roleId, state: 'replied', replyMessageId: restored.id });
         }
       }
-      if (!resync && result.messageId && !state.wsAuthed) {
-        void checkDelivery(result.messageId).then(() => {
-          if (isCurrent()) scheduleDeliveryFallback(result.messageId);
-        });
+      if (!resync && result.messageId) {
+        if (!state.wsAuthed) {
+          void checkDelivery(result.messageId).then(() => {
+            if (isCurrent()) scheduleDeliveryFallback(result.messageId);
+          });
+        } else {
+          scheduleDeliveryFallback(result.messageId);
+        }
       }
       if (!resync || !offerLateReply(result.message)) showToast(resync ? '已拉取回复' : '已提交重新发送');
     } catch (error) {
@@ -4178,7 +4194,7 @@
         if (state.chatId) {
           const hasPending = [...state.deliveriesByMsgId.values()].some((list) =>
             list.some((d) => d.state === 'queued' || d.state === 'submitted' || d.state === 'delivery_unknown')
-          ) || state.roles.some((r) => r.status === 'thinking');
+          ) || state.roles.some((r) => r.state === 'thinking' || r.state === 'busy');
           if (hasPending) {
             void resyncCurrentChat();
           }

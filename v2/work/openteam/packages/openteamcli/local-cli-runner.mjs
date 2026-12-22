@@ -10,6 +10,29 @@ const DETECT_CACHE_TTL_MS = 10 * 60_000
 const CLI_COMMANDS = ['codex', 'agy', 'gemini', 'dsh', 'ollama', 'lms', 'deepseek', 'claude', 'opencode']
 
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007|\r/g
+const NON_RETRYABLE_CLI_ERROR = /已停止生成|本机未检测到|not logged in|authentication required|unauthorized|invalid api key|permission denied|\b(401|403)\b/i
+const TRANSIENT_CLI_ERROR = /\bEOF\b|unexpected\s+eof|eligibility check failed|tls handshake timeout|context deadline exceeded|econnreset|econnrefused|etimedout|eai_again|enetunreach|ehostunreach|epipe|socket hang up|connection reset|connection closed|broken pipe|network error|fetch failed|\b(429|502|503|504)\b|rate limit|too many requests|service unavailable|temporarily unavailable|overloaded|try again|internal error/i
+
+export function isTransientCliError(errorOrMessage) {
+  const text = String(errorOrMessage instanceof Error ? errorOrMessage.message : (errorOrMessage ?? ''))
+  if (!text || NON_RETRYABLE_CLI_ERROR.test(text)) return false
+  return TRANSIENT_CLI_ERROR.test(text)
+}
+
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('已停止生成'))
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('已停止生成'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 export const PROVIDER_DEFAULTS = {
   chatgpt: {
@@ -422,21 +445,25 @@ export async function runLocalCli({
   images = [],
   runsDir,
   timeoutMs = 150_000,
+  maxRetries = 2,
+  retryDelayMs = 1500,
   signal,
   onChunk,
 }) {
-  const detected = detectLocalClis()
-  const defaultCmd =
-    provider === 'dsh'
-      ? 'dsh'
-      : provider === 'gemini'
-        ? (detected.tools.agy.available ? 'agy' : 'gemini')
-        : provider === 'deepseek'
-          ? (detected.providers.deepseek.recommendedCli || 'dsh')
-          : 'codex'
-
   const cmdRaw = String(cliCommand || '').trim()
-  const cmdName = !cmdRaw || cmdRaw === 'auto' ? defaultCmd : cmdRaw
+  let detected = null
+  let cmdName = cmdRaw
+  if (!cmdRaw || cmdRaw === 'auto') {
+    detected = await detectLocalClisAsync()
+    cmdName =
+      provider === 'dsh'
+        ? 'dsh'
+        : provider === 'gemini'
+          ? (detected.tools.agy.available ? 'agy' : 'gemini')
+          : provider === 'deepseek'
+            ? (detected.providers.deepseek.recommendedCli || 'dsh')
+            : 'codex'
+  }
   const lower = cmdName.toLowerCase()
 
   // Special ergonomic support: LM Studio local server HTTP bridge when user picks `lms`
@@ -487,7 +514,10 @@ export async function runLocalCli({
 
   let effectivePrompt = prompt
   if (savedImages.length > 0) {
-    if (isDsh && (detected.tools.codex.available || detected.tools.agy.available)) {
+    if (isDsh) {
+      detected ??= await detectLocalClisAsync()
+    }
+    if (isDsh && (detected?.tools?.codex?.available || detected?.tools?.agy?.available)) {
       // DeepSeek CLI (dsh) is text-only; pre-extract visual content with local multimodal CLI so DeepSeek can understand images too
       try {
         const visionCmd = detected.tools.codex.available ? 'codex' : 'agy'
@@ -588,10 +618,15 @@ export async function runLocalCli({
     }
   }
 
-  return new Promise((resolvePromise, rejectPromise) => {
+  const runOnce = attemptTimeoutMs => new Promise((resolvePromise, rejectPromise) => {
     let stdout = ''
     let stderr = ''
     let settled = false
+    let hasEmittedChunk = false
+
+    if (isCodex && existsSync(codexOutFile)) {
+      try { rmSync(codexOutFile, { force: true }) } catch {}
+    }
 
     const child = spawn(spawnCmd, spawnArgs, {
       cwd: taskDir,
@@ -601,14 +636,9 @@ export async function runLocalCli({
       env,
     })
 
-    const cleanup = () => {
+    const cleanupAttempt = () => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
-      try {
-        rmSync(taskDir, { recursive: true, force: true })
-      } catch {
-        // ignore cleanup failure
-      }
     }
 
     const killChild = () => {
@@ -623,28 +653,36 @@ export async function runLocalCli({
       }
     }
 
+    const failAttempt = err => {
+      err.hasEmittedChunk = hasEmittedChunk
+      rejectPromise(err)
+    }
+
     const onAbort = () => {
       if (settled) return
       settled = true
       killChild()
-      cleanup()
-      rejectPromise(new Error('已停止生成'))
+      cleanupAttempt()
+      failAttempt(new Error('已停止生成'))
     }
 
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
       killChild()
-      cleanup()
-      rejectPromise(new Error(`${cmdName} CLI 响应超时 (${Math.round(timeoutMs / 1000)}s)`))
-    }, timeoutMs)
+      cleanupAttempt()
+      failAttempt(new Error(`${cmdName} CLI 响应超时 (${Math.round(attemptTimeoutMs / 1000)}s)`))
+    }, attemptTimeoutMs)
 
     signal?.addEventListener('abort', onAbort, { once: true })
 
     child.stdout.on('data', chunk => {
       const str = chunk.toString('utf8').replace(ANSI_PATTERN, '')
       stdout += str
-      if (!isCodex && str) onChunk?.(str)
+      if (!isCodex && str) {
+        if (str.trim()) hasEmittedChunk = true
+        onChunk?.(str)
+      }
     })
 
     child.stderr.on('data', chunk => {
@@ -654,8 +692,8 @@ export async function runLocalCli({
     child.on('error', err => {
       if (settled) return
       settled = true
-      cleanup()
-      rejectPromise(new Error(`启动 ${cmdName} 失败: ${err.message}`))
+      cleanupAttempt()
+      failAttempt(new Error(`启动 ${cmdName} 失败: ${err.message}`))
     })
 
     child.on('close', code => {
@@ -666,13 +704,15 @@ export async function runLocalCli({
         const lastMsg = readFileSync(codexOutFile, 'utf8').trim()
         if (lastMsg) {
           finalText = lastMsg
+          hasEmittedChunk = true
           onChunk?.(lastMsg)
         }
       }
-      cleanup()
-      if (code !== 0 && !finalText) {
+      cleanupAttempt()
+      if ((code !== 0 && !finalText) || (!finalText && stderr.trim())) {
         const detail = (stderr || stdout).trim().slice(0, 360)
-        rejectPromise(new Error(`${cmdName} 退出码 ${code}${detail ? `: ${detail}` : ''}`))
+        const prefix = code !== 0 ? `${cmdName} 退出码 ${code}` : `${cmdName} 未返回正文`
+        failAttempt(new Error(`${prefix}${detail ? `: ${detail}` : ''}`))
         return
       }
       resolvePromise({
@@ -689,6 +729,39 @@ export async function runLocalCli({
       // ignore early close
     }
   })
+
+  const deadlineAt = Date.now() + timeoutMs
+  const totalAttempts = Math.max(1, Number.isFinite(maxRetries) ? Math.floor(maxRetries) + 1 : 3)
+  let lastError
+  try {
+    for (let attempt = 0; attempt < totalAttempts; attempt++) {
+      if (signal?.aborted) throw new Error('已停止生成')
+      const remainingMs = deadlineAt - Date.now()
+      if (attempt > 0 && remainingMs < 15_000) break
+      try {
+        return await runOnce(Math.max(1000, remainingMs))
+      } catch (err) {
+        lastError = err
+        const canRetry =
+          attempt + 1 < totalAttempts &&
+          !signal?.aborted &&
+          !err?.hasEmittedChunk &&
+          isTransientCliError(err) &&
+          (deadlineAt - Date.now()) >= 15_000
+        if (!canRetry) throw err
+        const waitMs = Math.min(4000, Math.max(50, retryDelayMs * (attempt + 1)))
+        console.warn(`[cli-retry] ${cmdName} attempt ${attempt + 1}/${totalAttempts} transient failure, retrying in ${waitMs}ms: ${String(err.message || err).slice(0, 200)}`)
+        await sleepAbortable(waitMs, signal)
+      }
+    }
+    throw lastError
+  } finally {
+    try {
+      rmSync(taskDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 120 })
+    } catch {
+      // ignore cleanup failure
+    }
+  }
 }
 
 export async function runHttpApi({

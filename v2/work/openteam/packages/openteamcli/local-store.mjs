@@ -188,10 +188,28 @@ export function createLocalChatStore(options = {}) {
   const activeRuns = new Map() // `${chatId}:${roleId}` -> { controller, messageIds, replyId, superseded }
   const roleQueues = new Map() // `${chatId}:${roleId}` -> Promise tail
   const roleEpochs = new Map() // `${chatId}:${roleId}` -> number (bumped on clear/reset)
+  const queuedRetrySources = new Map() // `${chatId}:${roleId}` -> Set<string>
   const pendingBatches = new Map() // chatId -> { roleMessageIds: Map<string, Set<string>>, mode: string, timer: any, firstAt: number }
   const activeDispatches = new Map() // chatId -> Set<{ pendingRoles: Map<string, string[]> }>
   const memoryAttachments = new Map() // attachmentId -> { mimeType, fileName, buffer }
   const listeners = new Set()
+
+  function clearFailedRepliesForBatch(chat, roleId, sourceIdSet, keepId = null) {
+    if (!chat || !roleId || !sourceIdSet?.size) return false
+    let removed = false
+    chat.messageIds = chat.messageIds.filter(mid => {
+      if (mid === keepId) return true
+      const old = store.messagesById[mid]
+      if (!old || old.type !== 'assistant' || old.status !== 'error' || old.roleId !== roleId) return true
+      const matches = sourceIdSet.has(old.sourceMessageId) ||
+        (Array.isArray(old.sourceMessageIds) && old.sourceMessageIds.some(sid => sourceIdSet.has(sid)))
+      if (!matches) return true
+      delete store.messagesById[mid]
+      removed = true
+      return false
+    })
+    return removed
+  }
 
   function loadFromDisk() {
     if (storePath && existsSync(storePath)) {
@@ -483,6 +501,7 @@ export function createLocalChatStore(options = {}) {
     }
     for (const roleId of chat.roleIds) {
       const runKey = `${chatId}:${roleId}`
+      queuedRetrySources.delete(runKey)
       roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
       const active = activeRuns.get(runKey)
       if (active) {
@@ -520,6 +539,7 @@ export function createLocalChatStore(options = {}) {
       for (const d of dispatches) d.pendingRoles.delete(roleId)
     }
     const runKey = `${chatId}:${roleId}`
+    queuedRetrySources.delete(runKey)
     roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
     const active = activeRuns.get(runKey)
     if (active) {
@@ -755,6 +775,9 @@ export function createLocalChatStore(options = {}) {
     const runEntry = { controller, messageIds: batchMessages.map(m => m.id), replyId, superseded: false }
     activeRuns.set(runKey, runEntry)
 
+    const batchIdSet = new Set(batchMessages.map(m => m.id))
+    clearFailedRepliesForBatch(chat, roleId, batchIdSet)
+
     rawRole.status = 'thinking'
     rawRole.lastPromptMessageId = userMessage.id
     rawRole.updatedAt = Date.now()
@@ -867,18 +890,8 @@ export function createLocalChatStore(options = {}) {
       replyMessage.status = 'received'
       replyMessage.provider = result.provider
       replyMessage.model = result.model
-      const batchIdSet = new Set(batchMessages.map(m => m.id))
       // Remove any superseded failed reply placeholders for the same prompt batch & role
-      chat.messageIds = chat.messageIds.filter(mid => {
-        if (mid === replyId) return true
-        const old = store.messagesById[mid]
-        if (old && old.type === 'assistant' && old.status === 'error' &&
-            batchIdSet.has(old.sourceMessageId) && old.roleId === role.id) {
-          delete store.messagesById[mid]
-          return false
-        }
-        return true
-      })
+      clearFailedRepliesForBatch(chat, role.id, batchIdSet, replyId)
       for (const um of batchMessages) {
         um.deliveryStatus ??= {}
         um.deliveryStatus[roleId] = 'received'
@@ -901,6 +914,7 @@ export function createLocalChatStore(options = {}) {
         return
       }
       const msg = error instanceof Error ? error.message : String(error)
+      console.warn(`[local-store] role=${role.name}(${role.backendMode}) failed: ${msg.slice(0, 220)}`)
       replyMessage.content = `⚠️ ${msg}`
       replyMessage.status = 'error'
       for (const um of batchMessages) {
@@ -1018,7 +1032,51 @@ export function createLocalChatStore(options = {}) {
     if (!sourceId || !store.messagesById[sourceId]) {
       throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
     }
-    void executeRoleReply(chatId, sourceIds?.length ? sourceIds : [sourceId], roleId)
+    const targetIds = sourceIds?.length ? sourceIds : [sourceId]
+    const targetIdSet = new Set(targetIds)
+    const runKey = `${chatId}:${roleId}`
+    const rawRole = store.rolesById[roleId]
+
+    // Deduplicate concurrent/rapid retries for the same prompt & role
+    const active = activeRuns.get(runKey)
+    const alreadyActive = Boolean(active && !active.superseded && Array.isArray(active.messageIds) && active.messageIds.some(id => targetIdSet.has(id)))
+    const queuedSet = queuedRetrySources.get(runKey)
+    const alreadyQueued = Boolean(queuedSet && targetIds.some(id => queuedSet.has(id)))
+    const cleared = clearFailedRepliesForBatch(chat, roleId, targetIdSet)
+    if (alreadyActive || alreadyQueued) {
+      if (cleared) {
+        persist()
+        notify(chatId)
+      }
+      return { messageId: sourceId, deduplicated: true }
+    }
+
+    // Immediately clear failed bubble and reflect thinking state before async execution begins
+    for (const tid of targetIds) {
+      const um = store.messagesById[tid]
+      if (um) {
+        um.deliveryStatus ??= {}
+        um.deliveryStatus[roleId] = 'pending'
+      }
+    }
+    if (rawRole) {
+      rawRole.status = 'thinking'
+      rawRole.lastPromptMessageId = targetIds.at(-1)
+      rawRole.updatedAt = Date.now()
+    }
+    persist()
+    notify(chatId)
+
+    const nextQueued = queuedSet || new Set()
+    for (const tid of targetIds) nextQueued.add(tid)
+    queuedRetrySources.set(runKey, nextQueued)
+    const task = executeRoleReply(chatId, targetIds, roleId)
+    void task.finally(() => {
+      const currentSet = queuedRetrySources.get(runKey)
+      if (!currentSet) return
+      for (const tid of targetIds) currentSet.delete(tid)
+      if (currentSet.size === 0) queuedRetrySources.delete(runKey)
+    })
     return { messageId: sourceId }
   }
 
