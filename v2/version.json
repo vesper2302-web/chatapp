@@ -1,5 +1,5 @@
 {
-  "version": "2.4.1",
+  "version": "2.4.2",
   "channel": "main",
-  "notes": "继续极限性能优化：清除聊天时间线叠加层上残留的所有 backdrop-filter/mask-image 逐帧高斯模糊瓶颈（.top-frost / #orb / .reply-gap），与原生 120Hz UIKit 导航配合实现全链路零掉帧滚动"
+  "notes": "根治手机端偶发收不到回复与多条连发误报待确认：支持多条合并回复的 sourceMessageIds 投递状态匹配、修复原生重进同一会话不触发同步、修复流式回复断链后 afterSeq 漏拉取、修复独立网关 resync 返回用户消息的缺陷，并加入 WebSocket ping/pong 心跳探测自动秒愈 iOS 后台僵尸连接"
 }

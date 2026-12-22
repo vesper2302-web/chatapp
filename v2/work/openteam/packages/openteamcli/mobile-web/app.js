@@ -43,6 +43,8 @@
     ws: null,
     wsAuthed: false,
     wsReconnectTimer: null,
+    wsPingTimer: null,
+    wsPongTimer: null,
     wsBackoffMs: 1000,
     statusPollTimer: null,
     gatewayStatus: {
@@ -836,12 +838,18 @@
   let pendingTypingRoleId = null;
   let lastReplyCascadeEndAt = 0;
 
+  function replyCoversMessage(message, sourceId) {
+    if (!message || !sourceId) return false;
+    if (message.sourceMessageId === sourceId) return true;
+    return Array.isArray(message.sourceMessageIds) && message.sourceMessageIds.includes(sourceId);
+  }
+
   function computeTypingSnapshot() {
     const latestUser = state.messages.findLast(message => message.type === 'user');
     const deliveries = state.deliveriesByMsgId.get(latestUser?.id) ?? [];
     // A role heartbeat may outlive the actual turn. Both a reply and an error end its indicator.
     const finished = new Set(state.messages.filter(message =>
-      latestUser && message.type === 'assistant' && message.sourceMessageId === latestUser.id &&
+      latestUser && message.type === 'assistant' && replyCoversMessage(message, latestUser.id) &&
       message.status !== 'pending').map(message => message.roleId));
     const activeRoles = getOrderedRoles();
     const findLiveRole = (roleId) => activeRoles.find(r => r.id === roleId && r.state !== 'error' && r.state !== 'stopped');
@@ -2197,8 +2205,8 @@
         updateDelivery(messageId, res.deliveries);
         renderMessages(false);
         if (manual) showToast('已刷新发送状态');
-        // Pull any new replies that might have landed
-        await loadMessages(state.lastSeq, 50, false);
+        // Pull any new or updated streaming replies that might have landed
+        await loadMessages(Math.max(0, state.lastSeq - 15), 60, false);
       }
     } catch (err) {
       if (manual && chatId === state.chatId) showToast('发送未确认，请稍后再查');
@@ -2314,7 +2322,46 @@
   }
 
   // WebSocket
+  function stopWsHeartbeat() {
+    clearInterval(state.wsPingTimer);
+    clearTimeout(state.wsPongTimer);
+    state.wsPingTimer = null;
+    state.wsPongTimer = null;
+  }
+
+  function probeWsLiveness(timeoutMs = 3500) {
+    const ws = state.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !state.wsAuthed) {
+      connectWebSocket();
+      return;
+    }
+    if (state.wsPongTimer) return;
+    try {
+      ws.send(JSON.stringify({ type: 'ping' }));
+      state.wsPongTimer = setTimeout(() => {
+        state.wsPongTimer = null;
+        if (state.ws === ws) {
+          connectWebSocket();
+          void resyncCurrentChat();
+        }
+      }, timeoutMs);
+    } catch {
+      connectWebSocket();
+      void resyncCurrentChat();
+    }
+  }
+
+  function startWsHeartbeat() {
+    stopWsHeartbeat();
+    state.wsPingTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && state.token && state.chatId) {
+        probeWsLiveness(4000);
+      }
+    }, 15000);
+  }
+
   function disconnectWebSocket() {
+    stopWsHeartbeat();
     clearTimeout(state.wsReconnectTimer);
     if (state.ws) {
       try { state.ws.close(); } catch {}
@@ -2350,8 +2397,15 @@
         return;
       }
 
+      if (frame.type === 'pong') {
+        clearTimeout(state.wsPongTimer);
+        state.wsPongTimer = null;
+        return;
+      }
+
       if (frame.type === 'auth.ok') {
         state.wsAuthed = true;
+        startWsHeartbeat();
         ws.renderReceipt = frame.renderReceipt === true;
         if (frame.build?.buildId) {
           if (state.buildId && state.buildId !== frame.build.buildId) {
@@ -2606,15 +2660,21 @@
         const current = state.messagesById.get(messageId);
         const restored = result?.message;
         const fromPrompt = current?.type === 'user';
-        if (!current || !restored?.id || (fromPrompt ? restored.sourceMessageId !== messageId || restored.id === messageId : restored.id !== messageId) || restored.roleId !== roleId ||
+        const matchesPrompt = fromPrompt ? (replyCoversMessage(restored, messageId) && restored.id !== messageId) : restored?.id === messageId;
+        if (!current || !restored?.id || !matchesPrompt || restored.roleId !== roleId ||
             restored.type !== 'assistant' || restored.status !== 'received' || isFailedReply(restored) ||
-            (current.sourceMessageId && restored.sourceMessageId !== current.sourceMessageId) ||
+            (current.sourceMessageId && !replyCoversMessage(restored, current.sourceMessageId)) ||
             (!restored.content?.trim() && !restored.attachments?.length)) {
           showToast('没能核对原回复，请先查看电脑上的对话');
           return;
         }
         if (fromPrompt || isFailedReply(current)) upsertMessage(restored);
-        if (restored.sourceMessageId) updateDelivery(restored.sourceMessageId, { roleId, state: 'replied', replyMessageId: restored.id });
+        const coveredIds = Array.isArray(restored.sourceMessageIds) && restored.sourceMessageIds.length
+          ? restored.sourceMessageIds
+          : (restored.sourceMessageId ? [restored.sourceMessageId] : []);
+        for (const sid of coveredIds) {
+          updateDelivery(sid, { roleId, state: 'replied', replyMessageId: restored.id });
+        }
       }
       if (!resync && result.messageId && !state.wsAuthed) {
         void checkDelivery(result.messageId).then(() => {
@@ -3186,9 +3246,12 @@
       if (window.__xingyuNativeNav) {
         if (switching && hydratedFromCache) {
           connectWebSocket();
-          void loadMessages(state.lastSeq, 100, false);
+          void resyncCurrentChat();
         } else if (switching) {
           void selectChat(cid);
+        } else {
+          probeWsLiveness(2500);
+          void resyncCurrentChat();
         }
         return;
       }
@@ -3203,9 +3266,12 @@
         if (!el.navRoot?.classList.contains('in-chat')) return;
         if (switching && hydratedFromCache) {
           connectWebSocket();
-          void loadMessages(state.lastSeq, 100, false);
+          void resyncCurrentChat();
         } else if (switching) {
           await selectChat(cid);
+        } else {
+          probeWsLiveness(2500);
+          void resyncCurrentChat();
         }
       }, 420);
     };
@@ -4084,19 +4150,32 @@
 
     el.btnScrollBottom.addEventListener('click', () => scrollToBottom(true, true));
 
-    // Visibility resume
+    // Visibility / foreground / network resume (catches half-open iOS zombie sockets)
+    const resumeSync = () => {
+      if (!state.token || !state.chatId) return;
+      loadStatus();
+      void resyncCurrentChat();
+      probeWsLiveness(2500);
+    };
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && state.token && state.chatId) {
-        loadStatus();
-        resyncCurrentChat();
-        if (!state.wsAuthed) connectWebSocket();
-      }
+      if (document.visibilityState === 'visible') resumeSync();
     });
+    window.addEventListener('pageshow', resumeSync);
+    window.addEventListener('focus', resumeSync);
+    window.addEventListener('online', resumeSync);
 
-    // Periodic status check every 15s
+    // Periodic status check + pending-reply safety net every 15s
     state.statusPollTimer = setInterval(() => {
       if (document.visibilityState === 'visible' && state.token) {
         loadStatus();
+        if (state.chatId) {
+          const hasPending = [...state.deliveriesByMsgId.values()].some((list) =>
+            list.some((d) => d.state === 'queued' || d.state === 'submitted' || d.state === 'delivery_unknown')
+          ) || state.roles.some((r) => r.status === 'thinking');
+          if (hasPending) {
+            void resyncCurrentChat();
+          }
+        }
       }
     }, 15000);
   }

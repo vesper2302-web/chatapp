@@ -183,11 +183,19 @@ function publicRole(role, defaultSite) {
   return base
 }
 
+function replyCoversMessage(item, messageId) {
+  if (!item || !messageId) return false
+  if (item.sourceMessageId === messageId) return true
+  return Array.isArray(item.sourceMessageIds) && item.sourceMessageIds.includes(messageId)
+}
+
 function publicMessage(message) {
   return {
     id: message.id, seq: message.seq, type: message.type === 'user' || message.type === 'assistant' ? message.type : 'system',
     content: message.content, status: message.status, createdAt: message.createdAt, roleId: message.roleId, roleName: message.roleName,
-    sourceMessageId: message.sourceMessageId, replyToMessageId: message.references?.[0]?.messageId,
+    sourceMessageId: message.sourceMessageId,
+    ...(Array.isArray(message.sourceMessageIds) && message.sourceMessageIds.length ? { sourceMessageIds: message.sourceMessageIds } : {}),
+    replyToMessageId: message.references?.[0]?.messageId,
     ...(message.backendMode && { backendMode: message.backendMode }),
     ...(message.provider && { provider: message.provider }),
     ...(message.model && { model: message.model }),
@@ -201,7 +209,7 @@ function deliveryFor(message, messages) {
     messageId: message.id,
     deliveries: (message.targetRoleIds ?? []).map(roleId => {
       const reply = messages.find(item => item.type === 'assistant' && item.status === 'received' &&
-        item.roleId === roleId && item.sourceMessageId === message.id)
+        item.roleId === roleId && replyCoversMessage(item, message.id))
       const status = message.deliveryStatus?.[roleId]
       const state = reply ? 'replied' : ({
         pending: 'queued', dispatching: 'queued', sent: 'submitted', received: 'delivery_unknown', error: 'failed',
@@ -315,10 +323,15 @@ export async function createMobileGateway(options = {}) {
     const visible = messages.filter(item => item.type !== 'assistant' || item.status !== 'pending')
     const bySource = new Map()
     for (const item of visible) {
-      if (!item.sourceMessageId) continue
-      const replies = bySource.get(item.sourceMessageId) ?? []
-      replies.push(item)
-      bySource.set(item.sourceMessageId, replies)
+      const sourceIds = Array.isArray(item.sourceMessageIds) && item.sourceMessageIds.length
+        ? item.sourceMessageIds
+        : (item.sourceMessageId ? [item.sourceMessageId] : [])
+      for (const sid of sourceIds) {
+        if (!sid) continue
+        const replies = bySource.get(sid) ?? []
+        if (!replies.includes(item)) replies.push(item)
+        bySource.set(sid, replies)
+      }
     }
     const deliveries = new Map(visible.filter(item => item.type === 'user').map(item => [item.id, deliveryFor(item, bySource.get(item.id) ?? [])]))
     const byRole = new Map(roles.map(role => [role.id, role]))
@@ -802,9 +815,18 @@ export async function createMobileGateway(options = {}) {
         const { roleId } = await jsonBody(request)
         if (typeof roleId !== 'string' || !roleId.trim()) throw apiError(400, 'invalid_request')
         if (usingStandalone) {
+          const targetRole = roleId.trim()
           const item = view.messages.get(itemId)
           if (!item) throw apiError(404, 'message_not_found')
-          return json(response, 200, { message: item })
+          if (item.type === 'assistant' && item.status === 'received' && item.roleId === targetRole) {
+            return json(response, 200, { message: item })
+          }
+          const matched = [...view.messages.values()].reverse().find(m =>
+            m.type === 'assistant' && m.status === 'received' && m.roleId === targetRole &&
+            (replyCoversMessage(m, itemId) || (item.sourceMessageId && replyCoversMessage(m, item.sourceMessageId)))
+          )
+          if (!matched) throw apiError(404, 'reply_not_found', '还没有这条消息的回复记录')
+          return json(response, 200, { message: matched })
         }
         const { message } = await monitor.track('manual', itemId, roleId.trim(), () =>
           command('message.resync', { chatId: id, messageId: itemId, roleId: roleId.trim() }))
@@ -877,6 +899,10 @@ export async function createMobileGateway(options = {}) {
         peer.authenticated = true
         clearTimeout(authTimeout)
         return peer.send({ type: 'auth.ok', renderReceipt: true, build: buildInfo })
+      }
+      if (message?.type === 'ping') {
+        peer.send({ type: 'pong', ts: Date.now() })
+        return
       }
       if (message?.type === 'rendered' && peer.chatId && peer.chatId === message.chatId) {
         const item = views.get(peer.chatId)?.messages.get(message.messageId)
