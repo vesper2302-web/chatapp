@@ -1,0 +1,44 @@
+name: Xingyu
+options:
+  bundleIdPrefix: local.xingyu
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "2.5.0"
+    CURRENT_PROJECT_VERSION: "2"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Xingyu:
+    type: application
+    platform: iOS
+    sources:
+      - path: Xingyu
+        excludes:
+          - Info.plist
+      - path: Xingyu/Info.plist
+        buildPhase: none
+    settings:
+      base:
+        PRODUCT_NAME: Xingyu
+        PRODUCT_BUNDLE_IDENTIFIER: local.xingyu.ios
+        INFOPLIST_FILE: Xingyu/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    scheme:
+      testTargets:
+        - XingyuTests
+  XingyuTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Xingyu/Endpoint.swift
+      - path: XingyuTests
+    settings:
+      base:
+        PRODUCT_NAME: XingyuTests
+        PRODUCT_BUNDLE_IDENTIFIER: local.xingyu.ios.tests
+        GENERATE_INFOPLIST_FILE: YES

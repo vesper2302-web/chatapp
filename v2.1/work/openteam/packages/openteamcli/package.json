@@ -1,0 +1,23 @@
+{
+  "name": "@afumu/openteamcli",
+  "version": "0.1.0",
+  "description": "OpenTeam local CLI for agent-controlled group chats",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "private": false,
+  "bin": {
+    "openteamcli": "openteamcli.mjs"
+  },
+  "files": [
+    "README.zh-CN.md",
+    "openteamcli.mjs",
+    "openteam-daemon.mjs",
+    "skills"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

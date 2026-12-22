@@ -1,0 +1,7 @@
+build/
+.private/
+sdk/
+out/
+*.keystore
+*.p12
+*.jks
