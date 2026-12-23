@@ -678,14 +678,21 @@ body.platform-darwin .desktop-shell {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  max-width: 220px;
-  padding: 6px 26px 6px 10px;
+  gap: 8px;
+  max-width: 260px;
+  padding: 6px 28px 6px 10px;
   border-radius: 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid color-mix(in srgb, var(--brand) 42%, var(--border-strong));
   background: var(--surface-solid);
   color: var(--text);
   font-size: 12px;
+  box-shadow: 0 2px 8px rgba(80, 62, 140, 0.08);
+}
+.draft-file-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 .draft-file-chip .draft-file-name {
   font-weight: 600;
@@ -694,9 +701,13 @@ body.platform-darwin .desktop-shell {
   text-overflow: ellipsis;
 }
 .draft-file-chip .draft-file-size {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
-  flex: none;
+  white-space: nowrap;
+}
+.draft-file-badge {
+  color: var(--ok);
+  font-weight: 600;
 }
 .draft-file-chip button {
   position: absolute;
@@ -713,19 +724,27 @@ body.platform-darwin .desktop-shell {
   line-height: 1;
   cursor: pointer;
 }
+.composer.drag-over {
+  outline: 2px dashed var(--brand);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--surface-solid) 90%, var(--brand-soft));
+}
 .chat-stage.drag-over::after {
-  content: "松开即可添加文件或图片（支持 .md / 文档 / 代码 / PDF / 图片）";
+  content: "📥 松开鼠标，直接识别并载入文件（支持 .md / Word / Excel / PPT / PDF / 代码 / 图片）";
   position: absolute;
   inset: 14px;
-  z-index: 30;
-  border: 2px dashed var(--brand);
+  z-index: 40;
+  border: 2.5px dashed var(--brand);
   border-radius: 20px;
-  background: color-mix(in srgb, var(--surface-solid) 88%, var(--brand-soft));
+  background: color-mix(in srgb, var(--surface-solid) 90%, var(--brand-soft));
+  backdrop-filter: blur(8px);
   color: var(--brand-deep);
   font-size: 15px;
   font-weight: 600;
   display: grid;
   place-items: center;
+  text-align: center;
+  padding: 24px;
   pointer-events: none;
 }
 .msg-actions { display: flex; gap: 6px; opacity: 0; transition: opacity 0.15s; }

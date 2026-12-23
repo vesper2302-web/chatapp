@@ -1091,6 +1091,72 @@
     return '📄';
   }
 
+  function fileTypeLabelFor(name = '', mimeType = '') {
+    const ext = String(name || '').toLowerCase().match(/\.[^.]+$/)?.[0] || '';
+    if (ext === '.md' || ext === '.markdown') return 'Markdown';
+    if (ext === '.txt' || ext === '.log') return '文本';
+    if (ext === '.pdf') return 'PDF';
+    if (ext === '.doc' || ext === '.docx') return 'Word';
+    if (ext === '.xls' || ext === '.xlsx') return 'Excel';
+    if (ext === '.csv' || ext === '.tsv') return '表格';
+    if (ext === '.ppt' || ext === '.pptx') return 'PPT';
+    if (['.json', '.jsonl', '.yaml', '.yml', '.toml', '.xml', '.ini', '.env'].includes(ext)) return '配置/数据';
+    if (['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.html', '.htm', '.css', '.scss', '.sql', '.sh', '.bash', '.zsh', '.ps1', '.cmd', '.java', '.kt', '.swift', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.rb', '.php', '.vue', '.svelte'].includes(ext)) return '代码';
+    if (String(mimeType || '').toLowerCase().startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(ext)) return '图片';
+    return ext ? ext.slice(1).toUpperCase() : '文件';
+  }
+
+  function isRasterImageFile(file) {
+    const mime = String(file?.type || '').toLowerCase();
+    if (DESK_RASTER_TYPES.has(mime)) return true;
+    if (!mime && /\.(jpe?g|png|webp|gif)$/i.test(String(file?.name || ''))) return true;
+    return false;
+  }
+
+  function inferClientRasterMime(file) {
+    const mime = String(file?.type || '').toLowerCase();
+    if (DESK_RASTER_TYPES.has(mime)) return mime;
+    const ext = String(file?.name || '').toLowerCase().match(/\.[^.]+$/)?.[0] || '';
+    if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+    if (ext === '.webp') return 'image/webp';
+    if (ext === '.gif') return 'image/gif';
+    return 'image/png';
+  }
+
+  function hasDraggedFiles(e) {
+    const types = e?.dataTransfer?.types;
+    if (!types) return false;
+    try {
+      return Array.from(types).includes('Files');
+    } catch {
+      return Boolean(types.contains?.('Files'));
+    }
+  }
+
+  function extractDroppedFiles(dataTransfer) {
+    const files = [];
+    let skippedDirs = 0;
+    const items = dataTransfer?.items;
+    if (items && items.length) {
+      for (const item of Array.from(items)) {
+        if (item.kind !== 'file') continue;
+        try {
+          const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+          if (entry && entry.isDirectory) {
+            skippedDirs++;
+            continue;
+          }
+        } catch {}
+        const f = item.getAsFile?.();
+        if (f) files.push(f);
+      }
+    }
+    if (!files.length && dataTransfer?.files?.length) {
+      files.push(...Array.from(dataTransfer.files));
+    }
+    return { files, skippedDirs };
+  }
+
   function formatFileSize(bytes) {
     const n = Number(bytes);
     if (!Number.isFinite(n) || n <= 0) return '文件';
@@ -1170,54 +1236,81 @@
     const fileHtml = state.draftFiles.map((f, i) => `
       <div class="draft-file-chip" title="${escapeHtml(f.name)}">
         <span aria-hidden="true">${fileIconFor(f.name)}</span>
-        <span class="draft-file-name">${escapeHtml(f.name)}</span>
-        <span class="draft-file-size">${escapeHtml(formatFileSize(f.size))}</span>
+        <span class="draft-file-meta">
+          <span class="draft-file-name">${escapeHtml(f.name)}</span>
+          <span class="draft-file-size">${escapeHtml(fileTypeLabelFor(f.name, f.mimeType))} · ${escapeHtml(formatFileSize(f.size))} · <span class="draft-file-badge">已识别</span></span>
+        </span>
         <button type="button" data-rm-file="${i}" aria-label="移除文件">×</button>
       </div>
     `).join('');
     wrap.innerHTML = imgHtml + fileHtml;
   }
 
-  function addUploadedFiles(fileList) {
-    for (const file of Array.from(fileList || [])) {
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addUploadedFiles(fileList, options = {}) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    const addedLabels = [];
+    for (const file of incoming) {
       if (file.size > MAX_DESK_FILE_BYTES) {
         showToast(`文件「${file.name}」超过 10 MB 上限`);
         continue;
       }
-      const isRasterImg = DESK_RASTER_TYPES.has((file.type || '').toLowerCase());
+      const isRasterImg = isRasterImageFile(file);
       if (isRasterImg) {
         if (state.draftImages.length >= 4) {
           showToast('单条消息最多附加 4 张图片');
           continue;
         }
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = String(reader.result || '');
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
           const base64 = dataUrl.split(',')[1] || '';
-          state.draftImages.push({ name: file.name || 'image.png', mimeType: file.type, dataBase64: base64, preview: dataUrl });
-          renderDraftImages();
-          updateSendEnabled();
-        };
-        reader.readAsDataURL(file);
+          const mime = inferClientRasterMime(file);
+          state.draftImages.push({ name: file.name || 'image.png', mimeType: mime, dataBase64: base64, preview: dataUrl });
+          addedLabels.push({ name: file.name || '图片', typeLabel: '图片' });
+        } catch {
+          showToast(`无法读取图片「${file.name || '未命名'}」`);
+        }
       } else {
         if (state.draftFiles.length >= 6) {
           showToast('单条消息最多附加 6 个文件');
           continue;
         }
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = String(reader.result || '');
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
           const base64 = dataUrl.split(',')[1] || '';
+          const mimeType = file.type || 'application/octet-stream';
           state.draftFiles.push({
             name: file.name || 'document.txt',
-            mimeType: file.type || 'application/octet-stream',
+            mimeType,
             size: file.size || 0,
             dataBase64: base64,
           });
-          renderDraftImages();
-          updateSendEnabled();
-        };
-        reader.readAsDataURL(file);
+          addedLabels.push({ name: file.name || 'document.txt', typeLabel: fileTypeLabelFor(file.name, mimeType) });
+        } catch {
+          showToast(`无法读取文件「${file.name || '未命名'}」，请确认不是文件夹`);
+        }
+      }
+    }
+    renderDraftImages();
+    updateSendEnabled();
+    if (addedLabels.length) {
+      if (options.focusInput !== false) {
+        try { $('msgInput')?.focus(); } catch {}
+      }
+      if (addedLabels.length === 1) {
+        const first = addedLabels[0];
+        showToast(`已识别「${first.name}」（${first.typeLabel}），按回车或点发送即可上传`);
+      } else {
+        showToast(`已识别并载入 ${addedLabels.length} 个文件，按回车或点发送即可上传`);
       }
     }
   }
@@ -1371,29 +1464,50 @@
     }
   });
   const chatStage = document.querySelector('.chat-stage');
-  if (chatStage) {
-    let dragDepth = 0;
-    chatStage.addEventListener('dragenter', e => {
-      if (!e.dataTransfer?.types?.includes('Files')) return;
-      e.preventDefault();
-      dragDepth++;
-      chatStage.classList.add('drag-over');
-    });
-    chatStage.addEventListener('dragover', e => {
-      if (!e.dataTransfer?.types?.includes('Files')) return;
-      e.preventDefault();
-    });
-    chatStage.addEventListener('dragleave', () => {
-      dragDepth = Math.max(0, dragDepth - 1);
-      if (dragDepth === 0) chatStage.classList.remove('drag-over');
-    });
-    chatStage.addEventListener('drop', e => {
-      e.preventDefault();
-      dragDepth = 0;
-      chatStage.classList.remove('drag-over');
-      if (e.dataTransfer?.files?.length) addUploadedFiles(e.dataTransfer.files);
-    });
-  }
+  const composerEl = document.querySelector('.composer');
+  let dragDepth = 0;
+  const setDragActive = (active) => {
+    chatStage?.classList.toggle('drag-over', active);
+    composerEl?.classList.toggle('drag-over', active);
+  };
+  const clearDragState = () => {
+    dragDepth = 0;
+    setDragActive(false);
+  };
+  window.addEventListener('dragenter', e => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    setDragActive(true);
+  }, true);
+  window.addEventListener('dragover', e => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    setDragActive(true);
+  }, true);
+  window.addEventListener('dragleave', e => {
+    if (!dragDepth) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0 || (e.clientX <= 0 && e.clientY <= 0)) clearDragState();
+  }, true);
+  window.addEventListener('drop', e => {
+    if (!hasDraggedFiles(e) && !e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearDragState();
+    const { files, skippedDirs } = extractDroppedFiles(e.dataTransfer);
+    if (skippedDirs > 0 && !files.length) {
+      showToast('暂不支持直接拖入文件夹，请拖入具体文件');
+      return;
+    }
+    if (skippedDirs > 0) {
+      showToast(`已跳过 ${skippedDirs} 个文件夹，正在识别拖入的文件…`);
+    }
+    if (files.length) void addUploadedFiles(files);
+  }, true);
+  window.addEventListener('dragend', clearDragState, true);
+  window.addEventListener('blur', clearDragState);
   $('btnSend').addEventListener('click', () => void sendMessage());
   const releaseTurnAnchorOnUserScroll = () => {
     if (state.anchorUserMsgId) {

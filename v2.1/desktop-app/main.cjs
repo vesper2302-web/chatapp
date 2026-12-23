@@ -326,6 +326,16 @@ function createWindow() {
 
   if (!isMac) mainWindow.setMenuBarVisibility(false)
 
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (typeof targetUrl === 'string' && targetUrl.startsWith('file://')) {
+      const normalized = targetUrl.toLowerCase()
+      const allowedConnect = `file://${CONNECT_HTML.replace(/\\/g, '/').replace(/^\/?/, '/')}`.toLowerCase()
+      if (normalized !== allowedConnect) {
+        event.preventDefault()
+      }
+    }
+  })
+
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL) => {
     if (errorCode === -3) return // ABORTED
     if (validatedURL && validatedURL.startsWith('http')) {

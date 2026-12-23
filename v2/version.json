@@ -1,5 +1,5 @@
 {
-  "version": "2.5.5",
+  "version": "2.5.6",
   "channel": "main",
-  "notes": "全面支持上传各类通用文件让 Agent 阅读（.md / .txt / .json / .csv / 代码 / .docx / .xlsx / .pptx / .pdf 等，单文件最大 10 MB，单条最多 6 个文件）：桌面端支持点击 📎、拖拽与粘贴上传；手机/iPad/Android 端新增「选择文件」入口；后端自动落盘供本地 CLI 直接读取并内联提取 Markdown/文本/代码/Office 文档正文，确保全部模型与接口都能准确读懂文件内容"
+  "notes": "全端增强「拖拽文件到聊天框即刻识别并上传」体验：桌面端（Mac/Win）与手机/iPad/网页端全窗口监听拖放，自动屏蔽文件误跳转（含 Electron will-navigate 保护），拖入 .md / Word / Excel / PPT / PDF / 代码 / 图片时即时高亮聊天框并识别文件类型，展示「已识别」卡片并自动聚焦输入框，按回车或点发送即可直接上传给 Agent 阅读"
 }

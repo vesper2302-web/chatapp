@@ -1242,6 +1242,62 @@
     return '📄';
   }
 
+  function fileTypeLabelFor(name = '', mimeType = '') {
+    const ext = String(name || '').toLowerCase().match(/\.[^.]+$/)?.[0] || '';
+    if (ext === '.md' || ext === '.markdown') return 'Markdown';
+    if (ext === '.txt' || ext === '.log') return '文本';
+    if (ext === '.pdf') return 'PDF';
+    if (ext === '.doc' || ext === '.docx') return 'Word';
+    if (ext === '.xls' || ext === '.xlsx') return 'Excel';
+    if (ext === '.csv' || ext === '.tsv') return '表格';
+    if (ext === '.ppt' || ext === '.pptx') return 'PPT';
+    if (['.json', '.jsonl', '.yaml', '.yml', '.toml', '.xml', '.ini', '.env'].includes(ext)) return '配置/数据';
+    if (['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.html', '.htm', '.css', '.scss', '.sql', '.sh', '.bash', '.zsh', '.ps1', '.cmd', '.java', '.kt', '.swift', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.rb', '.php', '.vue', '.svelte'].includes(ext)) return '代码';
+    if (String(mimeType || '').toLowerCase().startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(ext)) return '图片';
+    return ext ? ext.slice(1).toUpperCase() : '文件';
+  }
+
+  function isRasterImageFile(file) {
+    const mime = String(file?.type || '').toLowerCase();
+    if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) return true;
+    if (!mime && /\.(jpe?g|png|webp|gif)$/i.test(String(file?.name || ''))) return true;
+    return false;
+  }
+
+  function hasDraggedFiles(event) {
+    const types = event?.dataTransfer?.types;
+    if (!types) return false;
+    try {
+      return Array.from(types).includes('Files');
+    } catch {
+      return Boolean(types.contains?.('Files'));
+    }
+  }
+
+  function extractDroppedFiles(dataTransfer) {
+    const files = [];
+    let skippedDirs = 0;
+    const items = dataTransfer?.items;
+    if (items && items.length) {
+      for (const item of Array.from(items)) {
+        if (item.kind !== 'file') continue;
+        try {
+          const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+          if (entry && entry.isDirectory) {
+            skippedDirs++;
+            continue;
+          }
+        } catch {}
+        const f = item.getAsFile?.();
+        if (f) files.push(f);
+      }
+    }
+    if (!files.length && dataTransfer?.files?.length) {
+      files.push(...Array.from(dataTransfer.files));
+    }
+    return { files, skippedDirs };
+  }
+
   function formatFileSize(bytes) {
     const n = Number(bytes);
     if (!Number.isFinite(n) || n <= 0) return '文件';
@@ -2183,8 +2239,10 @@
     </div>`).join('');
     const fileHtml = state.fileDraft.map((entry, index) => `<div class="draft-file-chip" title="${escapeHtml(entry.file.name)}">
       <span aria-hidden="true">${fileIconFor(entry.file.name)}</span>
-      <span class="draft-file-name">${escapeHtml(entry.file.name)}</span>
-      <span class="draft-file-size">${escapeHtml(formatFileSize(entry.file.size))}</span>
+      <span class="draft-file-meta">
+        <span class="draft-file-name">${escapeHtml(entry.file.name)}</span>
+        <span class="draft-file-size">${escapeHtml(fileTypeLabelFor(entry.file.name, entry.file.type))} · ${escapeHtml(formatFileSize(entry.file.size))} · <span class="draft-file-badge">已识别</span></span>
+      </span>
       <button class="mini-close" type="button" data-remove-file="${index}" aria-label="移除文件 ${escapeHtml(entry.file.name)}">×</button>
     </div>`).join('');
     el.draftImages.innerHTML = imgHtml + fileHtml;
@@ -2195,8 +2253,9 @@
     if (state.switching || state.preparingImages || state.sending || !files.length) return;
     if (!state.chatId) return;
     const imgQueue = [];
+    const addedFiles = [];
     for (const file of files) {
-      if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes((file.type || '').toLowerCase())) {
+      if (isRasterImageFile(file)) {
         imgQueue.push(file);
         continue;
       }
@@ -2209,9 +2268,19 @@
         continue;
       }
       state.fileDraft.push({ file, id: uuid() });
+      addedFiles.push({ name: file.name || 'document.txt', typeLabel: fileTypeLabelFor(file.name, file.type) });
     }
     renderDraftImages();
     if (imgQueue.length) await addDraftImages(imgQueue);
+    const totalAdded = addedFiles.length + imgQueue.length;
+    if (totalAdded > 0) {
+      try { el.msgInput?.focus({ preventScroll: true }); } catch {}
+      if (addedFiles.length === 1 && imgQueue.length === 0) {
+        showToast(`已识别「${addedFiles[0].name}」（${addedFiles[0].typeLabel}），点击发送即可上传`);
+      } else if (addedFiles.length > 0) {
+        showToast(`已识别并载入 ${totalAdded} 个文件，点击发送即可上传`);
+      }
+    }
   }
 
   async function addDraftImages(files) {
@@ -3743,6 +3812,48 @@
       event.preventDefault();
       void addDraftFiles(files);
     });
+    const composerDock = document.querySelector('.composer-dock');
+    let dragDepth = 0;
+    const setDragActive = (active) => {
+      document.body.classList.toggle('is-drag-over', active);
+      composerDock?.classList.toggle('drag-over', active);
+    };
+    const clearDragState = () => {
+      dragDepth = 0;
+      setDragActive(false);
+    };
+    window.addEventListener('dragenter', event => {
+      if (!state.chatId || !hasDraggedFiles(event)) return;
+      event.preventDefault();
+      dragDepth++;
+      setDragActive(true);
+    }, true);
+    window.addEventListener('dragover', event => {
+      if (!state.chatId || !hasDraggedFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      setDragActive(true);
+    }, true);
+    window.addEventListener('dragleave', event => {
+      if (!dragDepth) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0 || (event.clientX <= 0 && event.clientY <= 0)) clearDragState();
+    }, true);
+    window.addEventListener('drop', event => {
+      if (!hasDraggedFiles(event) && !event.dataTransfer?.files?.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      clearDragState();
+      if (!state.chatId) return;
+      const { files, skippedDirs } = extractDroppedFiles(event.dataTransfer);
+      if (skippedDirs > 0 && !files.length) {
+        showToast('暂不支持直接拖入文件夹，请拖入具体文件');
+        return;
+      }
+      if (files.length) void addDraftFiles(files);
+    }, true);
+    window.addEventListener('dragend', clearDragState, true);
+    window.addEventListener('blur', clearDragState);
     el.draftImages.addEventListener('click', event => {
       const imgBtn = event.target.closest('[data-remove-image]');
       if (imgBtn) {
