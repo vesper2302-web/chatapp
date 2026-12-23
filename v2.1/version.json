@@ -1,6 +1,6 @@
 {
-    "version":  "2.5.6",
+    "version":  "2.5.7",
     "channel":  "main",
-    "notes":  "全端增强「拖拽文件到聊天框即刻识别并上传」体验：桌面端（Mac/Win）与手机/iPad/网页端全窗口监听拖放，自动屏蔽文件误跳转（含 Electron will-navigate 保护），拖入 .md / Word / Excel / PPT / PDF / 代码 / 图片时即时高亮聊天框并识别文件类型，展示「已识别」卡片并自动聚焦输入框，按回车或点发送即可直接上传给 Agent 阅读",
+    "notes":  "全 Agent 具备视频内容阅读能力：发送 Bilibili / YouTube / 抖音 / 小红书 / TikTok / Vimeo / X / 直链视频等链接（或直接拖入上传本地视频文件），后端自动通过「平台字幕提取 → yt-dlp 元信息与字幕 → 音轨下载 + 本地语音模型(ASR)分段转写 + 关键帧/封面提取」多层流水线解析视频内容，并缓存共享给群聊内所有 Agent（本地 CLI / HTTP API / 网页接口均可直接读懂视频内容）",
     "release":  "v2.1"
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { buildRoleTranscriptPrompt, detectLocalClis, PROVIDER_DEFAULTS, runHttpApi, runLocalCli } from './local-cli-runner.mjs'
+import { analyzeMessageVideos, buildVideosPromptSection } from './video-reader.mjs'
 
 const ALLOWED_SITES = new Set(['chatgpt', 'gemini', 'deepseek', 'dsh', 'claude', 'grok', 'external'])
 const ALLOWED_MODES = new Set(['web', 'cli', 'api'])
@@ -181,6 +182,8 @@ export function createLocalChatStore(options = {}) {
   const runsDir = options.runsDir || (storePath ? join(dirname(storePath), 'cli-runs') : undefined)
   const cliExecutor = options.runLocalCli || runLocalCli
   const apiExecutor = options.runHttpApi || runHttpApi
+  const voiceService = options.voiceService || null
+  const videoAnalyzer = options.videoAnalyzer || analyzeMessageVideos
   const batchDelayMs = Number.isFinite(options.batchDelayMs) ? Math.max(0, options.batchDelayMs) : 1500
   const batchMaxWaitMs = Number.isFinite(options.batchMaxWaitMs) ? Math.max(batchDelayMs, options.batchMaxWaitMs) : 5500
 
@@ -876,6 +879,48 @@ export function createLocalChatStore(options = {}) {
     if (replyToMessage) collectAttachments(replyToMessage)
     for (const um of batchMessages) collectAttachments(um)
 
+    let effectivePrompt = prompt
+    try {
+      const videoTexts = [
+        ...(replyToMessage?.content ? [replyToMessage.content] : []),
+        ...batchMessages.map(m => m.content || ''),
+      ]
+      const videoResults = await videoAnalyzer({
+        texts: videoTexts,
+        files: fileInputs,
+        voiceService,
+        signal: controller.signal,
+      })
+      if (runEntry.superseded || controller.signal.aborted) {
+        if (store.messagesById[replyId]) {
+          chat.messageIds = chat.messageIds.filter(mid => mid !== replyId)
+          delete store.messagesById[replyId]
+          persist()
+          notify(chatId)
+        }
+        return
+      }
+      if (Array.isArray(videoResults) && videoResults.length) {
+        effectivePrompt += buildVideosPromptSection(videoResults)
+        for (const vr of videoResults) {
+          if (!Array.isArray(vr?.keyframes)) continue
+          for (const frame of vr.keyframes) {
+            if (imageInputs.length >= 8) break
+            if (frame?.buffer) {
+              imageInputs.push({
+                id: `vframe-${randomUUID().slice(0, 8)}`,
+                mimeType: frame.mimeType || 'image/jpeg',
+                fileName: frame.fileName || 'video-frame.jpg',
+                buffer: frame.buffer,
+              })
+            }
+          }
+        }
+      }
+    } catch (videoErr) {
+      console.warn(`[local-store] video analysis warning: ${videoErr?.message || videoErr}`)
+    }
+
     try {
       let result
       if (role.backendMode === 'cli') {
@@ -884,7 +929,7 @@ export function createLocalChatStore(options = {}) {
           cliCommand: role.cliCommand,
           cliModel: role.cliModel,
           cliArgs: role.cliArgs,
-          prompt,
+          prompt: effectivePrompt,
           images: imageInputs,
           files: fileInputs,
           runsDir,
@@ -897,7 +942,7 @@ export function createLocalChatStore(options = {}) {
           apiBaseUrl: role.apiBaseUrl,
           apiKey: role.apiKey,
           apiModel: role.apiModel,
-          prompt,
+          prompt: effectivePrompt,
           images: imageInputs,
           files: fileInputs,
           signal: controller.signal,

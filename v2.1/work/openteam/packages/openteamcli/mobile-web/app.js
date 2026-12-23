@@ -1238,6 +1238,7 @@
     if (ext === '.doc' || ext === '.docx') return '📘';
     if (ext === '.xls' || ext === '.xlsx' || ext === '.csv' || ext === '.tsv') return '📊';
     if (ext === '.ppt' || ext === '.pptx') return '📙';
+    if (['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v', '.flv'].includes(ext)) return '🎬';
     if (['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.json', '.yaml', '.yml', '.toml', '.html', '.css', '.sql', '.sh', '.ps1', '.java', '.swift', '.go', '.rs', '.c', '.cpp'].includes(ext)) return '💻';
     return '📄';
   }
@@ -1251,6 +1252,7 @@
     if (ext === '.xls' || ext === '.xlsx') return 'Excel';
     if (ext === '.csv' || ext === '.tsv') return '表格';
     if (ext === '.ppt' || ext === '.pptx') return 'PPT';
+    if (['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v', '.flv'].includes(ext) || String(mimeType || '').toLowerCase().startsWith('video/')) return '视频';
     if (['.json', '.jsonl', '.yaml', '.yml', '.toml', '.xml', '.ini', '.env'].includes(ext)) return '配置/数据';
     if (['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.html', '.htm', '.css', '.scss', '.sql', '.sh', '.bash', '.zsh', '.ps1', '.cmd', '.java', '.kt', '.swift', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.rb', '.php', '.vue', '.svelte'].includes(ext)) return '代码';
     if (String(mimeType || '').toLowerCase().startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(ext)) return '图片';

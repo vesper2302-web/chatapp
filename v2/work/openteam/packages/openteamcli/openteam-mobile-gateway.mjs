@@ -13,6 +13,7 @@ import { createVoiceService } from './voice-service.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
 import { buildFilesPromptSection, detectLocalClisAsync, extractReadableFileText, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
+import { analyzeMessageVideos, buildVideosPromptSection, detectVideoTools, extractVideoUrls } from './video-reader.mjs'
 
 const execFileAsync = promisify(execFile)
 const ATTACHMENT_CHUNK_BYTES = 8 * 1024 * 1024
@@ -298,21 +299,25 @@ export async function createMobileGateway(options = {}) {
   let pushSeq = 0
   let buildInfo = loadBuildInfo({ versionFile, repoRoot, startedAt, pushSeq })
   const standalonePolicy = options.standaloneMode ?? false // false | true | 'auto'
+  const voice = createMobileVoice(options.voice)
+  const voiceService = options.voiceService ?? createVoiceService()
+  const videoAnalyzer = options.videoAnalyzer ?? analyzeMessageVideos
   const localStore = createLocalChatStore({
     storePath: options.storePath,
     runsDir: options.runsDir,
     runLocalCli: options.runLocalCli,
     runHttpApi: options.runHttpApi,
+    voiceService,
+    videoAnalyzer,
   })
   let usingStandalone = standalonePolicy === true
   let daemonUnavailableUntil = 0
-  // Pre-warm CLI detection asynchronously at startup so first /v1/status never stalls the event loop
+  // Pre-warm CLI & video tool detection asynchronously at startup so first /v1/status never stalls the event loop
   void detectLocalClisAsync().catch(() => {})
+  void detectVideoTools().catch(() => {})
   const peers = new Set()
   const views = new Map()
   const releasing = new Set()
-  const voice = createMobileVoice(options.voice)
-  const voiceService = options.voiceService ?? createVoiceService()
   await voice.ready
   const roleView = (chatId, role, defaultSite) => {
     const override = localStore.getBackendOverride(role.id)
@@ -699,6 +704,10 @@ export async function createMobileGateway(options = {}) {
       if (method === 'GET' && url.pathname === '/v1/voice/status') {
         return json(response, 200, await voiceService.status())
       }
+      if (method === 'GET' && url.pathname === '/v1/video/status') {
+        const [tools, voiceSt] = await Promise.all([detectVideoTools(), voiceService.status()])
+        return json(response, 200, { ok: true, tools: tools.ready, asr: voiceSt.asr })
+      }
       if (method === 'POST' && url.pathname === '/v1/voice/transcribe') {
         const contentType = String(request.headers['content-type'] || '').toLowerCase()
         let buffer
@@ -859,7 +868,14 @@ export async function createMobileGateway(options = {}) {
             false,
           )
           : ''
-        const combinedContent = fileNote ? `${text}${text.trim() ? '\n\n' : ''}${fileNote}` : text
+        let videoNote = ''
+        if (extractVideoUrls(text).length) {
+          try {
+            const vr = await videoAnalyzer({ texts: [text], voiceService })
+            videoNote = buildVideosPromptSection(vr)
+          } catch {}
+        }
+        const combinedContent = [text, fileNote, videoNote].filter(part => part && part.trim()).join('\n\n')
         const { message } = await monitor.track('post', clientMessageId, undefined, () =>
           command('task.post', { chatId: id, clientMessageId, content: combinedContent, targetRoleIds, replyToMessageId, mode, publishBeforeRelay: true, images }))
         if (voiceRoleIds?.length) voice.request(id, message.id, voiceRoleIds)
