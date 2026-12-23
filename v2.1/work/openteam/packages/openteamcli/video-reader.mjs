@@ -1016,9 +1016,9 @@ export function buildVideosPromptSection(videoResults = []) {
       lines.push(`   - 视觉画面：已附带 ${v.keyframes.length} 张视频关键帧/封面图，可结合画面一起分析。`)
     }
     if (v.warning) {
-      lines.push(`   - 提示：${v.warning}`)
+      lines.push(`   - 提示：${v.warning}（如果你自身具备联网、Skill/工具或原生视频读取能力，可直接查看原链接补充信息）`)
     }
     blocks.push(lines.join('\n'))
   })
-  return `\n\n【系统已自动解析用户提供的视频内容（所有 Agent 均可直接阅读，请基于以下真实内容回答，不要编造未提及的画面或台词）】\n${blocks.join('\n\n')}`
+  return `\n\n【系统已自动预解析用户提供的视频内容（所有 Agent 均可直接阅读；若你自身具备原生视频读取、联网搜索或 Skill/工具能力，也可直接结合原链接或本地视频文件进一步分析，请勿编造未提及的内容）】\n${blocks.join('\n\n')}`
 }
