@@ -25,6 +25,7 @@
     autoSpeak: localStorage.getItem(STORAGE.autoSpeak) === '1',
     speakingMsgId: null,
     stickToBottom: true,
+    anchorUserMsgId: null,
     replyTo: null,
     draftImages: [],
     detected: null,
@@ -255,9 +256,12 @@
     if (thinking.length) {
       $('typingRow').classList.remove('hidden');
       $('typingRow').textContent = `${thinking.map(r => `${r.name} (${modeLabel(r)})`).join('、')} 正在生成回复…`;
-      scrollToBottom(false);
+      if (state.anchorUserMsgId) applyTurnAnchor({ smooth: false });
+      else scrollToBottom(false);
     } else {
       $('typingRow').classList.add('hidden');
+      if (state.anchorUserMsgId) applyTurnAnchor({ smooth: false });
+      else updateJumpBottomBtn();
     }
   }
 
@@ -368,93 +372,194 @@
   }
 
   let scrollRaf = 0;
+  let programmaticScrollUntil = 0;
+  const renderedRowHtml = new WeakMap();
+  const attBlobUrlCache = new Map();
+
+  function cssEscape(value) {
+    return typeof CSS !== 'undefined' && CSS.escape
+      ? CSS.escape(String(value))
+      : String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  function getRealContentBottom(tl) {
+    if (!tl) return 0;
+    const typing = $('typingRow');
+    const list = $('messageList');
+    const target = (typing && !typing.classList.contains('hidden')) ? typing : list;
+    if (!target) return 0;
+    const tlRect = tl.getBoundingClientRect();
+    return target.getBoundingClientRect().bottom - tlRect.top + tl.scrollTop;
+  }
+
+  function resetTurnSpacer() {
+    const anchor = $('timelineAnchor');
+    if (anchor && anchor.style.height !== '16px') {
+      anchor.style.height = '16px';
+    }
+  }
+
   function isNearBottom(tl) {
     if (!tl) return true;
-    return tl.scrollHeight - tl.scrollTop - tl.clientHeight <= 72;
+    const realBottom = getRealContentBottom(tl);
+    return (realBottom - tl.scrollTop - tl.clientHeight) <= 56;
   }
 
   function updateJumpBottomBtn() {
     const btn = $('btnJumpBottom');
     const tl = $('timeline');
     if (!btn || !tl) return;
-    const hasOverflow = tl.scrollHeight - tl.clientHeight > 80;
-    btn.classList.toggle('hidden', !hasOverflow || state.stickToBottom);
+    const realBottom = getRealContentBottom(tl);
+    const hiddenBelow = realBottom - tl.scrollTop - tl.clientHeight;
+    const hasOverflow = realBottom > tl.clientHeight + 60;
+    btn.classList.toggle('hidden', !hasOverflow || hiddenBelow <= 44);
   }
 
-  function scrollToBottom(force = false) {
+  function scrollToBottom(force = false, smooth = false) {
     const tl = $('timeline');
     if (!tl) return;
-    if (force) state.stickToBottom = true;
+    if (force) {
+      state.anchorUserMsgId = null;
+      resetTurnSpacer();
+      state.stickToBottom = true;
+    }
     if (!state.stickToBottom && !force) {
       updateJumpBottomBtn();
       return;
-    }
-    const snap = () => {
-      tl.scrollTop = tl.scrollHeight;
-      updateJumpBottomBtn();
-    };
-    snap();
-    if (scrollRaf) cancelAnimationFrame(scrollRaf);
-    scrollRaf = requestAnimationFrame(() => {
-      snap();
-      scrollRaf = requestAnimationFrame(() => {
-        snap();
-        scrollRaf = 0;
-      });
-    });
-  }
-
-  function scrollToReplyAnchor(replyMsg) {
-    const tl = $('timeline');
-    const list = $('messageList');
-    if (!tl || !list || !replyMsg) return false;
-    const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape : (s => String(s).replace(/["\\]/g, '\\$&'));
-    const replyRow = list.querySelector(`[data-msg-id="${esc(replyMsg.id)}"]`);
-    if (!replyRow) return false;
-    const sourceId = replyMsg.sourceMessageId || (Array.isArray(replyMsg.sourceMessageIds) ? replyMsg.sourceMessageIds[0] : null);
-    const userRow = sourceId ? list.querySelector(`[data-msg-id="${esc(sourceId)}"]`) : null;
-    const tlRect = tl.getBoundingClientRect();
-    const padTop = parseFloat(getComputedStyle(tl).paddingTop) || 14;
-    const viewH = Math.max(120, tl.clientHeight - padTop);
-    const replyTop = replyRow.getBoundingClientRect().top - tlRect.top + tl.scrollTop;
-    const userTop = userRow ? (userRow.getBoundingClientRect().top - tlRect.top + tl.scrollTop) : null;
-    let targetTop = replyTop - padTop;
-    if (userTop !== null && (replyTop - userTop) <= viewH * 0.65) {
-      targetTop = userTop - padTop;
-    }
-    targetTop = Math.max(0, Math.round(targetTop));
-    const maxScroll = Math.max(0, tl.scrollHeight - tl.clientHeight);
-    if (maxScroll <= targetTop + 24) {
-      return false;
     }
     if (scrollRaf) {
       cancelAnimationFrame(scrollRaf);
       scrollRaf = 0;
     }
-    state.stickToBottom = false;
-    const pin = () => {
-      tl.scrollTop = targetTop;
+    programmaticScrollUntil = Date.now() + (smooth ? 420 : 140);
+    if (smooth && typeof tl.scrollTo === 'function') {
+      tl.scrollTo({ top: tl.scrollHeight, behavior: 'smooth' });
+      updateJumpBottomBtn();
+      return;
+    }
+    const snap = () => {
+      if (!state.stickToBottom && !force) return;
+      programmaticScrollUntil = Date.now() + 140;
+      tl.scrollTop = tl.scrollHeight;
       updateJumpBottomBtn();
     };
-    pin();
+    snap();
     scrollRaf = requestAnimationFrame(() => {
-      pin();
+      snap();
       scrollRaf = 0;
+    });
+  }
+
+  function applyTurnAnchor({ smooth = false } = {}) {
+    const tl = $('timeline');
+    const list = $('messageList');
+    const anchorEl = $('timelineAnchor');
+    if (!tl || !list || !state.anchorUserMsgId) return false;
+    const userRow = list.querySelector(`[data-msg-id="${cssEscape(state.anchorUserMsgId)}"]`);
+    if (!userRow) {
+      state.anchorUserMsgId = null;
+      resetTurnSpacer();
+      return false;
+    }
+    const tlRect = tl.getBoundingClientRect();
+    const padTop = parseFloat(getComputedStyle(tl).paddingTop) || 18;
+    const userTop = userRow.getBoundingClientRect().top - tlRect.top + tl.scrollTop;
+    const realBottom = getRealContentBottom(tl);
+    const targetTop = Math.max(0, Math.round(userTop - padTop));
+
+    if (anchorEl) {
+      if (targetTop <= 2) {
+        anchorEl.style.height = '16px';
+      } else {
+        const contentFromUser = Math.max(0, realBottom - userTop);
+        const needed = Math.max(16, Math.ceil(tl.clientHeight - padTop - contentFromUser));
+        anchorEl.style.height = `${needed}px`;
+      }
+    }
+
+    if (scrollRaf) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+    }
+    state.stickToBottom = false;
+    programmaticScrollUntil = Date.now() + (smooth ? 460 : 160);
+
+    if (smooth && typeof tl.scrollTo === 'function') {
+      tl.scrollTo({ top: targetTop, behavior: 'smooth' });
+      updateJumpBottomBtn();
+      return true;
+    }
+    tl.scrollTop = targetTop;
+    updateJumpBottomBtn();
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      if (!state.anchorUserMsgId) return;
+      const freshRow = list.querySelector(`[data-msg-id="${cssEscape(state.anchorUserMsgId)}"]`);
+      if (!freshRow) return;
+      const freshTop = Math.max(0, Math.round(freshRow.getBoundingClientRect().top - tl.getBoundingClientRect().top + tl.scrollTop - padTop));
+      if (Math.abs(tl.scrollTop - freshTop) > 2) {
+        programmaticScrollUntil = Date.now() + 140;
+        tl.scrollTop = freshTop;
+      }
+      updateJumpBottomBtn();
     });
     return true;
   }
 
-  function renderMessages(scrollBottom = false, newAssistantReply = null) {
+  function hydrateRowImages(row) {
+    if (!row) return;
+    row.querySelectorAll('img[data-att]').forEach(async img => {
+      const attId = img.dataset.att;
+      if (!attId) return;
+      const cachedUrl = attBlobUrlCache.get(attId);
+      if (cachedUrl) {
+        if (img.src !== cachedUrl) img.src = cachedUrl;
+        return;
+      }
+      if (img.dataset.loading === '1') return;
+      img.dataset.loading = '1';
+      try {
+        const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/attachments/${encodeURIComponent(attId)}`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        attBlobUrlCache.set(attId, url);
+        img.onload = () => {
+          if (state.anchorUserMsgId) applyTurnAnchor({ smooth: false });
+          else if (state.stickToBottom) scrollToBottom(false);
+          else updateJumpBottomBtn();
+        };
+        img.src = url;
+      } catch {
+        delete img.dataset.loading;
+      }
+    });
+  }
+
+  function renderMessages(scrollBottom = false, opts = null) {
     const empty = $('emptyState');
     const list = $('messageList');
     const tl = $('timeline');
+    const scrollMode = opts?.scrollMode || (scrollBottom ? 'bottom' : 'keep');
+    const replyMsg = opts?.replyMsg || null;
     const wasAtBottom = state.stickToBottom || isNearBottom(tl);
-    const shouldStick = scrollBottom || wasAtBottom;
     const visibleMessages = state.messages.filter(m =>
       !(m && m.type === 'assistant' && (m.status === 'pending' || m.status === 'streaming'))
     );
     empty.classList.toggle('hidden', visibleMessages.length > 0);
-    list.innerHTML = visibleMessages.map(m => {
+
+    // Keyed in-place DOM reconciliation: never wipe existing rows or reload earlier images
+    const existingById = new Map();
+    for (const child of Array.from(list.children)) {
+      const id = child.dataset?.msgId;
+      if (id) existingById.set(id, child);
+      else child.remove();
+    }
+
+    const tpl = document.createElement('template');
+    visibleMessages.forEach((m, index) => {
       const isUser = m.type === 'user';
       const role = state.roles.find(r => r.id === m.roleId);
       const kind = isUser ? 'user' : siteKind(role?.site || m.roleName);
@@ -464,7 +569,7 @@
         ? `<div class="msg-images">${m.attachments.map(a => `<img data-att="${escapeHtml(a.id)}" alt="${escapeHtml(a.fileName || 'image')}" />`).join('')}</div>`
         : '';
       const isSpeaking = state.speakingMsgId === m.id;
-      return `
+      const html = `
         <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''}" data-msg-id="${escapeHtml(m.id)}">
           ${isUser ? '' : `<img class="msg-avatar" src="${avatarFor(role || m.roleName)}" alt="" />`}
           <div class="msg-body">
@@ -473,9 +578,9 @@
               ${providerBadge}
               <span>${time}</span>
             </div>
-            <div class="bubble">${renderMarkdown(m.content || (m.status === 'streaming' ? '…' : ''))}${attachmentsHtml}</div>
+            <div class="bubble">${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
             <div class="msg-actions">
-              ${!isUser && m.content && m.status !== 'streaming' ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
+              ${!isUser && m.content ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
               <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
               <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
               ${!isUser && m.status === 'error' ? `<button type="button" class="msg-action-btn" data-retry="${escapeHtml(m.id)}">重试</button>` : ''}
@@ -483,36 +588,74 @@
             </div>
           </div>
         </div>
-      `;
-    }).join('');
+      `.trim();
 
-    // Hydrate authenticated attachment thumbnails
-    list.querySelectorAll('img[data-att]').forEach(async img => {
-      const attId = img.dataset.att;
-      try {
-        const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/attachments/${encodeURIComponent(attId)}`, {
-          headers: { Authorization: `Bearer ${state.token}` },
-        });
-        if (!res.ok) return;
-        const blob = await res.blob();
-        img.onload = () => { if (state.stickToBottom) scrollToBottom(false); };
-        img.src = URL.createObjectURL(blob);
-      } catch {}
+      let row = existingById.get(m.id);
+      existingById.delete(m.id);
+      if (!row || renderedRowHtml.get(row) !== html) {
+        tpl.innerHTML = html;
+        const nextRow = tpl.content.firstElementChild;
+        if (row) row.replaceWith(nextRow);
+        row = nextRow;
+        renderedRowHtml.set(row, html);
+        hydrateRowImages(row);
+      }
+      const anchorNode = list.children[index] || null;
+      if (anchorNode !== row) list.insertBefore(row, anchorNode);
     });
 
-    if (newAssistantReply && !scrollBottom) {
-      if (wasAtBottom) {
-        if (!scrollToReplyAnchor(newAssistantReply)) {
+    for (const stale of existingById.values()) stale.remove();
+
+    if (scrollMode === 'bottom') {
+      scrollToBottom(true);
+    } else if (scrollMode === 'anchor-smooth') {
+      if (!applyTurnAnchor({ smooth: true })) {
+        scrollToBottom(true);
+      }
+    } else if (scrollMode === 'reply' && replyMsg) {
+      if (state.anchorUserMsgId) {
+        applyTurnAnchor({ smooth: false });
+      } else if (wasAtBottom) {
+        const sourceId = replyMsg.sourceMessageId || (Array.isArray(replyMsg.sourceMessageIds) ? replyMsg.sourceMessageIds[0] : null);
+        if (sourceId) {
+          state.anchorUserMsgId = sourceId;
+          applyTurnAnchor({ smooth: false });
+        } else {
           scrollToBottom(false);
         }
       } else {
         updateJumpBottomBtn();
       }
-    } else if (shouldStick) {
-      scrollToBottom(scrollBottom);
+    } else if (state.anchorUserMsgId) {
+      applyTurnAnchor({ smooth: false });
+    } else if (wasAtBottom) {
+      scrollToBottom(false);
     } else {
       updateJumpBottomBtn();
     }
+  }
+
+  function shouldKeepExistingTurnAnchor(newUserMsg) {
+    if (!state.anchorUserMsgId || !newUserMsg) return false;
+    const tl = $('timeline');
+    const list = $('messageList');
+    if (!tl || !list) return false;
+    const anchorRow = list.querySelector(`[data-msg-id="${cssEscape(state.anchorUserMsgId)}"]`);
+    if (!anchorRow) return false;
+    const anchorIdx = state.messages.findIndex(m => m.id === state.anchorUserMsgId);
+    const newIdx = state.messages.findIndex(m => m.id === newUserMsg.id);
+    if (anchorIdx < 0 || newIdx <= anchorIdx) return false;
+    // Keep the earlier user message as the turn anchor only if no visible assistant reply has arrived in between
+    // and the turn still fits cleanly in the upper 55% of the viewport.
+    for (let i = anchorIdx + 1; i < newIdx; i++) {
+      const mid = state.messages[i];
+      if (mid && mid.type === 'assistant' && mid.status !== 'pending' && mid.status !== 'streaming') {
+        return false;
+      }
+    }
+    const anchorRect = anchorRow.getBoundingClientRect();
+    const listBottom = list.getBoundingClientRect().bottom;
+    return (listBottom - anchorRect.top) <= tl.clientHeight * 0.55;
   }
 
   function upsertMessage(msg) {
@@ -523,9 +666,24 @@
     else state.messages.push(msg);
     state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
     const nowVisible = !(msg.type === 'assistant' && (msg.status === 'pending' || msg.status === 'streaming'));
+
+    // Skip DOM churn completely for hidden pending/streaming placeholders
+    if (!nowVisible && !prevVisible) return;
+
+    const isNewUserMsg = msg.type === 'user' && !prev;
     const isNewAssistantReply = msg.type === 'assistant' && nowVisible && !prevVisible;
-    const forceScroll = msg.type === 'user';
-    renderMessages(forceScroll, isNewAssistantReply ? msg : null);
+
+    if (isNewUserMsg) {
+      if (!shouldKeepExistingTurnAnchor(msg)) {
+        state.anchorUserMsgId = msg.id;
+      }
+      renderMessages(false, { scrollMode: 'anchor-smooth' });
+    } else if (isNewAssistantReply) {
+      renderMessages(false, { scrollMode: 'reply', replyMsg: msg });
+    } else {
+      renderMessages(false);
+    }
+
     const merged = idx >= 0 ? state.messages[idx] : msg;
     if (state.autoSpeak && merged.type === 'assistant' && merged.status === 'received' && merged.content &&
         (!prev || prev.status !== 'received')) {
@@ -898,6 +1056,8 @@
     renderRoleCards();
     const history = await api(`/v1/chats/${encodeURIComponent(chatId)}/messages?afterSeq=0&limit=200`);
     state.messages = history.messages || [];
+    state.anchorUserMsgId = null;
+    resetTurnSpacer();
     state.stickToBottom = true;
     renderMessages(true);
     connectWs();
@@ -910,7 +1070,6 @@
     const targetRoleIds = getActiveTargetIds();
     if (!targetRoleIds.length) { showToast('当前群聊没有可用角色'); return; }
 
-    state.stickToBottom = true;
     input.value = '';
     input.style.height = 'auto';
     updateSendEnabled();
@@ -920,10 +1079,9 @@
     const replyToMessageId = state.replyTo?.id;
     state.replyTo = null;
     $('replyBar').classList.add('hidden');
-    scrollToBottom(true);
 
     try {
-      await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages`, {
+      const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages`, {
         method: 'POST',
         body: JSON.stringify({
           clientMessageId: `desk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -934,6 +1092,7 @@
           ...(images.length ? { images } : {}),
         }),
       });
+      if (res?.message) upsertMessage(res.message);
     } catch (err) {
       showToast(`发送失败：${err.message}`, 3200);
     }
@@ -1047,6 +1206,8 @@
     if (!state.chatId || !confirm('确定清空当前群聊记录？')) return;
     await api(`/v1/chats/${encodeURIComponent(state.chatId)}/clear`, { method: 'POST', body: '{}' });
     state.messages = [];
+    state.anchorUserMsgId = null;
+    resetTurnSpacer();
     renderMessages();
     showToast('已清空记录');
   });
@@ -1109,15 +1270,33 @@
     if (files.length) addImageFiles(files);
   });
   $('btnSend').addEventListener('click', () => void sendMessage());
+  const releaseTurnAnchorOnUserScroll = () => {
+    if (state.anchorUserMsgId) {
+      state.anchorUserMsgId = null;
+    }
+    if (scrollRaf) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+    }
+  };
+  $('timeline')?.addEventListener('wheel', releaseTurnAnchorOnUserScroll, { passive: true });
+  $('timeline')?.addEventListener('touchstart', releaseTurnAnchorOnUserScroll, { passive: true });
+  $('timeline')?.addEventListener('pointerdown', e => {
+    if (e.target === $('timeline')) releaseTurnAnchorOnUserScroll();
+  }, { passive: true });
   $('timeline')?.addEventListener('scroll', () => {
     const tl = $('timeline');
-    state.stickToBottom = isNearBottom(tl);
+    if (Date.now() > programmaticScrollUntil) {
+      state.stickToBottom = !state.anchorUserMsgId && isNearBottom(tl);
+    }
     updateJumpBottomBtn();
   }, { passive: true });
-  $('btnJumpBottom')?.addEventListener('click', () => scrollToBottom(true));
+  $('btnJumpBottom')?.addEventListener('click', () => scrollToBottom(true, true));
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
-      if (state.stickToBottom) scrollToBottom(false);
+      if (state.anchorUserMsgId) applyTurnAnchor({ smooth: false });
+      else if (state.stickToBottom) scrollToBottom(false);
+      else updateJumpBottomBtn();
     });
     for (const node of [$('messageList'), $('typingRow'), document.querySelector('.composer'), $('timeline')]) {
       if (node) ro.observe(node);
