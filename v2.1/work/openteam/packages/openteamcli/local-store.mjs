@@ -554,22 +554,38 @@ export function createLocalChatStore(options = {}) {
     return role
   }
 
-  function saveUploadedImages(images = []) {
-    if (!images?.length) return []
-    return images.map(img => {
+  function saveUploadedAttachments(images = [], files = []) {
+    const out = []
+    for (const img of (images || [])) {
       const id = `att-${randomUUID().slice(0, 12)}`
       const buffer = Buffer.from(img.dataBase64, 'base64')
       const fileName = img.name || `${id}.png`
-      memoryAttachments.set(id, { mimeType: img.mimeType, fileName, buffer })
+      memoryAttachments.set(id, { type: 'image', mimeType: img.mimeType, fileName, size: buffer.length, buffer })
       if (attachmentsDir) {
         try {
           mkdirSync(attachmentsDir, { recursive: true })
           writeFileSync(join(attachmentsDir, `${id}.bin`), buffer)
-          writeFileSync(join(attachmentsDir, `${id}.json`), JSON.stringify({ mimeType: img.mimeType, fileName }), 'utf8')
+          writeFileSync(join(attachmentsDir, `${id}.json`), JSON.stringify({ type: 'image', mimeType: img.mimeType, fileName, size: buffer.length }), 'utf8')
         } catch {}
       }
-      return { id, type: 'image', status: 'ready', mimeType: img.mimeType, fileName }
-    })
+      out.push({ id, type: 'image', status: 'ready', mimeType: img.mimeType, fileName, size: buffer.length })
+    }
+    for (const file of (files || [])) {
+      const id = `att-${randomUUID().slice(0, 12)}`
+      const buffer = Buffer.from(file.dataBase64 || '', 'base64')
+      const fileName = file.name || `${id}.bin`
+      const mimeType = file.mimeType || 'application/octet-stream'
+      memoryAttachments.set(id, { type: 'file', mimeType, fileName, size: buffer.length, buffer })
+      if (attachmentsDir) {
+        try {
+          mkdirSync(attachmentsDir, { recursive: true })
+          writeFileSync(join(attachmentsDir, `${id}.bin`), buffer)
+          writeFileSync(join(attachmentsDir, `${id}.json`), JSON.stringify({ type: 'file', mimeType, fileName, size: buffer.length }), 'utf8')
+        } catch {}
+      }
+      out.push({ id, type: 'file', status: 'ready', mimeType, fileName, size: buffer.length })
+    }
+    return out
   }
 
   function getAttachment(attachmentId) {
@@ -587,7 +603,7 @@ export function createLocalChatStore(options = {}) {
     return null
   }
 
-  function postMessage({ chatId, clientMessageId, text, targetRoleIds, replyToMessageId, mode = 'sequential', images }) {
+  function postMessage({ chatId, clientMessageId, text, targetRoleIds, replyToMessageId, mode = 'sequential', images, files }) {
     const chat = store.chatsById[chatId]
     if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
 
@@ -601,7 +617,7 @@ export function createLocalChatStore(options = {}) {
       return { message: existing, reused: true }
     }
 
-    const attachments = saveUploadedImages(images)
+    const attachments = saveUploadedAttachments(images, files)
     const now = Date.now()
     const deliveryStatus = {}
     for (const rid of targetRoleIds) deliveryStatus[rid] = 'pending'
@@ -830,24 +846,35 @@ export function createLocalChatStore(options = {}) {
     }
 
     const imageInputs = []
-    const seenImageIds = new Set()
-    const collectImages = (msg) => {
+    const fileInputs = []
+    const seenAttIds = new Set()
+    const collectAttachments = (msg) => {
       if (!msg?.attachments?.length) return
       for (const att of msg.attachments) {
-        if (att.type !== 'image' || !att.id || seenImageIds.has(att.id)) continue
+        if (!att?.id || seenAttIds.has(att.id)) continue
         const loaded = getAttachment(att.id)
         if (!loaded?.buffer) continue
-        seenImageIds.add(att.id)
-        imageInputs.push({
-          id: att.id,
-          mimeType: loaded.mimeType || att.mimeType || 'image/png',
-          fileName: loaded.fileName || att.fileName || `${att.id}.png`,
-          buffer: loaded.buffer,
-        })
+        seenAttIds.add(att.id)
+        if (att.type === 'image') {
+          imageInputs.push({
+            id: att.id,
+            mimeType: loaded.mimeType || att.mimeType || 'image/png',
+            fileName: loaded.fileName || att.fileName || `${att.id}.png`,
+            buffer: loaded.buffer,
+          })
+        } else {
+          fileInputs.push({
+            id: att.id,
+            mimeType: loaded.mimeType || att.mimeType || 'application/octet-stream',
+            fileName: loaded.fileName || att.fileName || `${att.id}.bin`,
+            size: loaded.buffer.length,
+            buffer: loaded.buffer,
+          })
+        }
       }
     }
-    if (replyToMessage) collectImages(replyToMessage)
-    for (const um of batchMessages) collectImages(um)
+    if (replyToMessage) collectAttachments(replyToMessage)
+    for (const um of batchMessages) collectAttachments(um)
 
     try {
       let result
@@ -859,6 +886,7 @@ export function createLocalChatStore(options = {}) {
           cliArgs: role.cliArgs,
           prompt,
           images: imageInputs,
+          files: fileInputs,
           runsDir,
           signal: controller.signal,
           onChunk,
@@ -871,6 +899,7 @@ export function createLocalChatStore(options = {}) {
           apiModel: role.apiModel,
           prompt,
           images: imageInputs,
+          files: fileInputs,
           signal: controller.signal,
           onChunk,
         })

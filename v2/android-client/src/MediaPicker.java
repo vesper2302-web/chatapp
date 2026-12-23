@@ -18,6 +18,7 @@ final class MediaPicker {
     private ValueCallback<Uri[]> upload;
     private Uri cameraOutput;
     private byte[] pendingSave;
+    private boolean imagesOnly = true;
 
     MediaPicker(Activity activity) {
         owner = activity;
@@ -45,7 +46,18 @@ final class MediaPicker {
                 shot.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 owner.startActivityForResult(shot, CAMERA);
             } else {
-                Intent files = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*");
+                String[] acceptTypes = params.getAcceptTypes();
+                boolean wantsImagesOnly = acceptTypes != null && acceptTypes.length > 0;
+                if (wantsImagesOnly) {
+                    for (String t : acceptTypes) {
+                        if (t == null || t.isEmpty() || "*/*".equals(t) || !t.startsWith("image/")) {
+                            wantsImagesOnly = false;
+                            break;
+                        }
+                    }
+                }
+                imagesOnly = wantsImagesOnly;
+                Intent files = new Intent(Intent.ACTION_GET_CONTENT).setType(wantsImagesOnly ? "image/*" : "*/*");
                 files.addCategory(Intent.CATEGORY_OPENABLE);
                 files.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 owner.startActivityForResult(files, FILES);
@@ -69,6 +81,10 @@ final class MediaPicker {
     private void accept(ArrayList<Uri> list, Uri uri) {
         if (uri == null || !"content".equals(uri.getScheme())) return;
         try {
+            if (!imagesOnly) {
+                list.add(uri);
+                return;
+            }
             String mime = resolver.getType(uri);
             if (mime != null && mime.matches("image/(jpeg|png|webp|gif)")) list.add(uri);
         } catch (RuntimeException ignored) {}
@@ -102,7 +118,7 @@ final class MediaPicker {
             if (clip == null) accept(items, data.getData());
             else for (int i = 0; i < clip.getItemCount(); i++) accept(items, clip.getItemAt(i).getUri());
         }
-        if (items.isEmpty()) toast("请选择 JPG、PNG、WebP 或 GIF 图片");
+        if (items.isEmpty()) toast(imagesOnly ? "请选择 JPG、PNG、WebP 或 GIF 图片" : "未能读取所选文件");
         ValueCallback<Uri[]> callback = upload;
         upload = null;
         callback.onReceiveValue(items.isEmpty() ? null : items.toArray(new Uri[0]));

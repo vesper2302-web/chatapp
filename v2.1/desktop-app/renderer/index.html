@@ -72,7 +72,7 @@
     @keyframes xyDeskSplashTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
     @keyframes xyDeskSplashBreath{0%,100%{transform:scale(.94);opacity:.72}50%{transform:scale(1.08);opacity:1}}
   </style>
-  <link rel="stylesheet" href="/desktop/styles.css?v=20261222splash1" />
+  <link rel="stylesheet" href="/desktop/styles.css?v=20261223files1" />
 </head>
 <body>
   <div id="xingyuSplash" aria-hidden="true">
@@ -259,8 +259,8 @@
           </button>
         </div>
         <div class="composer-input-row">
-          <button id="btnAttach" class="icon-btn" type="button" title="上传图片">🖼</button>
-          <input id="fileInput" type="file" accept="image/*" multiple hidden />
+          <button id="btnAttach" class="icon-btn" type="button" title="上传文件或图片（支持 .md / 文档 / 代码 / PDF / 图片）">📎</button>
+          <input id="fileInput" type="file" multiple hidden />
           <button id="btnVoiceInput" class="icon-btn voice-btn" type="button" title="语音输入（Alt+V）" aria-label="语音输入">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9.25" y="3" width="5.5" height="10.5" rx="2.75"/>
@@ -269,7 +269,7 @@
               <path d="M9.5 20.5h5"/>
             </svg>
           </button>
-          <textarea id="msgInput" rows="1" placeholder="说点什么…（支持语音输入、粘贴截图）"></textarea>
+          <textarea id="msgInput" rows="1" placeholder="说点什么…（支持上传/拖入 .md 等各类文件、粘贴截图、语音输入）"></textarea>
           <button id="btnSend" class="send-btn" type="button" disabled>发送</button>
         </div>
       </footer>
@@ -377,6 +377,6 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/desktop/app.js?v=20261223anchor2"></script>
+  <script src="/desktop/app.js?v=20261223files1"></script>
 </body>
 </html>

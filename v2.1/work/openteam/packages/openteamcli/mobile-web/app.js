@@ -25,6 +25,7 @@
     recoveryActions: new Map(),
     attachmentUrls: new Map(),
     imageDraft: [],
+    fileDraft: [],
     preparingImages: false,
     timelineRevision: 0,
     lastSeq: 0,
@@ -98,6 +99,7 @@
     photoMenu: $('photoMenu'),
     imageInput: $('imageInput'),
     cameraInput: $('cameraInput'),
+    fileInput: $('fileInput'),
     draftImages: $('draftImages'),
     newChatDialog: $('newChatDialog'),
     clearChoices: $('clearChoices'),
@@ -1229,16 +1231,51 @@
     return Boolean(image && image.source === 'local-sticker');
   }
 
+  function fileIconFor(name = '') {
+    const ext = String(name || '').toLowerCase().match(/\.[^.]+$/)?.[0] || '';
+    if (ext === '.md' || ext === '.markdown' || ext === '.txt') return '📝';
+    if (ext === '.pdf') return '📕';
+    if (ext === '.doc' || ext === '.docx') return '📘';
+    if (ext === '.xls' || ext === '.xlsx' || ext === '.csv' || ext === '.tsv') return '📊';
+    if (ext === '.ppt' || ext === '.pptx') return '📙';
+    if (['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.json', '.yaml', '.yml', '.toml', '.html', '.css', '.sql', '.sh', '.ps1', '.java', '.swift', '.go', '.rs', '.c', '.cpp'].includes(ext)) return '💻';
+    return '📄';
+  }
+
+  function formatFileSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '文件';
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${n} B`;
+  }
+
   function renderAttachments(attachments) {
     if (!attachments?.length) return '';
-    return `<div class="message-images">${attachments.map((image) => {
-      if (image.status === 'error') return '<span class="image-message">这张图片没能传过来</span>';
-      const isSticker = isLocalStickerAttachment(image);
-      const alt = escapeHtml(image.alt || image.fileName || (isSticker ? '表情包' : '聊天图片'));
-      return `<button type="button" class="message-image${isSticker ? ' is-sticker' : ''}" data-attachment-id="${escapeHtml(image.id)}" aria-label="${isSticker ? alt : '查看图片'}">
-        <span class="image-message">${isSticker ? '…' : '正在获取图片…'}</span><img alt="${alt}" decoding="async" hidden />
-      </button>`;
-    }).join('')}</div>`;
+    const images = attachments.filter(a => a && a.type !== 'file');
+    const files = attachments.filter(a => a && a.type === 'file');
+    const imgHtml = images.length
+      ? `<div class="message-images">${images.map((image) => {
+          if (image.status === 'error') return '<span class="image-message">这张图片没能传过来</span>';
+          const isSticker = isLocalStickerAttachment(image);
+          const alt = escapeHtml(image.alt || image.fileName || (isSticker ? '表情包' : '聊天图片'));
+          return `<button type="button" class="message-image${isSticker ? ' is-sticker' : ''}" data-attachment-id="${escapeHtml(image.id)}" aria-label="${isSticker ? alt : '查看图片'}">
+            <span class="image-message">${isSticker ? '…' : '正在获取图片…'}</span><img alt="${alt}" decoding="async" hidden />
+          </button>`;
+        }).join('')}</div>`
+      : '';
+    const fileHtml = files.length
+      ? `<div class="message-files">${files.map((file) => `
+          <button type="button" class="message-file" data-download-file="${escapeHtml(file.id)}" data-file-name="${escapeHtml(file.fileName || 'file')}" aria-label="下载文件 ${escapeHtml(file.fileName || '文件')}">
+            <span aria-hidden="true">${fileIconFor(file.fileName)}</span>
+            <span class="message-file-meta">
+              <span class="message-file-name">${escapeHtml(file.fileName || '未命名文件')}</span>
+              <span class="message-file-size">${escapeHtml(formatFileSize(file.size))}</span>
+            </span>
+          </button>
+        `).join('')}</div>`
+      : '';
+    return imgHtml + fileHtml;
   }
 
   function loadAttachment(attachmentId) {
@@ -1842,9 +1879,9 @@
   function saveDraft() {
     if (!state.chatId) return;
     const text = el.msgInput.value;
-    roomDrafts.set(draftKey(), { text, images: state.imageDraft, retry: state.retry });
+    roomDrafts.set(draftKey(), { text, images: state.imageDraft, files: state.fileDraft, retry: state.retry });
     try {
-      if (text) sessionStorage.setItem(draftKey(), JSON.stringify({ text, retry: state.imageDraft.length ? null : state.retry }));
+      if (text) sessionStorage.setItem(draftKey(), JSON.stringify({ text, retry: (state.imageDraft.length || state.fileDraft.length) ? null : state.retry }));
       else sessionStorage.removeItem(draftKey());
     } catch { /* Keep the in-memory copy when storage is unavailable. */ }
   }
@@ -1855,6 +1892,7 @@
     el.msgInput.value = saved?.text || '';
     state.retry = saved?.retry;
     state.imageDraft = saved?.images || [];
+    state.fileDraft = saved?.files || [];
     renderDraftImages();
     autoResizeInput();
   }
@@ -2130,13 +2168,50 @@
     renderDraftImages();
   }
 
+  function removeDraftFiles(files = state.fileDraft) {
+    const removed = new Set(files);
+    state.fileDraft = state.fileDraft.filter(f => !removed.has(f));
+    renderDraftImages();
+  }
+
   function renderDraftImages() {
-    el.draftImages.classList.toggle('hidden', !state.imageDraft.length);
-    el.draftImages.innerHTML = state.imageDraft.map((image, index) => `<div class="draft-image">
+    const hasAny = state.imageDraft.length > 0 || state.fileDraft.length > 0;
+    el.draftImages.classList.toggle('hidden', !hasAny);
+    const imgHtml = state.imageDraft.map((image, index) => `<div class="draft-image">
       <img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.file.name)}" />
       <button class="mini-close" type="button" data-remove-image="${index}" aria-label="移除第 ${index + 1} 张图片">×</button>
     </div>`).join('');
+    const fileHtml = state.fileDraft.map((entry, index) => `<div class="draft-file-chip" title="${escapeHtml(entry.file.name)}">
+      <span aria-hidden="true">${fileIconFor(entry.file.name)}</span>
+      <span class="draft-file-name">${escapeHtml(entry.file.name)}</span>
+      <span class="draft-file-size">${escapeHtml(formatFileSize(entry.file.size))}</span>
+      <button class="mini-close" type="button" data-remove-file="${index}" aria-label="移除文件 ${escapeHtml(entry.file.name)}">×</button>
+    </div>`).join('');
+    el.draftImages.innerHTML = imgHtml + fileHtml;
     updateSendButton();
+  }
+
+  async function addDraftFiles(files) {
+    if (state.switching || state.preparingImages || state.sending || !files.length) return;
+    if (!state.chatId) return;
+    const imgQueue = [];
+    for (const file of files) {
+      if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes((file.type || '').toLowerCase())) {
+        imgQueue.push(file);
+        continue;
+      }
+      if (state.fileDraft.length >= 6) {
+        showToast('一次最多发送 6 个文件');
+        break;
+      }
+      if (file.size > MAX_DRAFT_IMAGE_BYTES) {
+        showToast(`文件「${file.name}」超过 10 MB 上限`);
+        continue;
+      }
+      state.fileDraft.push({ file, id: uuid() });
+    }
+    renderDraftImages();
+    if (imgQueue.length) await addDraftImages(imgQueue);
   }
 
   async function addDraftImages(files) {
@@ -2171,7 +2246,11 @@
   function readImagePayload(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve({ name: file.name, mimeType: file.type, dataBase64: reader.result.split(',', 2)[1] });
+      reader.onload = () => resolve({
+        name: file.name || 'file',
+        mimeType: file.type || 'application/octet-stream',
+        dataBase64: String(reader.result || '').split(',', 2)[1] || '',
+      });
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(file);
     });
@@ -2205,8 +2284,10 @@
     const { chatId, timelineRevision } = state;
     const text = el.msgInput.value.trim();
     const draft = [...state.imageDraft];
-    const files = draft.map(image => image.file);
-    if (!text && !files.length) return;
+    const fileDraft = [...state.fileDraft];
+    const imageFiles = draft.map(image => image.file);
+    const generalFiles = fileDraft.map(entry => entry.file);
+    if (!text && !imageFiles.length && !generalFiles.length) return;
 
     const targetRoleIds = getSelectedTargetRoleIds();
     if (!targetRoleIds.length) {
@@ -2228,7 +2309,7 @@
       payload.voiceRoleIds = voiceTargets().filter(role => state.nextVoice === 'all' || role.id === state.nextVoice).map(role => role.id);
     }
 
-    const signature = JSON.stringify([chatId, payload, draft.map(image => image.url)]);
+    const signature = JSON.stringify([chatId, payload, draft.map(image => image.url), fileDraft.map(f => f.id)]);
     const clientMessageId = state.retry?.signature === signature ? state.retry.id : uuid();
     payload.clientMessageId = clientMessageId;
     state.retry = { signature, id: clientMessageId };
@@ -2238,15 +2319,17 @@
     autoResizeInput();
 
     try {
-      const images = files.length ? await Promise.all(files.map(readImagePayload)) : undefined;
+      const images = imageFiles.length ? await Promise.all(imageFiles.map(readImagePayload)) : undefined;
+      const files = generalFiles.length ? await Promise.all(generalFiles.map(readImagePayload)) : undefined;
       const res = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ ...payload, images }),
+        body: JSON.stringify({ ...payload, ...(images ? { images } : {}), ...(files ? { files } : {}) }),
       });
       if (chatId !== state.chatId || timelineRevision !== state.timelineRevision) return;
 
       state.retry = null;
       removeDraftImages(draft);
+      removeDraftFiles(fileDraft);
       saveDraft();
       autoResizeInput();
       if (state.replyToMessageId === payload.replyToMessageId) clearReply();
@@ -2693,7 +2776,7 @@
   }
 
   function updateSendButton() {
-    const hasContent = el.msgInput.value.trim().length > 0 || state.imageDraft.length > 0;
+    const hasContent = el.msgInput.value.trim().length > 0 || state.imageDraft.length > 0 || state.fileDraft.length > 0;
     const busy = state.switching || !state.historyReady || state.sending || state.preparingImages || !state.chatId;
     el.btnSend.disabled = busy || !hasContent;
     el.btnAddImage.disabled = busy;
@@ -3632,6 +3715,7 @@
     el.btnAddImage.addEventListener('click', () => setPhotoMenu(el.photoMenu.classList.contains('hidden')));
     $('btnChoosePhotos').addEventListener('click', () => { setPhotoMenu(false); el.imageInput.click(); });
     $('btnTakePhoto').addEventListener('click', () => { setPhotoMenu(false); el.cameraInput.click(); });
+    $('btnChooseFiles')?.addEventListener('click', () => { setPhotoMenu(false); el.fileInput?.click(); });
     for (const input of [el.imageInput, el.cameraInput]) input.addEventListener('change', () => {
       const revision = state.timelineRevision;
       if (input.files.length) {
@@ -3643,20 +3727,51 @@
       }
       input.value = '';
     });
+    el.fileInput?.addEventListener('change', () => {
+      if (el.fileInput.files?.length) {
+        void addDraftFiles([...el.fileInput.files]);
+      }
+      el.fileInput.value = '';
+    });
     document.addEventListener('click', event => {
       if (!event.target.closest('.photo-picker')) setPhotoMenu(false);
     });
     document.addEventListener('paste', event => {
       if (event.target !== el.msgInput && (event.target.closest?.('input, textarea, [contenteditable]') || document.querySelector('dialog[open]'))) return;
-      const files = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith('image/'));
+      const files = [...(event.clipboardData?.files ?? [])];
       if (!files.length || !state.chatId) return;
       event.preventDefault();
-      void addDraftImages(files);
+      void addDraftFiles(files);
     });
     el.draftImages.addEventListener('click', event => {
-      const button = event.target.closest('[data-remove-image]');
-      const image = button && state.imageDraft[Number(button.dataset.removeImage)];
-      if (image && !state.sending) removeDraftImages([image]);
+      const imgBtn = event.target.closest('[data-remove-image]');
+      if (imgBtn) {
+        const image = state.imageDraft[Number(imgBtn.dataset.removeImage)];
+        if (image && !state.sending) removeDraftImages([image]);
+        return;
+      }
+      const fileBtn = event.target.closest('[data-remove-file]');
+      if (fileBtn) {
+        const entry = state.fileDraft[Number(fileBtn.dataset.removeFile)];
+        if (entry && !state.sending) removeDraftFiles([entry]);
+      }
+    });
+    el.messageList.addEventListener('click', async event => {
+      const fileBtn = event.target.closest('[data-download-file]');
+      if (!fileBtn) return;
+      const attId = fileBtn.dataset.downloadFile;
+      const fileName = fileBtn.dataset.fileName || 'attachment';
+      try {
+        const entry = await loadAttachment(attId);
+        const a = document.createElement('a');
+        a.href = entry.url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch {
+        showToast('下载文件失败');
+      }
     });
     el.msgInput.addEventListener('input', autoResizeInput);
     el.msgInput.addEventListener('keydown', (e) => {

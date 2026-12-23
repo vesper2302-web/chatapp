@@ -2,8 +2,9 @@ import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { inflateRawSync } from 'node:zlib'
 
 const execFileAsync = promisify(execFile)
 const DETECT_CACHE_TTL_MS = 10 * 60_000
@@ -429,31 +430,44 @@ export function buildRoleTranscriptPrompt({ role, chatName, roles = [], messages
     lines.push(`当前群聊成员还有：${partnerNames.join('、')}，以及用户（我）。`)
   }
   const recent = messages
-    .filter(m => m && !batchIds.has(m.id) && m.status !== 'pending' && m.status !== 'error' && String(m.content || '').trim())
+    .filter(m => m && !batchIds.has(m.id) && m.status !== 'pending' && m.status !== 'error' && (String(m.content || '').trim() || m.attachments?.length))
     .slice(-16)
   if (recent.length) {
     lines.push('\n【最近群聊记录】')
     for (const msg of recent) {
       const speaker = msg.type === 'user' ? '用户' : (msg.roleName || msg.roleId || '伙伴')
-      lines.push(`${speaker}：${String(msg.content).trim()}`)
+      const body = String(msg.content || '').trim()
+      const fileNames = (msg.attachments || []).filter(a => a.type === 'file').map(a => a.fileName).filter(Boolean)
+      const imgCount = (msg.attachments || []).filter(a => a.type === 'image').length
+      const suffix = [
+        fileNames.length ? `[附带文件: ${fileNames.join(', ')}]` : '',
+        imgCount ? `[附带 ${imgCount} 张图片]` : '',
+      ].filter(Boolean).join(' ')
+      lines.push(`${speaker}：${[body, suffix].filter(Boolean).join(' ')}`)
     }
   }
-  if (replyToMessage && replyToMessage.content) {
+  if (replyToMessage && (replyToMessage.content || replyToMessage.attachments?.length)) {
     const refAuthor = replyToMessage.type === 'user' ? '用户' : (replyToMessage.roleName || '伙伴')
-    lines.push(`\n【用户引用的消息】\n${refAuthor}：${String(replyToMessage.content).trim()}`)
+    const refFiles = (replyToMessage.attachments || []).filter(a => a.type === 'file').map(a => a.fileName).filter(Boolean)
+    const refText = [String(replyToMessage.content || '').trim(), refFiles.length ? `[附带文件: ${refFiles.join(', ')}]` : ''].filter(Boolean).join(' ')
+    lines.push(`\n【用户引用的消息】\n${refAuthor}：${refText}`)
   }
   if (batch.length > 1) {
     lines.push(`\n【用户连续发送的最新消息（共 ${batch.length} 条，请综合一起理解并统一回复）】`)
     batch.forEach((m, idx) => {
       const t = String(m?.content || '').trim()
-      const imgs = Array.isArray(m?.attachments) ? m.attachments.length : 0
-      lines.push(`${idx + 1}. ${t || `（用户发送了 ${imgs} 张图片）`}`)
+      const imgs = (m?.attachments || []).filter(a => a.type === 'image').length
+      const fNames = (m?.attachments || []).filter(a => a.type === 'file').map(a => a.fileName).filter(Boolean)
+      const fallback = [fNames.length ? `上传了文件：${fNames.join('、')}` : '', imgs ? `发送了 ${imgs} 张图片` : ''].filter(Boolean).join('，')
+      lines.push(`${idx + 1}. ${t || `（用户${fallback || '发送了附件'}）`}`)
     })
   } else {
     const primary = batch[0] || userMessage
     const userText = String(primary?.content || '').trim()
-    const imageCount = Array.isArray(primary?.attachments) ? primary.attachments.length : 0
-    lines.push(`\n【用户最新消息】\n${userText || `（用户发送了 ${imageCount} 张图片）`}`)
+    const imgs = (primary?.attachments || []).filter(a => a.type === 'image').length
+    const fNames = (primary?.attachments || []).filter(a => a.type === 'file').map(a => a.fileName).filter(Boolean)
+    const fallback = [fNames.length ? `上传了文件：${fNames.join('、')}，请阅读并回应` : '', imgs ? `发送了 ${imgs} 张图片` : ''].filter(Boolean).join('，')
+    lines.push(`\n【用户最新消息】\n${userText || `（用户${fallback || '发送了附件'}）`}`)
   }
   lines.push(`\n请直接以「${role.name}」的身份回复，不要在开头重复自己的名字。`)
   return lines.join('\n')
@@ -490,6 +504,234 @@ function materializeImagesInDir(images = [], targetDir) {
   return saved
 }
 
+const TEXT_FILE_EXTS = new Set([
+  '.md', '.markdown', '.txt', '.json', '.jsonl', '.yaml', '.yml', '.toml', '.csv', '.tsv',
+  '.xml', '.html', '.htm', '.css', '.scss', '.less', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx',
+  '.py', '.java', '.kt', '.swift', '.go', '.rs', '.c', '.cpp', '.cc', '.h', '.hpp', '.cs',
+  '.rb', '.php', '.sh', '.bash', '.zsh', '.ps1', '.cmd', '.bat', '.sql', '.log', '.ini',
+  '.cfg', '.conf', '.env', '.tex', '.rtf', '.srt', '.vtt', '.svg', '.vue', '.svelte',
+  '.gradle', '.properties', '.gitignore', '.dockerfile', '.makefile',
+])
+const MAX_INLINE_CHARS_PER_FILE = 36_000
+const MAX_INLINE_CHARS_TOTAL = 90_000
+
+function readZipEntries(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22) return new Map()
+  let eocdOffset = -1
+  const minOffset = Math.max(0, buffer.length - 65_557)
+  for (let i = buffer.length - 22; i >= minOffset; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i
+      break
+    }
+  }
+  if (eocdOffset < 0) return new Map()
+  const cdSize = buffer.readUInt32LE(eocdOffset + 12)
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16)
+  const entries = new Map()
+  let ptr = cdOffset
+  const cdEnd = Math.min(buffer.length, cdOffset + cdSize)
+  while (ptr + 46 <= cdEnd && buffer.readUInt32LE(ptr) === 0x02014b50) {
+    const method = buffer.readUInt16LE(ptr + 10)
+    const compSize = buffer.readUInt32LE(ptr + 20)
+    const nameLen = buffer.readUInt16LE(ptr + 28)
+    const extraLen = buffer.readUInt16LE(ptr + 30)
+    const commentLen = buffer.readUInt16LE(ptr + 32)
+    const localHeaderOffset = buffer.readUInt32LE(ptr + 42)
+    const entryName = buffer.slice(ptr + 46, ptr + 46 + nameLen).toString('utf8')
+    ptr += 46 + nameLen + extraLen + commentLen
+    if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) continue
+    const lNameLen = buffer.readUInt16LE(localHeaderOffset + 26)
+    const lExtraLen = buffer.readUInt16LE(localHeaderOffset + 28)
+    const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen
+    const dataEnd = dataStart + compSize
+    if (dataEnd > buffer.length) continue
+    const compressed = buffer.slice(dataStart, dataEnd)
+    try {
+      if (method === 0) entries.set(entryName, compressed)
+      else if (method === 8) entries.set(entryName, inflateRawSync(compressed))
+    } catch {}
+  }
+  return entries
+}
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+}
+
+function extractOpenXmlText(buffer, ext) {
+  const entries = readZipEntries(buffer)
+  if (!entries.size) return null
+  if (ext === '.docx') {
+    const doc = entries.get('word/document.xml')?.toString('utf8')
+    if (!doc) return null
+    const text = doc
+      .replace(/<\/w:p>/g, '\n')
+      .replace(/<w:tab\/>/g, '\t')
+      .replace(/<w:br[^>]*\/>/g, '\n')
+      .replace(/<[^>]+>/g, '')
+    return decodeXmlEntities(text).replace(/\n{3,}/g, '\n\n').trim()
+  }
+  if (ext === '.pptx') {
+    const slideKeys = [...entries.keys()]
+      .filter(k => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+      .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0))
+    if (!slideKeys.length) return null
+    const parts = slideKeys.map((k, idx) => {
+      const xml = entries.get(k)?.toString('utf8') || ''
+      const body = decodeXmlEntities(xml.replace(/<\/a:p>/g, '\n').replace(/<[^>]+>/g, '')).replace(/\n{3,}/g, '\n\n').trim()
+      return body ? `--- 第 ${idx + 1} 页 ---\n${body}` : ''
+    }).filter(Boolean)
+    return parts.join('\n\n')
+  }
+  if (ext === '.xlsx') {
+    const sharedXml = entries.get('xl/sharedStrings.xml')?.toString('utf8') || ''
+    const shared = [...sharedXml.matchAll(/<si[\s\S]*?<\/si>/g)].map(m =>
+      decodeXmlEntities(m[0].replace(/<[^>]+>/g, '')).trim()
+    )
+    const sheetKeys = [...entries.keys()]
+      .filter(k => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0))
+    if (!sheetKeys.length) return null
+    const parts = sheetKeys.map((k, idx) => {
+      const xml = entries.get(k)?.toString('utf8') || ''
+      const rows = [...xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map(rm => {
+        const cells = [...rm[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)].map(cm => {
+          const attrs = cm[1] || ''
+          const inner = cm[2] || ''
+          const isShared = /\bt="s"/.test(attrs)
+          const vMatch = inner.match(/<v>([\s\S]*?)<\/v>/)
+          if (vMatch) {
+            return isShared ? (shared[Number(vMatch[1])] ?? '') : decodeXmlEntities(vMatch[1])
+          }
+          const tMatch = inner.match(/<t[^>]*>([\s\S]*?)<\/t>/)
+          return tMatch ? decodeXmlEntities(tMatch[1]) : ''
+        })
+        return cells.join('\t').trimEnd()
+      }).filter(Boolean)
+      return rows.length ? `--- 工作表 ${idx + 1} ---\n${rows.join('\n')}` : ''
+    }).filter(Boolean)
+    return parts.join('\n\n')
+  }
+  return null
+}
+
+function looksLikeUtf8Text(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return true
+  const sampleLen = Math.min(buffer.length, 8192)
+  let suspicious = 0
+  for (let i = 0; i < sampleLen; i++) {
+    const b = buffer[i]
+    if (b === 0) return false
+    if (b < 7 || (b > 14 && b < 32)) suspicious++
+  }
+  return suspicious / sampleLen < 0.05
+}
+
+const BINARY_FILE_EXTS = new Set([
+  '.pdf', '.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz',
+  '.doc', '.xls', '.ppt', '.odt', '.ods', '.odp', '.epub',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico', '.avif', '.heic', '.tiff',
+  '.mp3', '.wav', '.m4a', '.ogg', '.flac', '.aac', '.opus',
+  '.mp4', '.mov', '.avi', '.mkv', '.webm',
+  '.exe', '.dll', '.so', '.dylib', '.dmg', '.apk', '.ipa', '.wasm', '.sqlite', '.db', '.bin',
+])
+
+export function extractReadableFileText(buffer, fileName = '', mimeType = '') {
+  if (!Buffer.isBuffer(buffer)) return null
+  const ext = extname(String(fileName || '')).toLowerCase()
+  const mime = String(mimeType || '').toLowerCase()
+  if (ext === '.docx' || ext === '.pptx' || ext === '.xlsx') {
+    try {
+      const extracted = extractOpenXmlText(buffer, ext)
+      return extracted || null
+    } catch {
+      return null
+    }
+  }
+  if (BINARY_FILE_EXTS.has(ext) || mime === 'application/pdf' || mime.startsWith('image/') || mime.startsWith('audio/') || mime.startsWith('video/')) {
+    return null
+  }
+  if (TEXT_FILE_EXTS.has(ext) || mime.startsWith('text/') || mime.includes('json') || mime.includes('xml') || mime.includes('javascript') || mime.includes('yaml') || looksLikeUtf8Text(buffer)) {
+    let text = buffer.toString('utf8')
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+    return text
+  }
+  return null
+}
+
+function sanitizeDiskFileName(rawName, fallback) {
+  const clean = String(rawName || '').trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^\.+/, '')
+  return clean ? clean.slice(0, 140) : fallback
+}
+
+function materializeFilesInDir(files = [], targetDir) {
+  if (!Array.isArray(files) || !files.length) return []
+  const used = new Set()
+  const saved = []
+  files.forEach((f, idx) => {
+    const buf = Buffer.isBuffer(f?.buffer)
+      ? f.buffer
+      : (typeof f?.dataBase64 === 'string' ? Buffer.from(f.dataBase64, 'base64') : null)
+    if (!buf) return
+    let name = sanitizeDiskFileName(f.fileName || f.name, `file-${idx + 1}.bin`)
+    if (used.has(name.toLowerCase())) name = `${idx + 1}-${name}`
+    used.add(name.toLowerCase())
+    const filePath = join(targetDir, name)
+    writeFileSync(filePath, buf)
+    const extractedText = extractReadableFileText(buf, name, f.mimeType)
+    saved.push({
+      path: filePath,
+      mimeType: f.mimeType || 'application/octet-stream',
+      fileName: f.fileName || f.name || name,
+      size: buf.length,
+      buffer: buf,
+      extractedText,
+    })
+  })
+  return saved
+}
+
+export function buildFilesPromptSection(savedFiles = [], includeLocalPaths = true) {
+  if (!Array.isArray(savedFiles) || !savedFiles.length) return ''
+  let remainingBudget = MAX_INLINE_CHARS_TOTAL
+  const blocks = []
+  savedFiles.forEach((f, idx) => {
+    const sizeKb = f.size >= 1024 ? `${(f.size / 1024).toFixed(1)} KB` : `${f.size} B`
+    const header = `${idx + 1}. ${f.fileName} (${sizeKb}${includeLocalPaths && f.path ? `，本地路径: ${f.path}` : ''})`
+    if (typeof f.extractedText === 'string') {
+      const full = f.extractedText
+      if (!full.trim()) {
+        blocks.push(`${header}\n（空文件）`)
+        return
+      }
+      const limit = Math.min(MAX_INLINE_CHARS_PER_FILE, remainingBudget)
+      if (limit > 200) {
+        const snippet = full.length > limit ? full.slice(0, limit) : full
+        remainingBudget -= snippet.length
+        const truncNote = full.length > limit
+          ? `\n…[内容较长已截断，原文件共 ${full.length} 字符${includeLocalPaths && f.path ? `；如需完整细节可直接用文件读取工具查看 ${f.path}` : ''}]`
+          : ''
+        blocks.push(`${header}\n\`\`\`\n${snippet}${truncNote}\n\`\`\``)
+      } else {
+        blocks.push(`${header}\n（因总长度限制未内联${includeLocalPaths && f.path ? `，请直接用文件读取工具查看：${f.path}` : ''}）`)
+      }
+    } else {
+      blocks.push(`${header}\n（二进制/富文档文件${includeLocalPaths && f.path ? `，请用文件读取工具直接读取该文件：${f.path}` : '，当前接口不支持直接解析该二进制格式'}）`)
+    }
+  })
+  const hint = includeLocalPaths
+    ? '回复时直接自然聊天，不要在正文中暴露临时目录路径或 file:// 链接。'
+    : '请基于以上文件内容直接回答用户。'
+  return `\n\n【用户上传的附件文件（共 ${savedFiles.length} 个，请结合以下内容回答；${hint}）】\n${blocks.join('\n\n')}`
+}
+
 export async function runLocalCli({
   provider = 'chatgpt',
   cliCommand = '',
@@ -497,6 +739,7 @@ export async function runLocalCli({
   cliArgs = '',
   prompt,
   images = [],
+  files = [],
   runsDir,
   timeoutMs = 150_000,
   maxRetries = 2,
@@ -535,6 +778,7 @@ export async function runLocalCli({
           apiModel: firstModel,
           prompt,
           images,
+          files,
           timeoutMs,
           signal,
           onChunk,
@@ -574,6 +818,7 @@ export async function runLocalCli({
   mkdirSync(taskDir, { recursive: true })
   const codexOutFile = join(taskDir, 'codex-last.txt')
   const savedImages = materializeImagesInDir(images, taskDir)
+  const savedFiles = materializeFilesInDir(files, taskDir)
 
   const isAgy = lower === 'agy' || lower.endsWith('\\agy.exe') || lower.endsWith('/agy')
   const isGeminiCli = lower === 'gemini' || lower.endsWith('\\gemini.cmd') || lower.endsWith('/gemini')
@@ -613,6 +858,9 @@ export async function runLocalCli({
       effectivePrompt = `${prompt}\n\n【用户附带的图片文件（共 ${savedImages.length} 张，请务必先用文件读取工具直接查看以下图片内容再回答；回复时直接自然聊天，不要在正文中输出本地路径或 file:// 链接）】\n${fileLines}`
     }
   }
+  if (savedFiles.length > 0) {
+    effectivePrompt += buildFilesPromptSection(savedFiles, true)
+  }
 
   let args = []
   let feedStdin = false
@@ -633,7 +881,7 @@ export async function runLocalCli({
     feedStdin = !usedPromptPlaceholder
   } else if (isAgy) {
     args = ['--output-format', 'text', '--sandbox', '--disable-slash-commands']
-    if (savedImages.length > 0) args.push('--add-dir', taskDir)
+    if (savedImages.length > 0 || savedFiles.length > 0) args.push('--add-dir', taskDir)
     if (cliModel) args.push('--model', cliModel)
     args.push('-p', effectivePrompt)
     feedStdin = false
@@ -842,11 +1090,25 @@ export async function runHttpApi({
   apiModel = '',
   prompt,
   images = [],
+  files = [],
   timeoutMs = 120_000,
   signal,
   onChunk,
   providerTag,
 }) {
+  const apiFiles = (Array.isArray(files) ? files : []).map(f => {
+    const buf = Buffer.isBuffer(f?.buffer)
+      ? f.buffer
+      : (typeof f?.dataBase64 === 'string' ? Buffer.from(f.dataBase64, 'base64') : null)
+    if (!buf) return null
+    return {
+      fileName: f.fileName || f.name || 'file',
+      mimeType: f.mimeType || 'application/octet-stream',
+      size: buf.length,
+      extractedText: extractReadableFileText(buf, f.fileName || f.name, f.mimeType),
+    }
+  }).filter(Boolean)
+  const effectivePrompt = apiFiles.length ? `${prompt}${buildFilesPromptSection(apiFiles, false)}` : prompt
   const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.chatgpt
   const baseUrl = (apiBaseUrl || defaults.apiBaseUrl).trim().replace(/\/+$/, '')
   const model = (apiModel || defaults.apiModel).trim()
@@ -874,7 +1136,7 @@ export async function runHttpApi({
     if (isGeminiRest) {
       if (!key) throw new Error('尚未配置 Gemini API Key')
       const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`
-      const parts = [{ text: prompt }, ...normalizedImages.map(img => ({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } }))]
+      const parts = [{ text: effectivePrompt }, ...normalizedImages.map(img => ({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } }))]
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -903,13 +1165,13 @@ export async function runHttpApi({
 
     const userContent = normalizedImages.length
       ? [
-          { type: 'text', text: prompt },
+          { type: 'text', text: effectivePrompt },
           ...normalizedImages.map(img => ({
             type: 'image_url',
             image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` },
           })),
         ]
-      : prompt
+      : effectivePrompt
 
     const res = await fetch(endpoint, {
       method: 'POST',

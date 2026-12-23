@@ -1645,7 +1645,82 @@ html, body {
   cursor: pointer;
 }
 .photo-menu button:hover, .photo-menu button:focus-visible { background: var(--surface-soft); }
-.draft-images { display: flex; gap: 8px; overflow-x: auto; padding: 2px; }
+.draft-images { display: flex; gap: 8px; overflow-x: auto; padding: 2px; align-items: center; }
+.draft-file-chip {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 210px;
+  padding: 6px 26px 6px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 12px;
+}
+.draft-file-chip .draft-file-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.draft-file-chip .draft-file-size {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  flex: none;
+}
+.draft-file-chip .mini-close {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+}
+.message-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.message-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-row.user .message-file {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+.message-file-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.message-file-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.message-file-size {
+  font-size: 10.5px;
+  opacity: 0.72;
+}
 .draft-image { position: relative; width: 62px; height: 62px; flex: none; }
 .draft-image img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; }
 .draft-image .mini-close {

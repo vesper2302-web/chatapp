@@ -11,14 +11,79 @@ import { DEFAULT_PORT, DEFAULT_TOKEN_PATH, MAX_CONTROL_BYTES, readOrCreateToken,
 import { createMobileVoice } from './mobile-voice.mjs'
 import { createVoiceService } from './voice-service.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
-import { detectLocalClisAsync, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
+import { buildFilesPromptSection, detectLocalClisAsync, extractReadableFileText, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
 
 const execFileAsync = promisify(execFile)
 const ATTACHMENT_CHUNK_BYTES = 8 * 1024 * 1024
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const MAX_UPLOAD_FILES = 6
 const UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 const DOWNLOAD_TYPES = new Set([...UPLOAD_TYPES, 'image/avif'])
+
+const FILE_MIME_BY_EXT = {
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.txt': 'text/plain',
+  '.json': 'application/json',
+  '.jsonl': 'application/x-ndjson',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.xml': 'application/xml',
+  '.html': 'text/html',
+  '.htm': 'text/html',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.cjs': 'text/javascript',
+  '.ts': 'text/typescript',
+  '.tsx': 'text/typescript',
+  '.jsx': 'text/javascript',
+  '.py': 'text/x-python',
+  '.yaml': 'text/yaml',
+  '.yml': 'text/yaml',
+  '.toml': 'application/toml',
+  '.sql': 'application/sql',
+  '.log': 'text/plain',
+  '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+function inferFileMimeType(fileName, rawMime) {
+  const clean = String(rawMime || '').split(';')[0].trim().toLowerCase()
+  if (clean && clean !== 'application/octet-stream') return clean.slice(0, 120)
+  const ext = extname(String(fileName || '')).toLowerCase()
+  return FILE_MIME_BY_EXT[ext] || 'application/octet-stream'
+}
+
+function readGeneralFiles(files) {
+  if (files === undefined) return undefined
+  if (!Array.isArray(files) || files.length > MAX_UPLOAD_FILES) throw apiError(400, 'invalid_files')
+  let total = 0
+  return files.map(file => {
+    if (!file || typeof file.name !== 'string' || !file.name.trim() ||
+        (file.mimeType !== undefined && typeof file.mimeType !== 'string') ||
+        typeof file.dataBase64 !== 'string') throw apiError(400, 'invalid_files')
+    const safeName = file.name.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 200)
+    if (!safeName) throw apiError(400, 'invalid_files')
+    const dataBase64 = file.dataBase64.replace(/\s+/g, '')
+    const padding = dataBase64.endsWith('==') ? 2 : dataBase64.endsWith('=') ? 1 : 0
+    const size = dataBase64.length ? (dataBase64.length / 4 * 3 - padding) : 0
+    total += dataBase64.length
+    if (size > MAX_UPLOAD_BYTES || total > MAX_CONTROL_BYTES - 64 * 1024) throw apiError(413, 'body_too_large')
+    if (dataBase64.length % 4 || (dataBase64.length && /[^A-Za-z0-9+/]/.test(dataBase64.slice(0, dataBase64.length - padding)))) {
+      throw apiError(400, 'invalid_files')
+    }
+    return {
+      name: safeName,
+      mimeType: inferFileMimeType(safeName, file.mimeType),
+      size: Math.max(0, Math.round(size)),
+      dataBase64,
+    }
+  })
+}
 
 export function selectReachableLanIps(ifaces = networkInterfaces()) {
   const ips = Object.values(ifaces)
@@ -199,8 +264,8 @@ function publicMessage(message) {
     ...(message.backendMode && { backendMode: message.backendMode }),
     ...(message.provider && { provider: message.provider }),
     ...(message.model && { model: message.model }),
-    attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, error }) =>
-      ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, error })),
+    attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, size, error }) =>
+      ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, ...(size !== undefined && { size }), error })),
   }
 }
 
@@ -383,13 +448,19 @@ export async function createMobileGateway(options = {}) {
     if (usingStandalone) {
       const localAtt = localStore.getAttachment(attachmentId)
       if (!localAtt) throw apiError(404, 'attachment_not_found')
-      response.writeHead(200, {
-        'Content-Type': localAtt.mimeType,
+      const isInlineImage = DOWNLOAD_TYPES.has(localAtt.mimeType)
+      const headers = {
+        'Content-Type': isInlineImage ? localAtt.mimeType : 'application/octet-stream',
         'Content-Length': localAtt.buffer.length,
         'Cache-Control': 'private, max-age=3600',
         'X-Content-Type-Options': 'nosniff',
         Vary: 'Authorization',
-      })
+      }
+      if (!isInlineImage) {
+        const encodedName = encodeURIComponent(localAtt.fileName || `${attachmentId}.bin`)
+        headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodedName}`
+      }
+      response.writeHead(200, headers)
       return response.end(localAtt.buffer)
     }
     const readChunk = offset => command('attachment.get', { chatId, attachmentId, offset, length: ATTACHMENT_CHUNK_BYTES })
@@ -753,9 +824,10 @@ export async function createMobileGateway(options = {}) {
         return json(response, 200, { messages, nextAfterSeq: messages.at(-1)?.seq ?? afterSeq, hasMore: page.length > limit })
       }
       if (action === 'messages' && !itemId && !tail && method === 'POST') {
-        const { clientMessageId, text, targetRoleIds, replyToMessageId, mode, voiceRoleIds, images: inputImages } = await jsonBody(request)
+        const { clientMessageId, text, targetRoleIds, replyToMessageId, mode, voiceRoleIds, images: inputImages, files: inputFiles } = await jsonBody(request)
         const images = readUploads(inputImages)
-        if (typeof clientMessageId !== 'string' || !clientMessageId.trim() || typeof text !== 'string' || (!text.trim() && !images?.length) ||
+        const files = readGeneralFiles(inputFiles)
+        if (typeof clientMessageId !== 'string' || !clientMessageId.trim() || typeof text !== 'string' || (!text.trim() && !images?.length && !files?.length) ||
             !Array.isArray(targetRoleIds) || !targetRoleIds.length || !targetRoleIds.every(id => typeof id === 'string' && id) ||
             new Set(targetRoleIds).size !== targetRoleIds.length || (mode !== undefined && mode !== 'sequential' && mode !== 'parallel') ||
             (replyToMessageId !== undefined && typeof replyToMessageId !== 'string') ||
@@ -763,7 +835,7 @@ export async function createMobileGateway(options = {}) {
               !voiceRoleIds.every(roleId => targetRoleIds.includes(roleId) && view.roles.some(role => role.id === roleId && ['chatgpt', 'gemini', 'deepseek', 'dsh'].includes(role.site)))))) throw apiError(400, 'invalid_request')
         if (usingStandalone) {
           const { message } = localStore.postMessage({
-            chatId: id, clientMessageId, text, targetRoleIds, replyToMessageId, mode: mode || 'sequential', images,
+            chatId: id, clientMessageId, text, targetRoleIds, replyToMessageId, mode: mode || 'sequential', images, files,
           })
           if (voiceRoleIds?.length) voice.request(id, message.id, voiceRoleIds)
           return json(response, 202, {
@@ -773,8 +845,23 @@ export async function createMobileGateway(options = {}) {
             deliveries: message.targetRoleIds.map(roleId => ({ roleId, state: 'queued' })),
           })
         }
+        const fileNote = files?.length
+          ? buildFilesPromptSection(
+            files.map(f => {
+              const buf = Buffer.from(f.dataBase64, 'base64')
+              return {
+                fileName: f.name,
+                mimeType: f.mimeType,
+                size: buf.length,
+                extractedText: extractReadableFileText(buf, f.name, f.mimeType),
+              }
+            }),
+            false,
+          )
+          : ''
+        const combinedContent = fileNote ? `${text}${text.trim() ? '\n\n' : ''}${fileNote}` : text
         const { message } = await monitor.track('post', clientMessageId, undefined, () =>
-          command('task.post', { chatId: id, clientMessageId, content: text, targetRoleIds, replyToMessageId, mode, publishBeforeRelay: true, images }))
+          command('task.post', { chatId: id, clientMessageId, content: combinedContent, targetRoleIds, replyToMessageId, mode, publishBeforeRelay: true, images }))
         if (voiceRoleIds?.length) voice.request(id, message.id, voiceRoleIds)
         return json(response, 202, { messageId: message.id, seq: message.seq,
           ...(message.attachments?.length && { attachments: publicMessage(message).attachments }),

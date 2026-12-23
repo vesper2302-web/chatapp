@@ -28,6 +28,7 @@
     anchorUserMsgId: null,
     replyTo: null,
     draftImages: [],
+    draftFiles: [],
     detected: null,
     ws: null,
     eventCursor: 0,
@@ -565,9 +566,22 @@
       const kind = isUser ? 'user' : siteKind(role?.site || m.roleName);
       const time = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
       const providerBadge = !isUser && m.provider ? `<span class="msg-provider-tag">${escapeHtml(m.provider)}</span>` : '';
-      const attachmentsHtml = (m.attachments || []).length
-        ? `<div class="msg-images">${m.attachments.map(a => `<img data-att="${escapeHtml(a.id)}" alt="${escapeHtml(a.fileName || 'image')}" />`).join('')}</div>`
-        : '';
+      const imgAtts = (m.attachments || []).filter(a => a.type === 'image');
+      const fileAtts = (m.attachments || []).filter(a => a.type !== 'image');
+      const attachmentsHtml = (imgAtts.length
+        ? `<div class="msg-images">${imgAtts.map(a => `<img data-att="${escapeHtml(a.id)}" alt="${escapeHtml(a.fileName || 'image')}" />`).join('')}</div>`
+        : '')
+        + (fileAtts.length
+          ? `<div class="msg-files">${fileAtts.map(a => `
+              <button type="button" class="msg-file-chip" data-download-att="${escapeHtml(a.id)}" data-file-name="${escapeHtml(a.fileName || 'file')}" title="点击下载 ${escapeHtml(a.fileName || '文件')}">
+                <span class="msg-file-icon" aria-hidden="true">${fileIconFor(a.fileName)}</span>
+                <span class="msg-file-meta">
+                  <span class="msg-file-name">${escapeHtml(a.fileName || '未命名文件')}</span>
+                  <span class="msg-file-size">${escapeHtml(formatFileSize(a.size))}</span>
+                </span>
+              </button>
+            `).join('')}</div>`
+          : '');
       const isSpeaking = state.speakingMsgId === m.id;
       const html = `
         <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''}" data-msg-id="${escapeHtml(m.id)}">
@@ -1063,10 +1077,52 @@
     connectWs();
   }
 
+  const DESK_RASTER_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  const MAX_DESK_FILE_BYTES = 10 * 1024 * 1024;
+
+  function fileIconFor(name = '') {
+    const ext = String(name || '').toLowerCase().match(/\.[^.]+$/)?.[0] || '';
+    if (ext === '.md' || ext === '.markdown' || ext === '.txt') return '📝';
+    if (ext === '.pdf') return '📕';
+    if (ext === '.doc' || ext === '.docx') return '📘';
+    if (ext === '.xls' || ext === '.xlsx' || ext === '.csv' || ext === '.tsv') return '📊';
+    if (ext === '.ppt' || ext === '.pptx') return '📙';
+    if (['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.json', '.yaml', '.yml', '.toml', '.html', '.css', '.sql', '.sh', '.ps1', '.java', '.swift', '.go', '.rs', '.c', '.cpp'].includes(ext)) return '💻';
+    return '📄';
+  }
+
+  function formatFileSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '文件';
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${n} B`;
+  }
+
+  async function downloadAttachmentFile(attId, fileName) {
+    try {
+      const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/attachments/${encodeURIComponent(attId)}`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || 'attachment';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (err) {
+      showToast(`下载失败：${err.message}`);
+    }
+  }
+
   async function sendMessage() {
     const input = $('msgInput');
     const text = input.value.trim();
-    if (!text && !state.draftImages.length) return;
+    if (!text && !state.draftImages.length && !state.draftFiles.length) return;
     const targetRoleIds = getActiveTargetIds();
     if (!targetRoleIds.length) { showToast('当前群聊没有可用角色'); return; }
 
@@ -1074,7 +1130,9 @@
     input.style.height = 'auto';
     updateSendEnabled();
     const images = state.draftImages.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
+    const files = state.draftFiles.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
     state.draftImages = [];
+    state.draftFiles = [];
     renderDraftImages();
     const replyToMessageId = state.replyTo?.id;
     state.replyTo = null;
@@ -1090,6 +1148,7 @@
           mode: state.sequential ? 'sequential' : 'parallel',
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(images.length ? { images } : {}),
+          ...(files.length ? { files } : {}),
         }),
       });
       if (res?.message) upsertMessage(res.message);
@@ -1100,32 +1159,71 @@
 
   function renderDraftImages() {
     const wrap = $('draftImages');
-    wrap.classList.toggle('hidden', !state.draftImages.length);
-    wrap.innerHTML = state.draftImages.map((img, i) => `
+    const hasAny = state.draftImages.length > 0 || state.draftFiles.length > 0;
+    wrap.classList.toggle('hidden', !hasAny);
+    const imgHtml = state.draftImages.map((img, i) => `
       <div class="draft-thumb">
         <img src="${img.preview}" alt="" />
         <button type="button" data-rm-img="${i}">×</button>
       </div>
     `).join('');
+    const fileHtml = state.draftFiles.map((f, i) => `
+      <div class="draft-file-chip" title="${escapeHtml(f.name)}">
+        <span aria-hidden="true">${fileIconFor(f.name)}</span>
+        <span class="draft-file-name">${escapeHtml(f.name)}</span>
+        <span class="draft-file-size">${escapeHtml(formatFileSize(f.size))}</span>
+        <button type="button" data-rm-file="${i}" aria-label="移除文件">×</button>
+      </div>
+    `).join('');
+    wrap.innerHTML = imgHtml + fileHtml;
   }
 
-  function addImageFiles(files) {
-    for (const file of Array.from(files || []).slice(0, 4 - state.draftImages.length)) {
-      if (!file.type.startsWith('image/')) continue;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        const base64 = dataUrl.split(',')[1] || '';
-        state.draftImages.push({ name: file.name || 'image.png', mimeType: file.type, dataBase64: base64, preview: dataUrl });
-        renderDraftImages();
-        updateSendEnabled();
-      };
-      reader.readAsDataURL(file);
+  function addUploadedFiles(fileList) {
+    for (const file of Array.from(fileList || [])) {
+      if (file.size > MAX_DESK_FILE_BYTES) {
+        showToast(`文件「${file.name}」超过 10 MB 上限`);
+        continue;
+      }
+      const isRasterImg = DESK_RASTER_TYPES.has((file.type || '').toLowerCase());
+      if (isRasterImg) {
+        if (state.draftImages.length >= 4) {
+          showToast('单条消息最多附加 4 张图片');
+          continue;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const base64 = dataUrl.split(',')[1] || '';
+          state.draftImages.push({ name: file.name || 'image.png', mimeType: file.type, dataBase64: base64, preview: dataUrl });
+          renderDraftImages();
+          updateSendEnabled();
+        };
+        reader.readAsDataURL(file);
+      } else {
+        if (state.draftFiles.length >= 6) {
+          showToast('单条消息最多附加 6 个文件');
+          continue;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const base64 = dataUrl.split(',')[1] || '';
+          state.draftFiles.push({
+            name: file.name || 'document.txt',
+            mimeType: file.type || 'application/octet-stream',
+            size: file.size || 0,
+            dataBase64: base64,
+          });
+          renderDraftImages();
+          updateSendEnabled();
+        };
+        reader.readAsDataURL(file);
+      }
     }
   }
 
   function updateSendEnabled() {
-    $('btnSend').disabled = !$('msgInput').value.trim() && !state.draftImages.length;
+    $('btnSend').disabled = !$('msgInput').value.trim() && !state.draftImages.length && !state.draftFiles.length;
   }
 
   function collectRoleForm(card) {
@@ -1266,9 +1364,36 @@
     }
   });
   $('msgInput').addEventListener('paste', e => {
-    const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
-    if (files.length) addImageFiles(files);
+    const files = Array.from(e.clipboardData?.files || []);
+    if (files.length) {
+      e.preventDefault();
+      addUploadedFiles(files);
+    }
   });
+  const chatStage = document.querySelector('.chat-stage');
+  if (chatStage) {
+    let dragDepth = 0;
+    chatStage.addEventListener('dragenter', e => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      dragDepth++;
+      chatStage.classList.add('drag-over');
+    });
+    chatStage.addEventListener('dragover', e => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+    });
+    chatStage.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) chatStage.classList.remove('drag-over');
+    });
+    chatStage.addEventListener('drop', e => {
+      e.preventDefault();
+      dragDepth = 0;
+      chatStage.classList.remove('drag-over');
+      if (e.dataTransfer?.files?.length) addUploadedFiles(e.dataTransfer.files);
+    });
+  }
   $('btnSend').addEventListener('click', () => void sendMessage());
   const releaseTurnAnchorOnUserScroll = () => {
     if (state.anchorUserMsgId) {
@@ -1340,16 +1465,29 @@
     }
   });
   updateVoiceToggleUI();
-  $('fileInput').addEventListener('change', e => { addImageFiles(e.target.files); e.target.value = ''; });
+  $('fileInput').addEventListener('change', e => { addUploadedFiles(e.target.files); e.target.value = ''; });
   $('draftImages').addEventListener('click', e => {
-    const btn = e.target.closest('[data-rm-img]');
-    if (!btn) return;
-    state.draftImages.splice(Number(btn.dataset.rmImg), 1);
-    renderDraftImages();
-    updateSendEnabled();
+    const imgBtn = e.target.closest('[data-rm-img]');
+    if (imgBtn) {
+      state.draftImages.splice(Number(imgBtn.dataset.rmImg), 1);
+      renderDraftImages();
+      updateSendEnabled();
+      return;
+    }
+    const fileBtn = e.target.closest('[data-rm-file]');
+    if (fileBtn) {
+      state.draftFiles.splice(Number(fileBtn.dataset.rmFile), 1);
+      renderDraftImages();
+      updateSendEnabled();
+    }
   });
   $('btnCancelReply').addEventListener('click', () => { state.replyTo = null; $('replyBar').classList.add('hidden'); });
   $('messageList').addEventListener('click', async e => {
+    const dlBtn = e.target.closest('[data-download-att]');
+    if (dlBtn) {
+      void downloadAttachmentFile(dlBtn.dataset.downloadAtt, dlBtn.dataset.fileName);
+      return;
+    }
     const speakId = e.target.closest('[data-speak]')?.dataset.speak;
     if (speakId) {
       void speakMessage(speakId, false);
