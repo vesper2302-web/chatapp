@@ -24,7 +24,11 @@ if (-not $isAdmin) {
   $argList = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Port', "$Port")
   if ($Silent) { $argList += '-Silent' }
   if ($Console) { $argList += '-Console' }
-  Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs
+  if ($Silent) {
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList (@('-WindowStyle', 'Hidden') + $argList) -Verb RunAs
+  } else {
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs
+  }
   exit 0
 }
 

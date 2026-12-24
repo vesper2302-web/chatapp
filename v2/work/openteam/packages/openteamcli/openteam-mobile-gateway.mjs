@@ -739,7 +739,7 @@ export async function createMobileGateway(options = {}) {
         }
         try {
           const escaped = adminPs1.replace(/'/g, "''")
-          const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File','${escaped}','-Silent') -Verb RunAs`
+          const psCmd = `Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','${escaped}','-Silent') -Verb RunAs`
           const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
             detached: true,
             stdio: 'ignore',
@@ -749,7 +749,7 @@ export async function createMobileGateway(options = {}) {
           return json(response, 202, {
             ok: true,
             triggered: true,
-            message: '已在 Windows 屏幕弹出官方 UAC 授权提示，请点击「是」完成管理员重启（确认后约 3 秒自动恢复并变绿）。',
+            message: '正在以 Windows 管理员权限静默重启主机与 cua-driver（若开启了 UAC 提示请点「是」），约 3 秒后权限状态会自动变绿。',
             hostPrivilege: priv,
           })
         } catch (err) {

@@ -1,6 +1,6 @@
 {
-    "version":  "2.6.2",
+    "version":  "2.6.3",
     "channel":  "main",
-    "notes":  "修复点击「🛡️ 管理员重启」后窗口一闪而过未成功提权的问题：将管理员重启与自启脚本重构为纯 PowerShell（Start-Xingyu-v2-Admin.ps1 / Install-Win-Host-Admin-Service.ps1）彻底消除批处理管道转义错误，改为无超时分离进程弹出官方 UAC 窗口，并在界面自动轮询直到主机切换为管理员权限变绿",
+    "notes":  "优化 Windows 管理员提权重启体验：在静默提权启动时自动隐藏命令行黑窗（兼容 UAC 设为「从不通知」自动提权的系统），不再弹出空白黑窗，点击「🛡️ 管理员重启」约 3 秒即完成高权限切换",
     "release":  "v2.1"
 }
