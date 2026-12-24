@@ -1,5 +1,5 @@
 {
-  "version": "2.6.1",
+  "version": "2.6.2",
   "channel": "main",
-  "notes": "新增 Windows 官方管理员权限启动与高权限自启方案：提供 Start-Xingyu-v2-Admin.cmd（官方 UAC 提权并同步重启星语主机与 cua-driver 至高完整性权限）与 Install-Win-Host-Admin-Service.cmd（通过任务计划程序 /RL HIGHEST 注册登录后免重复 UAC 弹窗的管理员自启服务），并在桌面端与手机端全局 MCP 面板实时展示主机权限状态及一键「🛡️ 管理员重启」按钮"
+  "notes": "修复点击「🛡️ 管理员重启」后窗口一闪而过未成功提权的问题：将管理员重启与自启脚本重构为纯 PowerShell（Start-Xingyu-v2-Admin.ps1 / Install-Win-Host-Admin-Service.ps1）彻底消除批处理管道转义错误，改为无超时分离进程弹出官方 UAC 窗口，并在界面自动轮询直到主机切换为管理员权限变绿"
 }

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -733,25 +733,29 @@ export async function createMobileGateway(options = {}) {
         if (priv.isElevated) {
           return json(response, 200, { ok: true, alreadyElevated: true, message: '当前 Windows 主机已处于管理员权限运行状态。', hostPrivilege: priv })
         }
-        const adminScript = fileURLToPath(new URL('../../../../Start-Xingyu-v2-Admin.cmd', import.meta.url))
-        if (!existsSync(adminScript)) {
-          throw apiError(404, '未找到 Start-Xingyu-v2-Admin.cmd')
+        const adminPs1 = fileURLToPath(new URL('../../../../Start-Xingyu-v2-Admin.ps1', import.meta.url))
+        if (!existsSync(adminPs1)) {
+          throw apiError(404, '未找到 Start-Xingyu-v2-Admin.ps1')
         }
         try {
-          await execFileAsync('powershell.exe', [
-            '-NoLogo', '-NoProfile', '-Command',
-            `Start-Process -FilePath '${adminScript.replace(/'/g, "''")}' -ArgumentList '--silent' -Verb RunAs`,
-          ], { timeout: 15_000, windowsHide: true })
+          const escaped = adminPs1.replace(/'/g, "''")
+          const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File','${escaped}','-Silent') -Verb RunAs`
+          const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          })
+          child.unref()
           return json(response, 202, {
             ok: true,
             triggered: true,
-            message: '已在 Windows 主机弹出官方 UAC 授权提示，请在电脑屏幕点击「是」完成管理员重启（约 2-3 秒后自动恢复连接）。',
+            message: '已在 Windows 屏幕弹出官方 UAC 授权提示，请点击「是」完成管理员重启（确认后约 3 秒自动恢复并变绿）。',
             hostPrivilege: priv,
           })
         } catch (err) {
           return json(response, 200, {
             ok: false,
-            message: `未能弹出 UAC 授权窗口（或已取消）：${err?.message || err}。你也可以直接在 Windows 电脑双击 v2\\Start-Xingyu-v2-Admin.cmd 启动。`,
+            message: `未能触发 UAC 授权窗口：${err?.message || err}。你也可以直接在 Windows 电脑双击 v2\\Start-Xingyu-v2-Admin.cmd 启动。`,
             hostPrivilege: priv,
           })
         }

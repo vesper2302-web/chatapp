@@ -1947,9 +1947,19 @@
   $('btnMcpElevate')?.addEventListener('click', async () => {
     try {
       const res = await api('/v1/mcp/elevate-host', { method: 'POST', body: '{}' });
-      showToast(res.message || '已触发 Windows 管理员重启', 5000);
+      showToast(res.message || '已触发 Windows 管理员重启', 6000);
       if (res.triggered) {
-        setTimeout(() => void loadGlobalMcp(), 4000);
+        let tries = 0;
+        const poll = setInterval(async () => {
+          tries++;
+          await loadGlobalMcp();
+          if (state.hostPrivilege?.isElevated) {
+            clearInterval(poll);
+            showToast('🛡️ Windows 主机与 cua-driver 已成功切换为管理员权限！', 4000);
+          } else if (tries >= 15) {
+            clearInterval(poll);
+          }
+        }, 2000);
       }
     } catch (err) {
       showToast(`请求失败：${err.message}`, 4000);

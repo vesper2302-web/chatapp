@@ -3392,7 +3392,19 @@
       try {
         const res = await api('/v1/mcp/elevate-host', { method: 'POST', body: '{}' });
         showToast(res.message || '已触发 Windows 管理员重启');
-        if (res.triggered) setTimeout(() => void loadMobileGlobalMcp(), 4000);
+        if (res.triggered) {
+          let tries = 0;
+          const poll = setInterval(async () => {
+            tries++;
+            await loadMobileGlobalMcp();
+            if (mobileHostPrivilege?.isElevated) {
+              clearInterval(poll);
+              showToast('🛡️ Windows 主机已切换为管理员权限！');
+            } else if (tries >= 15) {
+              clearInterval(poll);
+            }
+          }, 2000);
+        }
       } catch (err) {
         showToast(`请求失败：${err.message}`);
       }
