@@ -5,6 +5,7 @@ const { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } = requ
 const { homedir } = require('node:os')
 const path = require('node:path')
 const http = require('node:http')
+const https = require('node:https')
 
 function resolveV2Root() {
   const candidates = []
@@ -192,6 +193,23 @@ function buildTargetUrl(cfg = readHostConfig(), options = {}) {
   return `http://127.0.0.1:${GATEWAY_PORT}/desktop/${bust}${token ? `#token=${encodeURIComponent(token)}` : ''}`
 }
 
+function checkRemoteOriginHealth(targetUrl, timeoutMs = 2500) {
+  return new Promise(resolve => {
+    try {
+      const u = new URL(targetUrl)
+      const client = u.protocol === 'https:' ? https : http
+      const req = client.get(`${u.origin}/v1/health`, { timeout: timeoutMs }, res => {
+        res.resume()
+        resolve(res.statusCode >= 200 && res.statusCode < 500)
+      })
+      req.on('error', () => resolve(false))
+      req.on('timeout', () => { req.destroy(); resolve(false) })
+    } catch {
+      resolve(false)
+    }
+  })
+}
+
 async function loadConfiguredDestination(options = {}) {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const cfg = readHostConfig()
@@ -202,6 +220,13 @@ async function loadConfiguredDestination(options = {}) {
   if (!target) {
     await mainWindow.loadFile(CONNECT_HTML)
     return
+  }
+  if (cfg.mode === 'remote') {
+    const reachable = await checkRemoteOriginHealth(target, 2800)
+    if (!reachable) {
+      await mainWindow.loadFile(CONNECT_HTML)
+      return
+    }
   }
   try {
     if (options.forceReload) {
