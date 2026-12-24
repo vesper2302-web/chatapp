@@ -1905,6 +1905,7 @@
   }
 
   let mobileMcpConfig = null;
+  let mobileHostPrivilege = null;
   const mobileMcpTestMsg = {};
 
   function renderMobileGlobalMcp() {
@@ -1912,6 +1913,20 @@
     if (!list || !mobileMcpConfig) return;
     if ($('chkMobileGlobalMcp')) $('chkMobileGlobalMcp').checked = mobileMcpConfig.enabled !== false;
     if ($('chkMobileMcpDesktop')) $('chkMobileMcpDesktop').checked = mobileMcpConfig.allowDesktopControl !== false;
+    const privDesc = $('mobileMcpPrivDesc');
+    const privBtn = $('btnMobileMcpElevate');
+    if (privDesc && mobileHostPrivilege) {
+      if (mobileHostPrivilege.isElevated) {
+        privDesc.textContent = '🛡️ 已以管理员权限运行（可操控管理员窗口）';
+        privBtn?.classList.add('hidden');
+      } else if (mobileHostPrivilege.platform === 'win32') {
+        privDesc.textContent = '⚠️ 当前为标准权限（点击右侧触发 Windows 管理员重启）';
+        privBtn?.classList.remove('hidden');
+      } else {
+        privDesc.textContent = `主机平台：${mobileHostPrivilege.platform}`;
+        privBtn?.classList.add('hidden');
+      }
+    }
     const servers = Array.isArray(mobileMcpConfig.servers) ? mobileMcpConfig.servers : [];
     if (!servers.length) {
       list.innerHTML = '<div class="mobile-mcp-desc">暂未配置全局 MCP，可点击下方「扫描本机 MCP」自动发现。</div>';
@@ -1943,6 +1958,7 @@
       const res = await api('/v1/mcp');
       if (res?.config) {
         mobileMcpConfig = res.config;
+        mobileHostPrivilege = res.hostPrivilege || null;
         renderMobileGlobalMcp();
       }
     } catch {}
@@ -3370,6 +3386,15 @@
         showToast(event.target.checked ? '已允许桌面/游戏操控 MCP' : '已关闭桌面操控免确认');
       } catch (err) {
         showToast(`更新失败：${err.message}`);
+      }
+    });
+    $('btnMobileMcpElevate')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/v1/mcp/elevate-host', { method: 'POST', body: '{}' });
+        showToast(res.message || '已触发 Windows 管理员重启');
+        if (res.triggered) setTimeout(() => void loadMobileGlobalMcp(), 4000);
+      } catch (err) {
+        showToast(`请求失败：${err.message}`);
       }
     });
     $('btnMobileMcpDiscover')?.addEventListener('click', async () => {

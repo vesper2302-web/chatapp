@@ -13,7 +13,7 @@ import { createVoiceService } from './voice-service.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
 import { buildFilesPromptSection, detectLocalClisAsync, extractReadableFileText, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
-import { createGlobalMcpManager } from './mcp-manager.mjs'
+import { createGlobalMcpManager, detectHostElevation } from './mcp-manager.mjs'
 import { analyzeMessageVideos, buildVideosPromptSection, detectVideoTools, extractVideoUrls } from './video-reader.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -722,7 +722,39 @@ export async function createMobileGateway(options = {}) {
           ok: true,
           config: mcpManager.getConfig(),
           sync: mcpManager.getSyncStatus(),
+          hostPrivilege: detectHostElevation(),
         })
+      }
+      if (url.pathname === '/v1/mcp/elevate-host' && method === 'POST') {
+        const priv = detectHostElevation()
+        if (priv.platform !== 'win32') {
+          return json(response, 200, { ok: false, message: '仅 Windows 主机需要 UAC 管理员提权启动。', hostPrivilege: priv })
+        }
+        if (priv.isElevated) {
+          return json(response, 200, { ok: true, alreadyElevated: true, message: '当前 Windows 主机已处于管理员权限运行状态。', hostPrivilege: priv })
+        }
+        const adminScript = fileURLToPath(new URL('../../../../Start-Xingyu-v2-Admin.cmd', import.meta.url))
+        if (!existsSync(adminScript)) {
+          throw apiError(404, '未找到 Start-Xingyu-v2-Admin.cmd')
+        }
+        try {
+          await execFileAsync('powershell.exe', [
+            '-NoLogo', '-NoProfile', '-Command',
+            `Start-Process -FilePath '${adminScript.replace(/'/g, "''")}' -ArgumentList '--silent' -Verb RunAs`,
+          ], { timeout: 15_000, windowsHide: true })
+          return json(response, 202, {
+            ok: true,
+            triggered: true,
+            message: '已在 Windows 主机弹出官方 UAC 授权提示，请在电脑屏幕点击「是」完成管理员重启（约 2-3 秒后自动恢复连接）。',
+            hostPrivilege: priv,
+          })
+        } catch (err) {
+          return json(response, 200, {
+            ok: false,
+            message: `未能弹出 UAC 授权窗口（或已取消）：${err?.message || err}。你也可以直接在 Windows 电脑双击 v2\\Start-Xingyu-v2-Admin.cmd 启动。`,
+            hostPrivilege: priv,
+          })
+        }
       }
       if (url.pathname === '/v1/mcp' && method === 'PUT') {
         const body = await jsonBody(request)

@@ -72,7 +72,7 @@
     @keyframes xyDeskSplashTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
     @keyframes xyDeskSplashBreath{0%,100%{transform:scale(.94);opacity:.72}50%{transform:scale(1.08);opacity:1}}
   </style>
-  <link rel="stylesheet" href="/desktop/styles.css?v=20261224mcp1" />
+  <link rel="stylesheet" href="/desktop/styles.css?v=20261224admin1" />
 </head>
 <body>
   <div id="xingyuSplash" aria-hidden="true">
@@ -300,6 +300,10 @@
             <input id="chkMcpDesktop" type="checkbox" checked />
             <span>允许免确认桌面/游戏操控（Gemini / GPT / DeepSeek 共用）</span>
           </label>
+          <div id="mcpPrivRow" class="mcp-priv-row">
+            <span id="mcpPrivText" class="mcp-priv-text">主机权限检测中…</span>
+            <button id="btnMcpElevate" class="pill-btn subtle small hidden" type="button" title="在 Windows 主机弹出官方 UAC 提示并以管理员权限重启网关与 cua-driver">🛡️ 管理员重启</button>
+          </div>
           <div id="mcpServerList" class="mcp-server-list"></div>
           <div class="mcp-actions-row">
             <button id="btnMcpDiscover" class="pill-btn subtle small" type="button">扫描本机 MCP</button>
@@ -442,6 +446,6 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/desktop/app.js?v=20261224mcp1"></script>
+  <script src="/desktop/app.js?v=20261224admin1"></script>
 </body>
 </html>

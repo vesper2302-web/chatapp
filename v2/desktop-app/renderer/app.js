@@ -1873,6 +1873,7 @@
 
   // Global MCP management (shared across Gemini / GPT / DeepSeek / DSH / HTTP API)
   state.globalMcp = null;
+  state.hostPrivilege = null;
   state.mcpTestState = {};
 
   function renderGlobalMcp() {
@@ -1881,6 +1882,23 @@
     if (!cfg || !listEl) return;
     if ($('chkGlobalMcp')) $('chkGlobalMcp').checked = cfg.enabled !== false;
     if ($('chkMcpDesktop')) $('chkMcpDesktop').checked = cfg.allowDesktopControl !== false;
+    const privText = $('mcpPrivText');
+    const privBtn = $('btnMcpElevate');
+    if (privText && state.hostPrivilege) {
+      if (state.hostPrivilege.isElevated) {
+        privText.textContent = '🛡️ 主机权限：管理员（可操控管理员窗口）';
+        privText.className = 'mcp-priv-text ok';
+        privBtn?.classList.add('hidden');
+      } else if (state.hostPrivilege.platform === 'win32') {
+        privText.textContent = '⚠️ 标准权限（管理员窗口会被系统拦截）';
+        privText.className = 'mcp-priv-text warn';
+        privBtn?.classList.remove('hidden');
+      } else {
+        privText.textContent = `主机平台：${state.hostPrivilege.platform}`;
+        privText.className = 'mcp-priv-text';
+        privBtn?.classList.add('hidden');
+      }
+    }
     const servers = Array.isArray(cfg.servers) ? cfg.servers : [];
     if (!servers.length) {
       listEl.innerHTML = '<div class="mcp-empty">暂未配置全局 MCP。点下方「扫描本机 MCP」可自动发现 cua-driver 等已安装工具。</div>';
@@ -1920,10 +1938,23 @@
       const res = await api('/v1/mcp');
       if (res?.config) {
         state.globalMcp = res.config;
+        state.hostPrivilege = res.hostPrivilege || null;
         renderGlobalMcp();
       }
     } catch {}
   }
+
+  $('btnMcpElevate')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/v1/mcp/elevate-host', { method: 'POST', body: '{}' });
+      showToast(res.message || '已触发 Windows 管理员重启', 5000);
+      if (res.triggered) {
+        setTimeout(() => void loadGlobalMcp(), 4000);
+      }
+    } catch (err) {
+      showToast(`请求失败：${err.message}`, 4000);
+    }
+  });
 
   $('chkGlobalMcp')?.addEventListener('change', async e => {
     try {

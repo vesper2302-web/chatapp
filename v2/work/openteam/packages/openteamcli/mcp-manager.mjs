@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -547,6 +547,24 @@ class HttpMcpConnection {
 // ============================================================
 // Global MCP Manager (persistence, CLI sync, live tool calls)
 // ============================================================
+
+let cachedHostElevation = null
+export function detectHostElevation() {
+  if (cachedHostElevation) return cachedHostElevation
+  let isElevated = false
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('net', ['session'], { stdio: 'ignore', windowsHide: true, timeout: 3000 })
+      isElevated = true
+    } catch {
+      isElevated = false
+    }
+  } else if (typeof process.geteuid === 'function') {
+    isElevated = process.geteuid() === 0
+  }
+  cachedHostElevation = { platform: process.platform, isElevated }
+  return cachedHostElevation
+}
 
 export function createGlobalMcpManager(options = {}) {
   const configPath = options.configPath || null

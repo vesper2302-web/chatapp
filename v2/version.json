@@ -1,5 +1,5 @@
 {
-  "version": "2.6.0",
+  "version": "2.6.1",
   "channel": "main",
-  "notes": "新增「全局 MCP（所有 AI 共用）」系统：统一管理 stdio / HTTP MCP 服务器并一键同步至所有 AI（Gemini/agy 自动解锁免确认 MCP 执行与长轮次超时、Codex 动态挂载、Claude 配置生成、DSH 与 OpenAI/DeepSeek/Gemini HTTP API 内置原生 MCP 工具调用循环）；自动发现并默认启用本机 cua-driver 桌面与游戏操控 MCP（看屏、点击、拖拽、按键，支持让 Gemini 协助游玩云顶之弈或操控任意 Windows 软件）"
+  "notes": "新增 Windows 官方管理员权限启动与高权限自启方案：提供 Start-Xingyu-v2-Admin.cmd（官方 UAC 提权并同步重启星语主机与 cua-driver 至高完整性权限）与 Install-Win-Host-Admin-Service.cmd（通过任务计划程序 /RL HIGHEST 注册登录后免重复 UAC 弹窗的管理员自启服务），并在桌面端与手机端全局 MCP 面板实时展示主机权限状态及一键「🛡️ 管理员重启」按钮"
 }
