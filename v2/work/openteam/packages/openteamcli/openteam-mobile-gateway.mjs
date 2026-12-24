@@ -13,6 +13,7 @@ import { createVoiceService } from './voice-service.mjs'
 import { createDeliveryMonitor } from './delivery-monitor.mjs'
 import { buildFilesPromptSection, detectLocalClisAsync, extractReadableFileText, PROVIDER_DEFAULTS, testBackendHealth } from './local-cli-runner.mjs'
 import { createLocalChatStore } from './local-store.mjs'
+import { createGlobalMcpManager } from './mcp-manager.mjs'
 import { analyzeMessageVideos, buildVideosPromptSection, detectVideoTools, extractVideoUrls } from './video-reader.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -302,6 +303,13 @@ export async function createMobileGateway(options = {}) {
   const voice = createMobileVoice(options.voice)
   const voiceService = options.voiceService ?? createVoiceService()
   const videoAnalyzer = options.videoAnalyzer ?? analyzeMessageVideos
+  const defaultMcpConfigPath = options.mcpConfigPath
+    || (options.storePath ? resolve(options.storePath, '..', 'global-mcp.json') : fileURLToPath(new URL('../../../../data/global-mcp.json', import.meta.url)))
+  const mcpManager = options.mcpManager ?? createGlobalMcpManager({
+    configPath: defaultMcpConfigPath,
+    skipCliSync: Boolean(options.skipMcpCliSync),
+    skipAutoDiscover: Boolean(options.skipMcpAutoDiscover),
+  })
   const localStore = createLocalChatStore({
     storePath: options.storePath,
     runsDir: options.runsDir,
@@ -309,6 +317,7 @@ export async function createMobileGateway(options = {}) {
     runHttpApi: options.runHttpApi,
     voiceService,
     videoAnalyzer,
+    mcpManager,
   })
   let usingStandalone = standalonePolicy === true
   let daemonUnavailableUntil = 0
@@ -708,6 +717,58 @@ export async function createMobileGateway(options = {}) {
         const [tools, voiceSt] = await Promise.all([detectVideoTools(), voiceService.status()])
         return json(response, 200, { ok: true, tools: tools.ready, asr: voiceSt.asr })
       }
+      if (url.pathname === '/v1/mcp' && method === 'GET') {
+        return json(response, 200, {
+          ok: true,
+          config: mcpManager.getConfig(),
+          sync: mcpManager.getSyncStatus(),
+        })
+      }
+      if (url.pathname === '/v1/mcp' && method === 'PUT') {
+        const body = await jsonBody(request)
+        const updated = await mcpManager.updateSettings(body || {})
+        return json(response, 200, { ok: true, ...updated })
+      }
+      if (url.pathname === '/v1/mcp/discover' && method === 'POST') {
+        const res = await mcpManager.discoverAndMerge()
+        return json(response, 200, { ok: true, ...res })
+      }
+      if (url.pathname === '/v1/mcp/sync' && method === 'POST') {
+        const sync = await mcpManager.syncToAgyCli()
+        return json(response, 200, { ok: true, sync, config: mcpManager.getConfig() })
+      }
+      if (url.pathname === '/v1/mcp/import-json' && method === 'POST') {
+        const body = await jsonBody(request)
+        try {
+          const res = await mcpManager.importJson(body?.json ?? body?.mcpServers ?? body)
+          return json(response, 200, { ok: true, ...res })
+        } catch (err) {
+          throw apiError(400, err?.message || 'invalid_mcp_json')
+        }
+      }
+      if (url.pathname === '/v1/mcp/servers' && method === 'POST') {
+        const body = await jsonBody(request)
+        const res = await mcpManager.upsertServer(body || {})
+        return json(response, 201, { ok: true, ...res })
+      }
+      const mcpServerMatch = url.pathname.match(/^\/v1\/mcp\/servers\/([^/]+?)(?:\/(test))?$/)
+      if (mcpServerMatch) {
+        const serverId = decodeURIComponent(mcpServerMatch[1])
+        const sub = mcpServerMatch[2] || ''
+        if (sub === 'test' && method === 'POST') {
+          const result = await mcpManager.testServer(serverId)
+          return json(response, 200, result)
+        }
+        if (!sub && method === 'PATCH') {
+          const body = await jsonBody(request)
+          const res = await mcpManager.patchServer(serverId, body || {})
+          return json(response, 200, { ok: true, ...res })
+        }
+        if (!sub && method === 'DELETE') {
+          const res = await mcpManager.removeServer(serverId)
+          return json(response, 200, { ok: true, ...res })
+        }
+      }
       if (method === 'POST' && url.pathname === '/v1/voice/transcribe') {
         const contentType = String(request.headers['content-type'] || '').toLowerCase()
         let buffer
@@ -1068,6 +1129,7 @@ export async function createMobileGateway(options = {}) {
     port: server.address().port, token,
     close: () => new Promise(done => {
       clearInterval(timer)
+      void mcpManager.close().catch(() => {})
       try { voiceService.close?.() } catch {}
       for (const peer of peers) peer.socket.destroy()
       server.close(() => { void monitor.flush().then(done) })

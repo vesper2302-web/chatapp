@@ -1900,7 +1900,52 @@
     el.currentGatewayLabel.textContent = getApiOrigin();
     renderRoleSettings();
     void loadBackendDetection();
+    void loadMobileGlobalMcp();
     openSheet(el.settingsSheet);
+  }
+
+  let mobileMcpConfig = null;
+  const mobileMcpTestMsg = {};
+
+  function renderMobileGlobalMcp() {
+    const list = $('mobileMcpList');
+    if (!list || !mobileMcpConfig) return;
+    if ($('chkMobileGlobalMcp')) $('chkMobileGlobalMcp').checked = mobileMcpConfig.enabled !== false;
+    if ($('chkMobileMcpDesktop')) $('chkMobileMcpDesktop').checked = mobileMcpConfig.allowDesktopControl !== false;
+    const servers = Array.isArray(mobileMcpConfig.servers) ? mobileMcpConfig.servers : [];
+    if (!servers.length) {
+      list.innerHTML = '<div class="mobile-mcp-desc">暂未配置全局 MCP，可点击下方「扫描本机 MCP」自动发现。</div>';
+      return;
+    }
+    list.innerHTML = servers.map(s => `
+      <div class="mobile-mcp-item">
+        <div class="mobile-mcp-head">
+          <span>${escapeHtml(s.name)} <small style="opacity:.65">(${escapeHtml(s.transport)})</small></span>
+          <label class="switch">
+            <input type="checkbox" data-mobile-mcp-toggle="${escapeHtml(s.id)}"${s.enabled ? ' checked' : ''} />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="mobile-mcp-desc">${escapeHtml(s.description || (s.transport === 'http' ? s.url : [s.command, ...(s.args || [])].join(' ')))}</div>
+        <div class="mobile-mcp-foot">
+          <span>${escapeHtml(mobileMcpTestMsg[s.id] || (s.enabled ? '所有 AI 可用' : '已停用'))}</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="pill-btn subtle" style="padding:2px 9px;font-size:11px" data-mobile-mcp-test="${escapeHtml(s.id)}">测试</button>
+            <button type="button" class="pill-btn subtle" style="padding:2px 9px;font-size:11px" data-mobile-mcp-del="${escapeHtml(s.id)}">删除</button>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function loadMobileGlobalMcp() {
+    try {
+      const res = await api('/v1/mcp');
+      if (res?.config) {
+        mobileMcpConfig = res.config;
+        renderMobileGlobalMcp();
+      }
+    } catch {}
   }
 
   async function saveChatName(event) {
@@ -3307,6 +3352,90 @@
 
     el.btnNewChat.addEventListener('click', () => showNewChatDialog());
     el.btnClearChatInSettings.addEventListener('click', () => showNewChatDialog());
+    $('chkMobileGlobalMcp')?.addEventListener('change', async event => {
+      try {
+        const res = await api('/v1/mcp', { method: 'PUT', body: JSON.stringify({ enabled: event.target.checked }) });
+        mobileMcpConfig = res.config;
+        renderMobileGlobalMcp();
+        showToast(event.target.checked ? '已开启全局 MCP' : '已关闭全局 MCP');
+      } catch (err) {
+        showToast(`更新失败：${err.message}`);
+      }
+    });
+    $('chkMobileMcpDesktop')?.addEventListener('change', async event => {
+      try {
+        const res = await api('/v1/mcp', { method: 'PUT', body: JSON.stringify({ allowDesktopControl: event.target.checked }) });
+        mobileMcpConfig = res.config;
+        renderMobileGlobalMcp();
+        showToast(event.target.checked ? '已允许桌面/游戏操控 MCP' : '已关闭桌面操控免确认');
+      } catch (err) {
+        showToast(`更新失败：${err.message}`);
+      }
+    });
+    $('btnMobileMcpDiscover')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/v1/mcp/discover', { method: 'POST', body: '{}' });
+        mobileMcpConfig = res.config;
+        renderMobileGlobalMcp();
+        showToast(`发现 ${res.discoveredCount} 个本机 MCP（新增 ${res.added} 个）`);
+      } catch (err) {
+        showToast(`扫描失败：${err.message}`);
+      }
+    });
+    $('btnMobileMcpImport')?.addEventListener('click', async () => {
+      const raw = window.prompt('请粘贴标准 mcpServers JSON：', '{"mcpServers":{}}');
+      if (!raw || !raw.trim()) return;
+      try {
+        const res = await api('/v1/mcp/import-json', { method: 'POST', body: JSON.stringify({ json: raw.trim() }) });
+        mobileMcpConfig = res.config;
+        renderMobileGlobalMcp();
+        showToast(`已导入 ${res.imported} 个全局 MCP`);
+      } catch (err) {
+        showToast(`导入失败：${err.message}`);
+      }
+    });
+    $('mobileMcpList')?.addEventListener('change', async event => {
+      const toggle = event.target.closest('[data-mobile-mcp-toggle]');
+      if (!toggle) return;
+      const id = toggle.dataset.mobileMcpToggle;
+      try {
+        const res = await api(`/v1/mcp/servers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled: toggle.checked }) });
+        mobileMcpConfig = res.config;
+        renderMobileGlobalMcp();
+        showToast(`${id} 已${toggle.checked ? '启用' : '停用'}`);
+      } catch (err) {
+        showToast(`操作失败：${err.message}`);
+      }
+    });
+    $('mobileMcpList')?.addEventListener('click', async event => {
+      const testBtn = event.target.closest('[data-mobile-mcp-test]');
+      if (testBtn) {
+        const id = testBtn.dataset.mobileMcpTest;
+        mobileMcpTestMsg[id] = '正在连接检测…';
+        renderMobileGlobalMcp();
+        try {
+          const res = await api(`/v1/mcp/servers/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' });
+          mobileMcpTestMsg[id] = res.ok ? `✓ 已连接 · ${res.toolCount} 个工具` : `✗ ${res.error || '连接失败'}`;
+        } catch (err) {
+          mobileMcpTestMsg[id] = `✗ ${err.message}`;
+        }
+        renderMobileGlobalMcp();
+        return;
+      }
+      const delBtn = event.target.closest('[data-mobile-mcp-del]');
+      if (delBtn) {
+        const id = delBtn.dataset.mobileMcpDel;
+        try {
+          const res = await api(`/v1/mcp/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          mobileMcpConfig = res.config;
+          delete mobileMcpTestMsg[id];
+          renderMobileGlobalMcp();
+          showToast(`已删除 MCP「${id}」`);
+        } catch (err) {
+          showToast(`删除失败：${err.message}`);
+        }
+      }
+    });
     $('btnResetPages').addEventListener('click', () => clearCurrentChat(true));
     $('btnClearHistory').addEventListener('click', () => clearCurrentChat(false));
     $('btnConfirmRoleNewChat').addEventListener('click', startRoleNewChat);

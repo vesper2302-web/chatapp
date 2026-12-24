@@ -1363,12 +1363,13 @@
       updateStatusUI();
       state.chats = chatsPayload?.chats || [];
       renderChatList();
-      // Load CLI environment detection asynchronously so it never blocks first chat render
+      // Load CLI environment detection & Global MCP asynchronously so they never block first chat render
       void api('/v1/backends/detect').then(det => {
         state.detected = det;
         renderDetect();
         if (state.roles.length) renderRoleCards();
       }).catch(() => {});
+      void loadGlobalMcp();
       if (state.chats.length) {
         const chosen = state.chats.find(c => c.id === state.chatId) || state.chats[0];
         await selectChat(chosen.id);
@@ -1868,6 +1869,180 @@
     localStorage.setItem(STORAGE.token, state.token);
     $('authDialog').close();
     void bootstrap();
+  });
+
+  // Global MCP management (shared across Gemini / GPT / DeepSeek / DSH / HTTP API)
+  state.globalMcp = null;
+  state.mcpTestState = {};
+
+  function renderGlobalMcp() {
+    const cfg = state.globalMcp;
+    const listEl = $('mcpServerList');
+    if (!cfg || !listEl) return;
+    if ($('chkGlobalMcp')) $('chkGlobalMcp').checked = cfg.enabled !== false;
+    if ($('chkMcpDesktop')) $('chkMcpDesktop').checked = cfg.allowDesktopControl !== false;
+    const servers = Array.isArray(cfg.servers) ? cfg.servers : [];
+    if (!servers.length) {
+      listEl.innerHTML = '<div class="mcp-empty">暂未配置全局 MCP。点下方「扫描本机 MCP」可自动发现 cua-driver 等已安装工具。</div>';
+      return;
+    }
+    listEl.innerHTML = servers.map(s => {
+      const test = state.mcpTestState[s.id];
+      const msgClass = test ? (test.ok ? 'ok' : 'err') : '';
+      const msgText = test ? test.text : (s.enabled ? '已对所有 AI 启用' : '已停用');
+      return `
+        <div class="mcp-server-item" data-mcp-id="${escapeHtml(s.id)}">
+          <div class="mcp-server-top">
+            <div class="mcp-server-title">
+              <span class="dot ${s.enabled && cfg.enabled ? 'ok' : ''}"></span>
+              <strong title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</strong>
+              <span class="mcp-tag">${escapeHtml(s.transport)}</span>
+            </div>
+            <label class="mcp-switch">
+              <input type="checkbox" class="chk-mcp-item" data-mcp-toggle="${escapeHtml(s.id)}"${s.enabled ? ' checked' : ''} />
+            </label>
+          </div>
+          <div class="mcp-server-desc">${escapeHtml(s.description || (s.transport === 'http' ? s.url : [s.command, ...(s.args || [])].join(' ')))}</div>
+          <div class="mcp-server-foot">
+            <span class="mcp-test-msg ${msgClass}" title="${escapeHtml(msgText)}">${escapeHtml(msgText)}</span>
+            <div class="mcp-server-btns">
+              <button type="button" class="msg-action-btn" data-mcp-test="${escapeHtml(s.id)}">测试</button>
+              <button type="button" class="msg-action-btn danger" data-mcp-del="${escapeHtml(s.id)}">删除</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function loadGlobalMcp() {
+    try {
+      const res = await api('/v1/mcp');
+      if (res?.config) {
+        state.globalMcp = res.config;
+        renderGlobalMcp();
+      }
+    } catch {}
+  }
+
+  $('chkGlobalMcp')?.addEventListener('change', async e => {
+    try {
+      const res = await api('/v1/mcp', { method: 'PUT', body: JSON.stringify({ enabled: e.target.checked }) });
+      state.globalMcp = res.config;
+      renderGlobalMcp();
+      showToast(e.target.checked ? '已开启全局 MCP（所有 AI 可用）' : '已关闭全局 MCP');
+    } catch (err) {
+      showToast(`更新失败：${err.message}`);
+    }
+  });
+  $('chkMcpDesktop')?.addEventListener('change', async e => {
+    try {
+      const res = await api('/v1/mcp', { method: 'PUT', body: JSON.stringify({ allowDesktopControl: e.target.checked }) });
+      state.globalMcp = res.config;
+      renderGlobalMcp();
+      showToast(e.target.checked ? '已允许 AI 免确认调用桌面/游戏操控 MCP' : '已切换为受限沙箱模式');
+    } catch (err) {
+      showToast(`更新失败：${err.message}`);
+    }
+  });
+  $('btnMcpDiscover')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/v1/mcp/discover', { method: 'POST', body: '{}' });
+      state.globalMcp = res.config;
+      renderGlobalMcp();
+      showToast(`扫描完成：发现 ${res.discoveredCount} 个本机 MCP（新增 ${res.added} 个）并已同步`);
+    } catch (err) {
+      showToast(`扫描失败：${err.message}`);
+    }
+  });
+  $('mcpServerList')?.addEventListener('change', async e => {
+    const toggle = e.target.closest('[data-mcp-toggle]');
+    if (!toggle) return;
+    const id = toggle.dataset.mcpToggle;
+    try {
+      const res = await api(`/v1/mcp/servers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled: toggle.checked }) });
+      state.globalMcp = res.config;
+      renderGlobalMcp();
+      showToast(`${id} 已${toggle.checked ? '启用并同步给所有 AI' : '停用'}`);
+    } catch (err) {
+      showToast(`切换失败：${err.message}`);
+    }
+  });
+  $('mcpServerList')?.addEventListener('click', async e => {
+    const testBtn = e.target.closest('[data-mcp-test]');
+    if (testBtn) {
+      const id = testBtn.dataset.mcpTest;
+      state.mcpTestState[id] = { ok: false, text: '正在连接检测…' };
+      renderGlobalMcp();
+      try {
+        const res = await api(`/v1/mcp/servers/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' });
+        state.mcpTestState[id] = res.ok
+          ? { ok: true, text: `✓ 已连接 · ${res.toolCount} 个工具 (${res.elapsedMs}ms)` }
+          : { ok: false, text: `✗ ${res.error || '连接失败'}` };
+      } catch (err) {
+        state.mcpTestState[id] = { ok: false, text: `✗ ${err.message}` };
+      }
+      renderGlobalMcp();
+      return;
+    }
+    const delBtn = e.target.closest('[data-mcp-del]');
+    if (delBtn) {
+      const id = delBtn.dataset.mcpDel;
+      try {
+        const res = await api(`/v1/mcp/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        state.globalMcp = res.config;
+        delete state.mcpTestState[id];
+        renderGlobalMcp();
+        showToast(`已移除全局 MCP「${id}」`);
+      } catch (err) {
+        showToast(`移除失败：${err.message}`);
+      }
+    }
+  });
+  $('mcpInTransport')?.addEventListener('change', e => {
+    const isHttp = e.target.value === 'http';
+    $('mcpFieldCmd')?.classList.toggle('hidden', isHttp);
+    $('mcpFieldArgs')?.classList.toggle('hidden', isHttp);
+    $('mcpFieldUrl')?.classList.toggle('hidden', !isHttp);
+  });
+  $('btnMcpAddOpen')?.addEventListener('click', () => $('mcpAddDialog')?.showModal());
+  $('btnCloseMcpAdd')?.addEventListener('click', () => $('mcpAddDialog')?.close());
+  $('btnCancelMcpAdd')?.addEventListener('click', () => $('mcpAddDialog')?.close());
+  $('mcpAddForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const rawJson = $('mcpInJson').value.trim();
+    try {
+      if (rawJson) {
+        const res = await api('/v1/mcp/import-json', { method: 'POST', body: JSON.stringify({ json: rawJson }) });
+        state.globalMcp = res.config;
+        renderGlobalMcp();
+        $('mcpInJson').value = '';
+        $('mcpAddDialog').close();
+        showToast(`已导入 ${res.imported} 个全局 MCP 并同步所有 AI`);
+        return;
+      }
+      const name = $('mcpInName').value.trim();
+      const transport = $('mcpInTransport').value;
+      const command = $('mcpInCommand').value.trim();
+      const args = $('mcpInArgs').value.trim();
+      const url = $('mcpInUrl').value.trim();
+      const description = $('mcpInDesc').value.trim();
+      if (!name) return showToast('请填写 MCP 名称');
+      const res = await api('/v1/mcp/servers', {
+        method: 'POST',
+        body: JSON.stringify({ name, transport, command, args, url, description, enabled: true }),
+      });
+      state.globalMcp = res.config;
+      renderGlobalMcp();
+      $('mcpAddForm').reset();
+      $('mcpFieldCmd')?.classList.remove('hidden');
+      $('mcpFieldArgs')?.classList.remove('hidden');
+      $('mcpFieldUrl')?.classList.add('hidden');
+      $('mcpAddDialog').close();
+      showToast(`已添加全局 MCP「${name}」并同步给所有 AI`);
+    } catch (err) {
+      showToast(`保存失败：${err.message}`, 3500);
+    }
   });
 
   if (window.xingyuDesktop?.getPlatform) {

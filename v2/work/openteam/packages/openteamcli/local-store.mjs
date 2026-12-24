@@ -184,6 +184,7 @@ export function createLocalChatStore(options = {}) {
   const apiExecutor = options.runHttpApi || runHttpApi
   const voiceService = options.voiceService || null
   const videoAnalyzer = options.videoAnalyzer || analyzeMessageVideos
+  const mcpManager = options.mcpManager || null
   const batchDelayMs = Number.isFinite(options.batchDelayMs) ? Math.max(0, options.batchDelayMs) : 1500
   const batchMaxWaitMs = Number.isFinite(options.batchMaxWaitMs) ? Math.max(batchDelayMs, options.batchMaxWaitMs) : 5500
 
@@ -935,6 +936,7 @@ export function createLocalChatStore(options = {}) {
           runsDir,
           signal: controller.signal,
           onChunk,
+          mcpManager,
         })
       } else if (role.backendMode === 'api') {
         result = await apiExecutor({
@@ -947,6 +949,7 @@ export function createLocalChatStore(options = {}) {
           files: fileInputs,
           signal: controller.signal,
           onChunk,
+          mcpManager,
         })
       } else {
         throw new Error(`角色「${role.name}」当前设为「网页接口」，但电脑端 OpenTeam 浏览器扩展未连接。你可以在「设置 → 角色接口」切换为「本地 CLI」或「HTTP API」，或打开 Edge 加载 OpenTeam 扩展。`)

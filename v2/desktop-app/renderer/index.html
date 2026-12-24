@@ -72,7 +72,7 @@
     @keyframes xyDeskSplashTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
     @keyframes xyDeskSplashBreath{0%,100%{transform:scale(.94);opacity:.72}50%{transform:scale(1.08);opacity:1}}
   </style>
-  <link rel="stylesheet" href="/desktop/styles.css?v=20261223video1" />
+  <link rel="stylesheet" href="/desktop/styles.css?v=20261224mcp1" />
 </head>
 <body>
   <div id="xingyuSplash" aria-hidden="true">
@@ -288,6 +288,25 @@
           <button id="btnRedetect" class="pill-btn subtle small" type="button">重新扫描本机 CLI</button>
         </div>
 
+        <div class="inspector-card mcp-card">
+          <div class="mcp-card-head">
+            <div class="card-title" style="margin:0">🌐 全局 MCP（所有 AI 共用）</div>
+            <label class="mcp-switch" title="全局 MCP 总开关">
+              <input id="chkGlobalMcp" type="checkbox" checked />
+              <span>启用</span>
+            </label>
+          </div>
+          <label class="mcp-check-row" title="开启后 agy / codex / claude 可免确认直接调用桌面与游戏操控类 MCP（如 cua-driver 打云顶之弈）">
+            <input id="chkMcpDesktop" type="checkbox" checked />
+            <span>允许免确认桌面/游戏操控（Gemini / GPT / DeepSeek 共用）</span>
+          </label>
+          <div id="mcpServerList" class="mcp-server-list"></div>
+          <div class="mcp-actions-row">
+            <button id="btnMcpDiscover" class="pill-btn subtle small" type="button">扫描本机 MCP</button>
+            <button id="btnMcpAddOpen" class="pill-btn active small" type="button">＋ 添加 / 导入</button>
+          </div>
+        </div>
+
         <div class="inspector-card">
           <div class="card-title">当前群聊名称</div>
           <form id="renameChatForm" class="inline-form">
@@ -376,7 +395,53 @@
     </form>
   </dialog>
 
+  <!-- Add / Import Global MCP Dialog -->
+  <dialog id="mcpAddDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>🌐 添加或导入全局 MCP</h3>
+      <button id="btnCloseMcpAdd" class="mini-close" type="button">×</button>
+    </div>
+    <p class="modal-desc">添加到这里后，所有 AI 角色（Gemini / GPT / DeepSeek / DSH / HTTP API）将自动共用该 MCP 工具。</p>
+    <form id="mcpAddForm" class="modal-form">
+      <label class="field">
+        <span>名称（英文字母/数字/短横线）</span>
+        <input id="mcpInName" type="text" placeholder="例如：cua-driver 或 filesystem" />
+      </label>
+      <label class="field">
+        <span>连接方式</span>
+        <select id="mcpInTransport">
+          <option value="stdio">本地命令（stdio）</option>
+          <option value="http">远程 / 本地地址（http）</option>
+        </select>
+      </label>
+      <label class="field" id="mcpFieldCmd">
+        <span>启动命令（command）</span>
+        <input id="mcpInCommand" type="text" placeholder="例如：npx 或 cua-driver.exe" />
+      </label>
+      <label class="field" id="mcpFieldArgs">
+        <span>启动参数（空格分隔）</span>
+        <input id="mcpInArgs" type="text" placeholder="例如：mcp 或 -y @modelcontextprotocol/server-filesystem C:\work" />
+      </label>
+      <label class="field hidden" id="mcpFieldUrl">
+        <span>MCP HTTP 地址</span>
+        <input id="mcpInUrl" type="url" placeholder="例如：http://127.0.0.1:18060/mcp" />
+      </label>
+      <label class="field">
+        <span>用途说明（可选）</span>
+        <input id="mcpInDesc" type="text" placeholder="例如：桌面与游戏操控（云顶之弈看屏与点击）" />
+      </label>
+      <label class="field">
+        <span>或直接粘贴标准 mcpServers JSON（填写后优先按 JSON 批量导入）</span>
+        <textarea id="mcpInJson" rows="4" placeholder='{"mcpServers":{"demo":{"command":"npx","args":["-y","..."]}}}' style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-family:monospace;font-size:12px;"></textarea>
+      </label>
+      <div class="modal-footer">
+        <button id="btnCancelMcpAdd" type="button" class="pill-btn subtle">取消</button>
+        <button type="submit" class="pill-btn active">保存并同步所有 AI</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/desktop/app.js?v=20261223video1"></script>
+  <script src="/desktop/app.js?v=20261224mcp1"></script>
 </body>
 </html>

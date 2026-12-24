@@ -88,7 +88,7 @@
     @keyframes xySplashTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
     @keyframes xySplashBreath{0%,100%{transform:scale(.94);opacity:.72}50%{transform:scale(1.08);opacity:1}}
   </style>
-  <link rel="stylesheet" href="/styles.css?v=20261223video1" />
+  <link rel="stylesheet" href="/styles.css?v=20261224mcp1" />
 </head>
 <body>
   <div id="xingyuSplash" aria-hidden="true">
@@ -393,6 +393,35 @@
         <div id="roleSettingsList" class="role-settings-list"></div>
 
         <div class="settings-divider"></div>
+        <div class="settings-section mcp-mobile-section">
+          <div class="section-row">
+            <div>
+              <div class="section-title">🌐 全局 MCP（所有 AI 共用）</div>
+              <div class="section-desc">开启后 Gemini / GPT / DeepSeek / API 共用同一套 MCP 工具（含桌面/云顶之弈操控）</div>
+            </div>
+            <label class="switch">
+              <input id="chkMobileGlobalMcp" type="checkbox" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="section-row">
+            <div>
+              <div class="section-title">允许桌面/游戏操控</div>
+              <div class="section-desc">免确认调用 cua-driver 等桌面自动化工具</div>
+            </div>
+            <label class="switch">
+              <input id="chkMobileMcpDesktop" type="checkbox" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div id="mobileMcpList" class="mobile-mcp-list"></div>
+          <div class="mobile-mcp-actions">
+            <button id="btnMobileMcpDiscover" class="pill-btn subtle" type="button">扫描本机 MCP</button>
+            <button id="btnMobileMcpImport" class="pill-btn subtle" type="button">导入 JSON</button>
+          </div>
+        </div>
+
+        <div class="settings-divider"></div>
         <div class="settings-section">
           <div class="section-row">
             <div>
@@ -476,6 +505,6 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="/app.js?v=20261223video1"></script>
+  <script src="/app.js?v=20261224mcp1"></script>
 </body>
 </html>

@@ -746,6 +746,7 @@ export async function runLocalCli({
   retryDelayMs = 1500,
   signal,
   onChunk,
+  mcpManager = null,
 }) {
   const cmdRaw = String(cliCommand || '').trim()
   let detected = null
@@ -783,6 +784,7 @@ export async function runLocalCli({
           signal,
           onChunk,
           providerTag: 'local-cli:lms-http',
+          mcpManager,
         })
       }
     } catch {
@@ -862,6 +864,29 @@ export async function runLocalCli({
     effectivePrompt += buildFilesPromptSection(savedFiles, true)
   }
 
+  const mcpConfig = mcpManager?.getConfig?.() || null
+  const enabledMcpServers = mcpManager?.getEnabledServers?.() || []
+  const mcpActive = Boolean(mcpConfig?.enabled && enabledMcpServers.length > 0)
+  const allowMcpControl = Boolean(mcpActive && mcpConfig?.allowDesktopControl !== false)
+  const effectiveTimeoutMs = mcpActive
+    ? Math.max(timeoutMs, (Number(mcpConfig?.turnTimeoutSec) || 480) * 1000)
+    : timeoutMs
+
+  if (mcpActive) {
+    effectivePrompt += mcpManager.buildGlobalMcpPromptNote()
+  }
+
+  let dshMcpTools = []
+  if (isDsh && mcpActive && !cliArgs?.trim()) {
+    try {
+      dshMcpTools = await mcpManager.listEnabledTools(40)
+      if (dshMcpTools.length) {
+        const toolLines = dshMcpTools.map(t => `- server="${t.serverName}", tool="${t.toolName}": ${t.description || 'MCP 工具'}`).join('\n')
+        effectivePrompt += `\n\n【DSH 全局 MCP 工具调用协议】\n当你需要调用上述 MCP 工具时，请单独输出一行：\n[[MCP_CALL {"server":"服务器名","tool":"工具名","arguments":{}}]]\n系统会自动执行该工具并把真实结果返回给你；不需要调用工具时请直接正常回答。\n可用工具列表：\n${toolLines}`
+      }
+    } catch {}
+  }
+
   let args = []
   let feedStdin = false
 
@@ -880,7 +905,9 @@ export async function runLocalCli({
     }).filter(Boolean)
     feedStdin = !usedPromptPlaceholder
   } else if (isAgy) {
-    args = ['--output-format', 'text', '--sandbox', '--disable-slash-commands']
+    args = allowMcpControl
+      ? ['--output-format', 'text', '--dangerously-skip-permissions', '--disable-slash-commands']
+      : ['--output-format', 'text', '--sandbox', '--disable-slash-commands']
     if (savedImages.length > 0 || savedFiles.length > 0) args.push('--add-dir', taskDir)
     if (cliModel) args.push('--model', cliModel)
     args.push('-p', effectivePrompt)
@@ -893,12 +920,15 @@ export async function runLocalCli({
   } else if (isCodex) {
     args = [
       'exec',
-      '--sandbox', 'read-only',
+      ...(allowMcpControl ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', 'read-only']),
       '--skip-git-repo-check',
       '--ephemeral',
       '-C', taskDir,
       '-o', codexOutFile,
     ]
+    if (mcpActive && mcpManager?.buildCodexOverrideArgs) {
+      args.push(...mcpManager.buildCodexOverrideArgs())
+    }
     for (const img of savedImages) args.push('-i', img.path)
     if (cliModel) args.push('-m', cliModel)
     args.push('-')
@@ -913,6 +943,11 @@ export async function runLocalCli({
     feedStdin = true
   } else if (isClaude) {
     args = ['-p', effectivePrompt, '--output-format', 'text']
+    if (mcpActive && mcpManager?.writeClaudeMcpConfigFile) {
+      const mcpFile = mcpManager.writeClaudeMcpConfigFile(taskDir)
+      if (mcpFile) args.push('--mcp-config', mcpFile)
+      if (allowMcpControl) args.push('--dangerously-skip-permissions')
+    }
     if (cliModel) args.push('--model', cliModel)
     feedStdin = false
   } else if (isOpenCode) {
@@ -1049,7 +1084,7 @@ export async function runLocalCli({
     }
   })
 
-  const deadlineAt = Date.now() + timeoutMs
+  const deadlineAt = Date.now() + effectiveTimeoutMs
   const totalAttempts = Math.max(1, Number.isFinite(maxRetries) ? Math.floor(maxRetries) + 1 : 3)
   let lastError
   try {
@@ -1058,7 +1093,35 @@ export async function runLocalCli({
       const remainingMs = deadlineAt - Date.now()
       if (attempt > 0 && remainingMs < 15_000) break
       try {
-        return await runOnce(Math.max(1000, remainingMs))
+        const res = await runOnce(Math.max(1000, remainingMs))
+        if (isDsh && dshMcpTools.length > 0 && !cliArgs?.trim()) {
+          let currentText = res.text || ''
+          let rollingPrompt = effectivePrompt
+          for (let round = 0; round < 6; round++) {
+            const match = currentText.match(/\[\[MCP_CALL\s+(\{[\s\S]*?\})\s*\]\]/)
+            if (!match) break
+            let reqObj
+            try { reqObj = JSON.parse(match[1]) } catch { break }
+            let toolSummary = ''
+            try {
+              const callOut = await mcpManager.callTool(reqObj.server, reqObj.tool, reqObj.arguments || {})
+              toolSummary = callOut.text.slice(0, 8000)
+            } catch (toolErr) {
+              toolSummary = `工具调用失败：${toolErr?.message || toolErr}`
+            }
+            rollingPrompt += `\n\n【你刚才调用的 MCP 工具结果 (${reqObj.server}.${reqObj.tool})】\n${toolSummary}\n\n请基于以上真实结果继续执行下一步（如需继续调用请再次输出 [[MCP_CALL ...]]，否则直接用中文回复用户）。`
+            const profile = cliModel || 'headless'
+            args = ['--profile', profile, rollingPrompt]
+            spawnArgs = isWinScript && isDsh && spawnCmd === process.execPath
+              ? [spawnArgs[0], ...args]
+              : (isWinScript ? ['/d', '/c', binPath, ...args] : args)
+            const nextRemaining = Math.max(10_000, deadlineAt - Date.now())
+            const nextRes = await runOnce(nextRemaining)
+            currentText = nextRes.text || ''
+          }
+          res.text = currentText
+        }
+        return res
       } catch (err) {
         lastError = err
         const canRetry =
@@ -1083,6 +1146,30 @@ export async function runLocalCli({
   }
 }
 
+function sanitizeGeminiSchema(schema) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return { type: 'object', properties: {} }
+  const out = {}
+  const allowedKeys = new Set(['type', 'description', 'enum', 'items', 'properties', 'required', 'nullable'])
+  for (const [k, v] of Object.entries(schema)) {
+    if (!allowedKeys.has(k) || v === undefined) continue
+    if (k === 'properties' && v && typeof v === 'object') {
+      const props = {}
+      for (const [pk, pv] of Object.entries(v)) {
+        props[pk] = sanitizeGeminiSchema(pv)
+      }
+      out.properties = props
+    } else if (k === 'items' && v && typeof v === 'object') {
+      out.items = sanitizeGeminiSchema(v)
+    } else if (k === 'type' && Array.isArray(v)) {
+      out.type = v.find(t => t !== 'null') || 'string'
+    } else {
+      out[k] = v
+    }
+  }
+  if (!out.type) out.type = 'object'
+  return out
+}
+
 export async function runHttpApi({
   provider = 'chatgpt',
   apiBaseUrl = '',
@@ -1095,6 +1182,7 @@ export async function runHttpApi({
   signal,
   onChunk,
   providerTag,
+  mcpManager = null,
 }) {
   const apiFiles = (Array.isArray(files) ? files : []).map(f => {
     const buf = Buffer.isBuffer(f?.buffer)
@@ -1108,7 +1196,23 @@ export async function runHttpApi({
       extractedText: extractReadableFileText(buf, f.fileName || f.name, f.mimeType),
     }
   }).filter(Boolean)
-  const effectivePrompt = apiFiles.length ? `${prompt}${buildFilesPromptSection(apiFiles, false)}` : prompt
+  let effectivePrompt = apiFiles.length ? `${prompt}${buildFilesPromptSection(apiFiles, false)}` : prompt
+  const mcpConfig = mcpManager?.getConfig?.() || null
+  const enabledMcpServers = mcpManager?.getEnabledServers?.() || []
+  const mcpActive = Boolean(mcpConfig?.enabled && enabledMcpServers.length > 0)
+  let mcpTools = []
+  const mcpToolByFqName = new Map()
+  if (mcpActive) {
+    effectivePrompt += mcpManager.buildGlobalMcpPromptNote()
+    try {
+      mcpTools = await mcpManager.listEnabledTools(48)
+      for (const t of mcpTools) mcpToolByFqName.set(t.fqName, t)
+    } catch {}
+  }
+  const effectiveTimeoutMs = mcpActive
+    ? Math.max(timeoutMs, (Number(mcpConfig?.turnTimeoutSec) || 480) * 1000)
+    : timeoutMs
+
   const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.chatgpt
   const baseUrl = (apiBaseUrl || defaults.apiBaseUrl).trim().replace(/\/+$/, '')
   const model = (apiModel || defaults.apiModel).trim()
@@ -1127,7 +1231,7 @@ export async function runHttpApi({
   }).filter(Boolean)
 
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new Error('API 请求超时')), timeoutMs)
+  const timer = setTimeout(() => controller.abort(new Error('API 请求超时')), effectiveTimeoutMs)
   const onParentAbort = () => controller.abort(new Error('已停止生成'))
   signal?.addEventListener('abort', onParentAbort, { once: true })
 
@@ -1136,22 +1240,63 @@ export async function runHttpApi({
     if (isGeminiRest) {
       if (!key) throw new Error('尚未配置 Gemini API Key')
       const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`
-      const parts = [{ text: effectivePrompt }, ...normalizedImages.map(img => ({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } }))]
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-        }),
-        signal: controller.signal,
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        throw new Error(data?.error?.message || `Gemini API 错误 (HTTP ${res.status})`)
+      const contents = [{
+        role: 'user',
+        parts: [{ text: effectivePrompt }, ...normalizedImages.map(img => ({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } }))],
+      }]
+      const geminiTools = mcpTools.length
+        ? [{
+            functionDeclarations: mcpTools.map(t => ({
+              name: t.fqName,
+              description: `[${t.serverName}] ${t.description || t.toolName}`,
+              parameters: sanitizeGeminiSchema(t.inputSchema),
+            })),
+          }]
+        : undefined
+      for (let round = 0; round < 10; round++) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents,
+            ...(geminiTools ? { tools: geminiTools } : {}),
+          }),
+          signal: controller.signal,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(data?.error?.message || `Gemini API 错误 (HTTP ${res.status})`)
+        }
+        const modelContent = data?.candidates?.[0]?.content
+        const parts = modelContent?.parts || []
+        const fnCalls = parts.filter(p => p?.functionCall?.name)
+        if (!fnCalls.length || !mcpToolByFqName.size) {
+          const text = parts.map(p => p.text || '').join('').trim()
+          if (text) onChunk?.(text)
+          return { text: text || '（模型未返回正文）', provider: providerTag || 'api:gemini', model }
+        }
+        contents.push({ role: 'model', parts })
+        const responseParts = []
+        for (const callPart of fnCalls) {
+          const fc = callPart.functionCall
+          const spec = mcpToolByFqName.get(fc.name)
+          if (!spec) {
+            responseParts.push({ functionResponse: { name: fc.name, response: { error: `未知工具: ${fc.name}` } } })
+            continue
+          }
+          try {
+            const out = await mcpManager.callTool(spec.serverId, spec.toolName, fc.args || {})
+            responseParts.push({ functionResponse: { name: fc.name, response: { result: out.text.slice(0, 12_000) } } })
+            for (const img of (out.images || []).slice(0, 2)) {
+              responseParts.push({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } })
+            }
+          } catch (toolErr) {
+            responseParts.push({ functionResponse: { name: fc.name, response: { error: toolErr?.message || String(toolErr) } } })
+          }
+        }
+        contents.push({ role: 'user', parts: responseParts })
       }
-      const text = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim()
-      if (text) onChunk?.(text)
-      return { text: text || '（模型未返回正文）', provider: providerTag || 'api:gemini', model }
+      return { text: '（已达到本轮最大工具调用步数）', provider: providerTag || 'api:gemini', model }
     }
 
     const endpoint = baseUrl.endsWith('/chat/completions')
@@ -1173,23 +1318,60 @@ export async function runHttpApi({
         ]
       : effectivePrompt
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: userContent }],
-        stream: false,
-      }),
-      signal: controller.signal,
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error?.message || data?.message || `HTTP API 错误 (${res.status})`)
+    const messages = [{ role: 'user', content: userContent }]
+    const openaiTools = mcpTools.length
+      ? mcpTools.map(t => ({
+          type: 'function',
+          function: {
+            name: t.fqName,
+            description: `[${t.serverName}] ${t.description || t.toolName}`,
+            parameters: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
+          },
+        }))
+      : undefined
+
+    for (let round = 0; round < 10; round++) {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: false,
+          ...(openaiTools ? { tools: openaiTools, tool_choice: 'auto' } : {}),
+        }),
+        signal: controller.signal,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data?.error?.message || data?.message || `HTTP API 错误 (${res.status})`)
+      }
+      const msg = data?.choices?.[0]?.message || {}
+      const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : []
+      if (!toolCalls.length || !mcpToolByFqName.size) {
+        const text = String(msg.content || '').trim()
+        if (text) onChunk?.(text)
+        return { text: text || '（模型未返回正文）', provider: providerTag || `api:${provider}`, model }
+      }
+      messages.push({ role: 'assistant', content: msg.content || '', tool_calls: toolCalls })
+      for (const tc of toolCalls) {
+        const fnName = tc?.function?.name || ''
+        const spec = mcpToolByFqName.get(fnName)
+        let parsedArgs = {}
+        try { parsedArgs = tc?.function?.arguments ? JSON.parse(tc.function.arguments) : {} } catch {}
+        if (!spec) {
+          messages.push({ role: 'tool', tool_call_id: tc.id, content: `未知工具: ${fnName}` })
+          continue
+        }
+        try {
+          const out = await mcpManager.callTool(spec.serverId, spec.toolName, parsedArgs)
+          messages.push({ role: 'tool', tool_call_id: tc.id, content: out.text.slice(0, 12_000) })
+        } catch (toolErr) {
+          messages.push({ role: 'tool', tool_call_id: tc.id, content: `工具执行失败：${toolErr?.message || toolErr}` })
+        }
+      }
     }
-    const text = String(data?.choices?.[0]?.message?.content || '').trim()
-    if (text) onChunk?.(text)
-    return { text: text || '（模型未返回正文）', provider: providerTag || `api:${provider}`, model }
+    return { text: '（已达到本轮最大工具调用步数）', provider: providerTag || `api:${provider}`, model }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', onParentAbort)
