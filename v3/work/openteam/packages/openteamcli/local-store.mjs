@@ -917,7 +917,7 @@ export function createLocalChatStore(options = {}) {
     store.messagesById[message.id] = message
     chat.messageIds.push(message.id)
     chat.updatedAt = now
-    persist()
+    sqlite.upsertMessageRow(chat, message)
     notify(chatId)
     return message
   }
@@ -977,7 +977,7 @@ export function createLocalChatStore(options = {}) {
     store.messagesById[message.id] = message
     chat.messageIds.push(message.id)
     chat.updatedAt = now
-    persist()
+    sqlite.upsertMessageRow(chat, message)
     notify(chatId)
 
     // v3 Memo mode: when targetRoleIds is empty, save user note without invoking any AI!

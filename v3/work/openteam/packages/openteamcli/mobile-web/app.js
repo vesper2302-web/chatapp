@@ -33,6 +33,7 @@
     eventCursor: 0,
     hasMoreOlder: false,
     oldestSeq: 0,
+    loadingOlder: false,
 
     // Target selection: 'both' or roleId
     targetMode: 'both',
@@ -2122,7 +2123,7 @@
       try {
         const [detail, history] = await Promise.all([
           apiFetch(`/v1/chats/${encodeURIComponent(c.id)}`),
-          fetchHistory(c.id, 0, 100),
+          fetchLatestTail(c.id, 80),
         ]);
         roomCache.set(c.id, { detail, history });
       } catch {}
@@ -2132,7 +2133,7 @@
   async function openRoom(chatId) {
     const [detail, history] = await Promise.all([
       apiFetch(`/v1/chats/${encodeURIComponent(chatId)}`),
-      fetchHistory(chatId, 0, 100),
+      fetchLatestTail(chatId, 80),
     ]);
     // Commit the room only after both arrive. On error keep the old socket and draft.
     roomCache.set(chatId, { detail, history });
@@ -2144,6 +2145,52 @@
       activateCurrentChat(true);
     }
     setTimeout(() => void warmRoomCache(), 1200);
+  }
+
+  async function fetchLatestTail(chatId, limit = 80) {
+    const res = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}/messages?tail=1&limit=${limit}`);
+    if (!Array.isArray(res?.messages)) throw Error('invalid_history');
+    if (typeof res.rev === 'number' && res.rev > state.lastRev) {
+      state.lastRev = res.rev;
+      if (window.xingyuIdbCache) void window.xingyuIdbCache.saveRev(res.rev);
+    }
+    return {
+      messages: res.messages,
+      hasMoreOlder: Boolean(res.hasMoreOlder),
+      oldestSeq: Number(res.oldestSeq) || (res.messages[0]?.seq || 0),
+    };
+  }
+
+  async function loadOlderMessages() {
+    if (!state.chatId || !state.hasMoreOlder || state.loadingOlder || state.oldestSeq <= 1) return;
+    const { chatId, timelineRevision } = state;
+    state.loadingOlder = true;
+    if (el.btnLoadOlder) { el.btnLoadOlder.disabled = true; el.btnLoadOlder.textContent = '加载中…'; }
+    const prevHeight = el.timeline.scrollHeight;
+    const prevTop = el.timeline.scrollTop;
+    try {
+      const res = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}/messages?beforeSeq=${state.oldestSeq}&limit=80`);
+      if (state.chatId !== chatId || state.timelineRevision !== timelineRevision) return;
+      const older = Array.isArray(res?.messages) ? res.messages : [];
+      state.hasMoreOlder = Boolean(res?.hasMoreOlder);
+      if (older.length) {
+        for (const msg of older) upsertMessage(msg);
+        state.oldestSeq = Number(res?.oldestSeq) || state.messages[0]?.seq || state.oldestSeq;
+        renderMessages(false);
+        const delta = el.timeline.scrollHeight - prevHeight;
+        programmaticScrollUntil = Date.now() + 260;
+        el.timeline.scrollTop = prevTop + delta;
+        lastScrollTop = el.timeline.scrollTop;
+      } else {
+        state.hasMoreOlder = false;
+      }
+    } catch {
+      showToast('加载更早消息失败');
+    } finally {
+      state.loadingOlder = false;
+      if (el.btnLoadOlder) { el.btnLoadOlder.disabled = false; el.btnLoadOlder.textContent = '加载更早消息'; }
+      el.loadOlderWrap.classList.toggle('hidden', !state.hasMoreOlder);
+    }
   }
 
   async function fetchHistory(chatId, afterSeq, limit) {
@@ -2186,8 +2233,12 @@
   }
 
   function applyHistory(history, scroll) {
-    for (const message of history) upsertMessage(message);
-    state.hasMoreOlder = false;
+    const list = Array.isArray(history) ? history : (Array.isArray(history?.messages) ? history.messages : []);
+    for (const message of list) upsertMessage(message);
+    if (history && !Array.isArray(history)) {
+      state.hasMoreOlder = Boolean(history.hasMoreOlder);
+      state.oldestSeq = Number(history.oldestSeq) || (state.messages[0]?.seq || 0);
+    }
     state.historyReady = true;
     $('historyProblem').classList.add('hidden');
     renderMessages(scroll);
@@ -4802,9 +4853,13 @@
       } else if (Date.now() > programmaticScrollUntil) {
         state.stickToBottom = false;
       }
+      if (currentTop < 100 && state.hasMoreOlder && !state.loadingOlder && Date.now() > programmaticScrollUntil) {
+        void loadOlderMessages();
+      }
       lastScrollTop = currentTop;
     });
 
+    el.btnLoadOlder?.addEventListener('click', () => void loadOlderMessages());
     el.btnScrollBottom.addEventListener('click', () => scrollToBottom(true, true));
 
     // Visibility / foreground / network resume (catches half-open iOS zombie sockets)

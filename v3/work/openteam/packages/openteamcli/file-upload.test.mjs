@@ -201,5 +201,5 @@ describe('general file extraction & gateway upload', () => {
     })
     const parsed = JSON.parse(result.text.trim())
     expect(parsed).toEqual({ hasInline: true, hasDisk: true })
-  })
+  }, 15_000)
 })

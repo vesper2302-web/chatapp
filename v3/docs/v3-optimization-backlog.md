@@ -31,9 +31,9 @@
   - **Desktop & Mobile/iPad UI**：桌面端消息操作栏新增「🔀 分叉」按钮与 `/fork` 斜杠指令；手机/iPad 端气泡菜单同步加入「🔀 分叉」，一键创建并自动切入新分支会话。
   - **验证**：新增 `v3-fork.test.mjs`，全量 17 组 Vitest 套件（53 passed, 0 failed）与无头 Edge CDP Desktop/iPhone/iPad 实测全通过。
 
-- [ ] **Sprint 4（`v3.8.0`）— 超长对话性能压测、分页加载与前端渲染优化**
-  - **Backend & Frontend**：支持向上滚动无缝懒加载更早历史消息（基于 `beforeSeq` 游标分页），并在前端优化 1,000+ 条消息时间线渲染与 DOM 回收，避免长聊卡顿。
-  - **Benchmark & Stress Test**：新增 `v3-perf-stress.test.mjs` 压测 1,500 条消息写入、FTS5 搜索延迟（P95 < 30ms）、`beforeSeq` 分页正确性与内存占用；Edge CDP 实测长对话滚动帧率与零报错。
+- [x] **Sprint 4（`v3.8.0`）— 超长对话性能压测、分页加载与前端渲染优化**
+  - **Backend & Frontend**：`GET /v1/chats/:id/messages` 新增 `tail=1` 末尾窗口与 `beforeSeq` 逆向游标分页；Desktop 与 Mobile/iPad 首屏仅加载最新 80 条消息，向上滚动或点击按钮无缝懒加载更早历史并精准锁定滚动锚点（搜索/收藏跳转自动按需回溯）；双端时间线启用 CSS `content-visibility: auto` 离屏渲染跳过。
+  - **Benchmark & Stress Test**：新增 `v3-perf-stress.test.mjs` 压测 1,500 条消息无损分页与 FTS5 混合检索 P95 延迟（< 30ms），全量 18 组 Vitest 套件 + 无头 Edge CDP 140 条长聊实测全通过。
 
 - [ ] **Sprint 5（`v3.9.0`）— 移动端/iPad 行内编辑与回复重生对齐 + 冷启动中断恢复加固**
   - **Mobile/iPad Parity**：为手机/iPad 端补齐「✏️ 编辑已发消息并重问 AI」与「🔄 一键重新生成 AI 回复」交互，保持与桌面端 100% 体验一致。

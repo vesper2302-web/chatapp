@@ -34,6 +34,10 @@
     ws: null,
     eventCursor: 0,
     lastRev: 0,
+    hasMoreOlder: false,
+    oldestSeq: 0,
+    loadingOlder: false,
+    totalMessageCount: 0,
     status: {},
     build: null,
     buildId: '',
@@ -1163,8 +1167,13 @@
     renderChatList();
     renderRoles();
     renderRoleCards();
-    const history = await api(`/v1/chats/${encodeURIComponent(chatId)}/messages?afterSeq=0&limit=200`);
+    const history = await api(`/v1/chats/${encodeURIComponent(chatId)}/messages?tail=1&limit=80`);
     state.messages = history.messages || [];
+    state.hasMoreOlder = Boolean(history.hasMoreOlder);
+    state.oldestSeq = Number(history.oldestSeq) || (state.messages[0]?.seq || 0);
+    state.totalMessageCount = Number(history.totalCount) || state.messages.length;
+    state.loadingOlder = false;
+    updateLoadOlderUI();
     if (typeof history.rev === 'number' && history.rev > 0) state.lastRev = history.rev;
     if (window.xingyuIdbCache) {
       void window.xingyuIdbCache.saveChatMessages(chatId, state.messages, state.roles);
@@ -1808,10 +1817,68 @@
   $('timeline')?.addEventListener('pointerdown', e => {
     if (e.target === $('timeline')) releaseTurnAnchorOnUserScroll();
   }, { passive: true });
+  function updateLoadOlderUI() {
+    const bar = $('loadOlderBar');
+    const btn = $('btnLoadOlder');
+    if (!bar || !btn) return;
+    bar.classList.toggle('hidden', !state.hasMoreOlder);
+    if (state.loadingOlder) {
+      btn.textContent = '正在加载更早消息…';
+      btn.disabled = true;
+    } else {
+      const remaining = Math.max(0, (state.totalMessageCount || 0) - state.messages.length);
+      btn.textContent = remaining > 0 ? `↑ 加载更早消息（还有 ${remaining} 条）` : '↑ 加载更早消息';
+      btn.disabled = false;
+    }
+  }
+
+  async function loadOlderMessages() {
+    if (!state.chatId || !state.hasMoreOlder || state.loadingOlder || state.oldestSeq <= 1) return;
+    const targetChatId = state.chatId;
+    state.loadingOlder = true;
+    updateLoadOlderUI();
+    const tl = $('timeline');
+    const prevHeight = tl ? tl.scrollHeight : 0;
+    const prevTop = tl ? tl.scrollTop : 0;
+    try {
+      const res = await api(`/v1/chats/${encodeURIComponent(targetChatId)}/messages?beforeSeq=${state.oldestSeq}&limit=80`);
+      if (targetChatId !== state.chatId) return;
+      const older = Array.isArray(res?.messages) ? res.messages : [];
+      state.hasMoreOlder = Boolean(res?.hasMoreOlder);
+      if (typeof res?.totalCount === 'number') state.totalMessageCount = res.totalCount;
+      if (older.length) {
+        const seen = new Set(state.messages.map(m => m.id));
+        const fresh = older.filter(m => !seen.has(m.id));
+        if (fresh.length) {
+          state.messages = [...fresh, ...state.messages].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+          state.oldestSeq = Number(res?.oldestSeq) || state.messages[0]?.seq || state.oldestSeq;
+          renderMessages(false);
+          if (tl) {
+            const delta = tl.scrollHeight - prevHeight;
+            programmaticScrollUntil = Date.now() + 260;
+            tl.scrollTop = prevTop + delta;
+          }
+        }
+      } else {
+        state.hasMoreOlder = false;
+      }
+    } catch (err) {
+      showToast(`加载历史失败：${err.message}`);
+    } finally {
+      state.loadingOlder = false;
+      updateLoadOlderUI();
+    }
+  }
+
+  $('btnLoadOlder')?.addEventListener('click', () => void loadOlderMessages());
+
   $('timeline')?.addEventListener('scroll', () => {
     const tl = $('timeline');
     if (Date.now() > programmaticScrollUntil) {
       state.stickToBottom = !state.anchorUserMsgId && isNearBottom(tl);
+      if (tl && tl.scrollTop < 120 && state.hasMoreOlder && !state.loadingOlder) {
+        void loadOlderMessages();
+      }
     }
     updateJumpBottomBtn();
   }, { passive: true });
@@ -1919,7 +1986,15 @@
     const msgId = item.dataset.jumpMsg;
     $('searchDialog')?.close();
     if (chatId && chatId !== state.chatId) await selectChat(chatId);
-    const target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+    let target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+    if (!target && state.hasMoreOlder) {
+      let guard = 0;
+      while (!target && state.hasMoreOlder && guard < 25) {
+        guard += 1;
+        await loadOlderMessages();
+        target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+      }
+    }
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.classList.add('search-flash');
@@ -2124,7 +2199,15 @@
     const msgId = jump.dataset.bmMsg;
     $('bookmarksDialog')?.close();
     if (chatId && chatId !== state.chatId) await selectChat(chatId);
-    const target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+    let target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+    if (!target && state.hasMoreOlder) {
+      let guard = 0;
+      while (!target && state.hasMoreOlder && guard < 25) {
+        guard += 1;
+        await loadOlderMessages();
+        target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+      }
+    }
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.classList.add('search-flash');

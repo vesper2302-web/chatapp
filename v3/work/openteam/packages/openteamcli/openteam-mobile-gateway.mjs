@@ -482,9 +482,26 @@ export async function createMobileGateway(options = {}) {
       for (const [id, item] of visibleById) {
         const previous = view.messages.get(id)
         if (!previous) emit(view, 'message.created', chat.id, item)
-        else if (JSON.stringify(previous) !== JSON.stringify(item)) emit(view, 'message.updated', chat.id, item)
+        else {
+          const fastSame =
+            previous.status === item.status &&
+            previous.content === item.content &&
+            Boolean(previous.starred) === Boolean(item.starred) &&
+            (previous.editedAt || 0) === (item.editedAt || 0) &&
+            (previous.elapsedMs || 0) === (item.elapsedMs || 0) &&
+            (previous.voice?.state || '') === (item.voice?.state || '') &&
+            (previous.attachments?.length || 0) === 0 &&
+            (item.attachments?.length || 0) === 0
+          if (!fastSame && JSON.stringify(previous) !== JSON.stringify(item)) {
+            emit(view, 'message.updated', chat.id, item)
+          }
+        }
       }
-      for (const [id, item] of deliveries) if (JSON.stringify(view.deliveries.get(id)) !== JSON.stringify(item)) emit(view, 'delivery.updated', chat.id, item)
+      for (const [id, item] of deliveries) {
+        const prevDel = view.deliveries.get(id)
+        if (prevDel && prevDel.deliveries.length === 0 && item.deliveries.length === 0) continue
+        if (JSON.stringify(prevDel) !== JSON.stringify(item)) emit(view, 'delivery.updated', chat.id, item)
+      }
       for (const role of roles) if (JSON.stringify(view.roles.find(item => item.id === role.id)) !== JSON.stringify(role)) emit(view, 'role.updated', chat.id, role)
     }
     Object.assign(view, { name: chat.name, messages: visibleById, deliveries, roles })
@@ -1077,14 +1094,57 @@ export async function createMobileGateway(options = {}) {
         })
       }
       if (action === 'messages' && !itemId && !tail && method === 'GET') {
+        const beforeSeqRaw = url.searchParams.get('beforeSeq')
+        const beforeSeq = beforeSeqRaw !== null ? Number(beforeSeqRaw) : 0
+        const tailMode = url.searchParams.get('tail') === '1' || url.searchParams.get('tail') === 'true'
         const afterSeq = Number(url.searchParams.get('afterSeq') ?? 0)
         const limit = Number(url.searchParams.get('limit') ?? 50)
-        if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw apiError(400, 'invalid_request')
-        const page = [...view.messages.values()].filter(item => item.seq > afterSeq).slice(0, limit + 1)
-        const messages = page.slice(0, limit).map(item => item.type === 'user'
+        if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 || !Number.isSafeInteger(beforeSeq) || beforeSeq < 0 ||
+            !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw apiError(400, 'invalid_request')
+        const all = [...view.messages.values()]
+        const decorate = item => item.type === 'user'
           ? { ...item, deliveries: view.deliveries.get(item.id).deliveries }
-          : item)
-        return json(response, 200, { messages, nextAfterSeq: messages.at(-1)?.seq ?? afterSeq, hasMore: page.length > limit, rev: localStore.getRev() })
+          : item
+        if (beforeSeq > 0) {
+          const older = all.filter(item => item.seq < beforeSeq)
+          const hasMoreOlder = older.length > limit
+          const slice = older.slice(-limit)
+          const messages = slice.map(decorate)
+          return json(response, 200, {
+            messages,
+            oldestSeq: messages[0]?.seq ?? 0,
+            nextAfterSeq: messages.at(-1)?.seq ?? 0,
+            hasMoreOlder,
+            hasMore: false,
+            totalCount: all.length,
+            rev: localStore.getRev(),
+          })
+        }
+        if (tailMode) {
+          const hasMoreOlder = all.length > limit
+          const slice = all.slice(-limit)
+          const messages = slice.map(decorate)
+          return json(response, 200, {
+            messages,
+            oldestSeq: messages[0]?.seq ?? 0,
+            nextAfterSeq: messages.at(-1)?.seq ?? 0,
+            hasMoreOlder,
+            hasMore: false,
+            totalCount: all.length,
+            rev: localStore.getRev(),
+          })
+        }
+        const page = all.filter(item => item.seq > afterSeq).slice(0, limit + 1)
+        const messages = page.slice(0, limit).map(decorate)
+        return json(response, 200, {
+          messages,
+          oldestSeq: messages[0]?.seq ?? 0,
+          nextAfterSeq: messages.at(-1)?.seq ?? afterSeq,
+          hasMore: page.length > limit,
+          hasMoreOlder: afterSeq > 0 && all.some(item => item.seq <= afterSeq),
+          totalCount: all.length,
+          rev: localStore.getRev(),
+        })
       }
       if (action === 'messages' && !itemId && !tail && method === 'POST') {
         const { clientMessageId, text, targetRoleIds, replyToMessageId, mode, voiceRoleIds, images: inputImages, files: inputFiles, attachmentIds: inputAttachmentIds } = await jsonBody(request)
