@@ -200,6 +200,7 @@
           <div class="stage-actions">
             <button id="btnGlobalSearch" class="pill-btn subtle" type="button" title="全文搜索历史消息 (Ctrl+K)">🔍 搜索</button>
             <button id="btnBookmarks" class="pill-btn subtle" type="button" title="打开跨群聊消息收藏夹">⭐ 收藏</button>
+            <button id="btnContextNote" class="pill-btn subtle" type="button" title="设置本群置顶项目背景 / 共享约束（自动注入所有 AI 上下文）">📌 背景</button>
             <button id="btnTopicDivider" class="pill-btn subtle" type="button" title="插入「新话题」分隔线（截断 AI 上下文，保留界面记录）">✂ 新话题</button>
             <button id="btnExportChat" class="pill-btn subtle" type="button" title="导出当前会话为 Markdown（按住 Shift 点击导出 JSON）">📥 导出</button>
             <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
@@ -209,6 +210,24 @@
           </div>
         </div>
         <div id="roleChipBar" class="role-chip-bar"></div>
+        <div id="contextNoteBanner" class="context-note-banner hidden">
+          <div class="context-note-summary" id="contextNoteSummaryRow">
+            <span class="context-note-badge">📌 项目背景</span>
+            <span id="contextNotePreview" class="context-note-preview"></span>
+            <button id="btnEditContextNote" type="button" class="pill-btn subtle small">编辑</button>
+          </div>
+          <div id="contextNoteEditor" class="context-note-editor hidden">
+            <textarea id="contextNoteInput" rows="3" maxlength="4000" placeholder="写下本群共享的项目背景、技术栈或全局规则，所有 AI 角色回答时将自动读取…"></textarea>
+            <div class="context-note-actions">
+              <span id="contextNoteCount" class="context-note-count">0 / 4000</span>
+              <div style="display:flex;gap:6px;">
+                <button id="btnClearContextNote" type="button" class="pill-btn subtle small">清空</button>
+                <button id="btnCancelContextNote" type="button" class="pill-btn subtle small">收起</button>
+                <button id="btnSaveContextNote" type="button" class="pill-btn active small">保存并注入 AI</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </header>
 
       <div id="updateBanner" class="update-banner hidden" role="status">

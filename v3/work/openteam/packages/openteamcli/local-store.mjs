@@ -403,9 +403,10 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
-  function createChat({ name, kind = 'group', roleTemplates, tag = '' }) {
+  function createChat({ name, kind = 'group', roleTemplates, tag = '', contextNote = '' }) {
     const cleanName = String(name || '').trim() || '新群聊'
     const cleanTag = String(tag || '').trim().slice(0, 16)
+    const cleanNote = String(contextNote || '').trim().slice(0, 4000)
     const id = `chat-${randomUUID().slice(0, 10)}`
     const now = Date.now()
     const detected = detectLocalClis()
@@ -443,6 +444,7 @@ export function createLocalChatStore(options = {}) {
       name: cleanName,
       kind,
       ...(cleanTag ? { tag: cleanTag } : {}),
+      ...(cleanNote ? { contextNote: cleanNote } : {}),
       roleIds: roles.map(r => r.id),
       messageIds: [],
       nextMessageSeq: 1,
@@ -552,6 +554,8 @@ export function createLocalChatStore(options = {}) {
       name: cleanName,
       kind: sourceChat.kind || 'group',
       pinned: false,
+      ...(sourceChat.tag ? { tag: sourceChat.tag } : {}),
+      ...(sourceChat.contextNote ? { contextNote: sourceChat.contextNote } : {}),
       autoTitled: true,
       forkedFromChatId: sourceChat.id,
       forkedFromMessageId: targetMsg?.id || '',
@@ -578,7 +582,7 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
-  function updateChat(chatId, { name, pinned, tag }) {
+  function updateChat(chatId, { name, pinned, tag, contextNote }) {
     const chat = store.chatsById[chatId]
     if (!chat) return null
     if (typeof name === 'string' && name.trim()) chat.name = name.trim()
@@ -588,11 +592,22 @@ export function createLocalChatStore(options = {}) {
       if (cleanTag) chat.tag = cleanTag
       else delete chat.tag
     }
+    if (typeof contextNote === 'string') {
+      const cleanNote = contextNote.trim().slice(0, 4000)
+      if (cleanNote) chat.contextNote = cleanNote
+      else delete chat.contextNote
+    }
     chat.updatedAt = Date.now()
     const ord = store.chatOrder.indexOf(chatId)
     sqlite.upsertChatMeta(chat, ord >= 0 ? ord : 0)
     notify(chatId)
-    return { id: chat.id, name: chat.name, pinned: Boolean(chat.pinned), tag: chat.tag || '' }
+    return {
+      id: chat.id,
+      name: chat.name,
+      pinned: Boolean(chat.pinned),
+      tag: chat.tag || '',
+      contextNote: chat.contextNote || '',
+    }
   }
 
   function deleteChat(chatId) {
@@ -774,7 +789,7 @@ export function createLocalChatStore(options = {}) {
         body: JSON.stringify({
           exportedAt: new Date().toISOString(),
           version: 3,
-          chat: { id: chat.id, name: chat.name, kind: chat.kind, pinned: Boolean(chat.pinned), ...(chat.tag ? { tag: chat.tag } : {}) },
+          chat: { id: chat.id, name: chat.name, kind: chat.kind, pinned: Boolean(chat.pinned), ...(chat.tag ? { tag: chat.tag } : {}), ...(chat.contextNote ? { contextNote: chat.contextNote } : {}) },
           roles: roles.map(r => ({
             id: r.id,
             name: r.name,
@@ -843,6 +858,9 @@ export function createLocalChatStore(options = {}) {
       const tocHtml = topics.length
         ? `<nav class="toc"><span>话题索引：</span>${topics.map(t => `<a href="#${t.anchor}">✦ ${escapeHtmlText(t.label)}</a>`).join('')}</nav>`
         : ''
+      const noteHtml = chat.contextNote
+        ? `<div class="toc" style="display:block;white-space:pre-wrap"><strong>📌 本群置顶项目背景：</strong><br>${escapeHtmlText(chat.contextNote)}</div>`
+        : ''
       const htmlDoc = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -882,6 +900,7 @@ pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFM
       <span>成员：${escapeHtmlText(roles.map(r => r.name).join('、') || '我')}</span>
     </div>
     ${tocHtml}
+    ${noteHtml}
   </header>
   <main>${bodyParts.join('\n')}</main>
 </div>
@@ -1639,7 +1658,10 @@ pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFM
     if (replyToMessage) collectAttachments(replyToMessage)
     for (const um of batchMessages) collectAttachments(um)
 
-    let effectivePrompt = prompt
+    const contextNotePrefix = chat.contextNote && String(chat.contextNote).trim()
+      ? `【本群共享项目背景 / 置顶便签（所有 AI 角色均须遵循）】\n${String(chat.contextNote).trim()}\n\n`
+      : ''
+    let effectivePrompt = contextNotePrefix + prompt
     try {
       const videoTexts = [
         ...(replyToMessage?.content ? [replyToMessage.content] : []),

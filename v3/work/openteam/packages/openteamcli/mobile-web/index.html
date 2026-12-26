@@ -253,6 +253,12 @@
       </div>
     </div>
 
+    <!-- Pinned Chat Context Note Banner (v3.19) -->
+    <button id="mobileContextBanner" class="mobile-context-banner hidden" type="button" title="点击在设置中编辑项目背景">
+      <span class="mobile-context-badge">📌 背景</span>
+      <span id="mobileContextPreview" class="mobile-context-preview"></span>
+    </button>
+
     <!-- Main Timeline -->
     <main id="timeline" class="timeline" aria-live="polite">
       <div id="loadOlderWrap" class="load-older-wrap hidden">
@@ -416,6 +422,16 @@
           <button type="button" class="mobile-tag-pill" data-mset-tag="work">💼 工作</button>
           <button type="button" class="mobile-tag-pill" data-mset-tag="idea">💡 灵感</button>
           <button type="button" class="mobile-tag-pill" data-mset-tag="archive">📦 归档</button>
+        </div>
+        <div class="mobile-context-box">
+          <label class="field" style="margin:0">
+            <span>📌 群聊项目背景 / 置顶便签（自动注入所有 AI 上下文）</span>
+            <textarea id="mobileContextNoteInput" rows="3" maxlength="4000" placeholder="写下项目背景、技术约束或共同目标…"></textarea>
+          </label>
+          <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px;">
+            <button id="btnMobileClearContextNote" type="button" class="pill-btn subtle small">清空</button>
+            <button id="btnMobileSaveContextNote" type="button" class="pill-btn active small">保存并注入 AI</button>
+          </div>
         </div>
         <p class="sheet-hint">每个角色都可以独立切换 <strong>本地 CLI</strong>（codex / agy / dsh / ollama / lms）、<strong>网页接口</strong>（ChatGPT / Gemini / DeepSeek 网页）或 <strong>HTTP API</strong>，保存后立即生效。</p>
         <div id="cliDetectSummary" class="cli-detect-summary"></div>

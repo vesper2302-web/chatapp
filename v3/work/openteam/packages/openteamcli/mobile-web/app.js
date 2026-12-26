@@ -1936,11 +1936,21 @@
   };
   let mobileTagFilter = '';
 
+  function syncMobileContextBanner() {
+    const banner = $('mobileContextBanner');
+    const preview = $('mobileContextPreview');
+    const note = String(state.chat?.contextNote || state.chats.find(c => c.id === state.chatId)?.contextNote || '').trim();
+    if (banner) banner.classList.toggle('hidden', !note);
+    if (preview) preview.textContent = note.replace(/\s+/g, ' ');
+    if ($('mobileContextNoteInput')) $('mobileContextNoteInput').value = note;
+  }
+
   function syncMobileTagSetter() {
     const curTag = state.chats.find(c => c.id === state.chatId)?.tag || state.chat?.tag || '';
     document.querySelectorAll('#mobileChatTagSetter [data-mset-tag]').forEach(b => {
       b.classList.toggle('active', (b.getAttribute('data-mset-tag') || '') === curTag);
     });
+    syncMobileContextBanner();
   }
 
   function renderChatPickerList() {
@@ -2178,6 +2188,7 @@
     applyHistory(history, false);
     el.timeline.scrollTop = el.timeline.scrollHeight;
     renderChatPickerList();
+    syncMobileContextBanner();
     lastScrollTop = el.timeline.scrollTop;
     updateConnectionUI();
   }
@@ -5544,6 +5555,27 @@
     }
 
     $('btnMobileTemplatesTop')?.addEventListener('click', () => void openMobileTemplates());
+    $('mobileContextBanner')?.addEventListener('click', () => openSettings());
+    async function saveMobileContextNote(val) {
+      if (!state.chatId) return;
+      const clean = String(val ?? '').trim().slice(0, 4000);
+      try {
+        const updated = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ contextNote: clean }),
+        });
+        const finalNote = updated?.contextNote ?? clean;
+        if (state.chat) state.chat.contextNote = finalNote;
+        const inList = state.chats.find(c => c.id === state.chatId);
+        if (inList) inList.contextNote = finalNote;
+        syncMobileContextBanner();
+        showToast(finalNote ? '📌 已保存项目背景，AI 回答将自动遵循' : '已清空项目背景');
+      } catch (err) {
+        showToast(`保存失败：${err.message || '请稍后重试'}`);
+      }
+    }
+    $('btnMobileSaveContextNote')?.addEventListener('click', () => void saveMobileContextNote($('mobileContextNoteInput')?.value || ''));
+    $('btnMobileClearContextNote')?.addEventListener('click', () => void saveMobileContextNote(''));
     $('mobileChatTagBar')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-mtag-filter]');
       if (!btn) return;

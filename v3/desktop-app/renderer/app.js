@@ -1227,6 +1227,7 @@
     state.eventCursor = detail.eventCursor || 0;
     $('chatTitle').textContent = detail.name || '星语群聊';
     $('renameInput').value = detail.name || '';
+    renderContextNoteBanner(false);
     // Restore per-chat saved draft
     const savedDraft = localStorage.getItem(`xingyu_draft_${chatId}`) || '';
     const msgInputEl = $('msgInput');
@@ -1432,7 +1433,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1459,6 +1460,12 @@
           openLatestCompareModal();
         } else if (lower === '/templates') {
           await openTemplatesDialog();
+        } else if (lower === '/note') {
+          if (arg) {
+            await saveContextNoteValue(arg);
+          } else {
+            renderContextNoteBanner(true);
+          }
         } else if (lower === '/stats' || lower === '/help') {
           await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
         } else if (lower === '/import') {
@@ -2185,6 +2192,71 @@
       setTimeout(() => target.classList.remove('search-flash'), 2000);
     }
   });
+  // v3.19 Pinned Chat Context Note (Shared AI Knowledge Banner)
+  function renderContextNoteBanner(openEditor = false) {
+    const banner = $('contextNoteBanner');
+    const summaryRow = $('contextNoteSummaryRow');
+    const editor = $('contextNoteEditor');
+    const preview = $('contextNotePreview');
+    const input = $('contextNoteInput');
+    const countEl = $('contextNoteCount');
+    const topBtn = $('btnContextNote');
+    if (!banner) return;
+    const note = String(state.chat?.contextNote || '').trim();
+    topBtn?.classList.toggle('active', Boolean(note));
+    if (openEditor) {
+      banner.classList.remove('hidden');
+      summaryRow?.classList.add('hidden');
+      editor?.classList.remove('hidden');
+      if (input) {
+        input.value = note;
+        if (countEl) countEl.textContent = `${input.value.length} / 4000`;
+        input.focus();
+      }
+      return;
+    }
+    editor?.classList.add('hidden');
+    if (note) {
+      banner.classList.remove('hidden');
+      summaryRow?.classList.remove('hidden');
+      if (preview) preview.textContent = note.replace(/\s+/g, ' ');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  async function saveContextNoteValue(nextVal) {
+    if (!state.chatId) return;
+    const clean = String(nextVal ?? '').trim().slice(0, 4000);
+    try {
+      const updated = await api(`/v1/chats/${encodeURIComponent(state.chatId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ contextNote: clean }),
+      });
+      const finalNote = updated?.contextNote ?? clean;
+      if (state.chat) state.chat.contextNote = finalNote;
+      const inList = state.chats.find(c => c.id === state.chatId);
+      if (inList) inList.contextNote = finalNote;
+      renderContextNoteBanner(false);
+      showToast(finalNote ? '📌 已保存置顶项目背景，所有 AI 回答将自动遵循' : '已清空当前群聊项目背景', 2400);
+    } catch (err) {
+      showToast(`保存项目背景失败：${err.message}`);
+    }
+  }
+
+  $('btnContextNote')?.addEventListener('click', () => {
+    const isEditing = !$('contextNoteEditor')?.classList.contains('hidden');
+    renderContextNoteBanner(!isEditing);
+  });
+  $('btnEditContextNote')?.addEventListener('click', () => renderContextNoteBanner(true));
+  $('btnCancelContextNote')?.addEventListener('click', () => renderContextNoteBanner(false));
+  $('contextNoteInput')?.addEventListener('input', () => {
+    const len = ($('contextNoteInput')?.value || '').length;
+    if ($('contextNoteCount')) $('contextNoteCount').textContent = `${len} / 4000`;
+  });
+  $('btnSaveContextNote')?.addEventListener('click', () => void saveContextNoteValue($('contextNoteInput')?.value || ''));
+  $('btnClearContextNote')?.addEventListener('click', () => void saveContextNoteValue(''));
+
   $('btnTopicDivider')?.addEventListener('click', async () => {
     if (!state.chatId) return;
     try {

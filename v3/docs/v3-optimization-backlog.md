@@ -84,6 +84,11 @@
   - **Desktop & Mobile/iPad UI**：桌面端统计面板新增「🤖 本群多模型效率对比」进度条看板与「📄 导出排版 HTML」按钮（同步支持 `/export html` 指令），手机/iPad 设置页同步支持一键导出 HTML 归档。
   - **验证**：新增 `v3-export-analytics.test.mjs`，全量 26 组 Vitest 套件（64 passed, 0 failed）+ 无头 Edge CDP 4 模型统计看板实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 15（`v3.19.0`）— 群聊置顶知识便签/项目背景（Pinned Context Note）持久化与自动注入 AI 上下文**
-  - **Backend & SQLite**：为 `chats` 表热迁移新增 `context_note` 字段（兼容旧库无损升级），`PATCH /v1/chats/:id` 与 `GET /v1/chats/:id` 读写群聊项目背景/置顶便签，并在 `local-store.mjs` 构造 AI 提示词时自动注入该背景说明（让所有 AI 角色共享项目规范与约束）。
-  - **Desktop & Mobile/iPad UI**：桌面端与手机/iPad 端聊天气泡顶部支持一键展开/折叠编辑「📌 项目背景 / 置顶便签」横幅（实时保存同步），配合 `v3-context-note.test.mjs` 与 Edge CDP 实测验证。
+- [x] **Sprint 15（`v3.19.0`）— 群聊置顶知识便签/项目背景（Pinned Context Note）持久化与自动注入 AI 上下文**
+  - **Backend & SQLite**：为 `chats` 表热迁移新增 `context_note` 字段（兼容旧库无损升级，分叉会话自动继承，HTML/JSON 导出同步包含）；`local-store.mjs` 在构造 CLI 与 HTTP API 提示词时自动注入本群共享项目背景（清空后立即停止注入）。
+  - **Desktop & Mobile/iPad UI**：桌面端顶栏新增「📌 背景」按钮与可折叠编辑横幅（含 4000 字计数与 `/note` 斜杠指令），手机/iPad 端聊天气泡顶部与群聊设置页同步展示与编辑，跨端实时同步。
+  - **验证**：新增 `v3-context-note.test.mjs`，全量 27 组 Vitest 套件（65 passed, 0 failed）+ 无头 Edge CDP 桌面保存→iPhone/iPad 横幅同步展示实测 + 独立视觉复核通过。
+
+- [ ] **Sprint 16（`v3.20.0`）— 消息批量多选操作模式（批量合并复制 / 批量收藏 / 批量删除与撤销）**
+  - **Backend**：新增 `POST /v1/chats/:id/messages/batch` 支持原子级批量收藏（`star`）、取消收藏（`unstar`）与软删除（`delete`，同步支持撤销恢复），确保批量操作单事务高吞吐并实时广播增量同步事件。
+  - **Desktop & Mobile/iPad UI**：桌面端与手机/iPad 端新增「☑️ 多选」批量操作模式，勾选多条消息后在底部浮现快捷操作栏（一键合并复制为 Markdown、批量加入收藏夹、批量软删除），配合 `v3-batch-ops.test.mjs` 与 Edge CDP 实测验证。

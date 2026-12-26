@@ -1053,7 +1053,7 @@ export async function createMobileGateway(options = {}) {
               break
             }
           }
-          return { id: c.id, name: c.name, pinned: Boolean(c.pinned), tag: c.tag || '', ...(c.kind && { kind: c.kind }), roles, lastPreview, lastAt }
+          return { id: c.id, name: c.name, pinned: Boolean(c.pinned), tag: c.tag || '', contextNote: c.contextNote || '', ...(c.kind && { kind: c.kind }), roles, lastPreview, lastAt }
         })
         const tagFilter = (url.searchParams.get('tag') || '').trim()
         const filteredChats = tagFilter ? chats.filter(c => c.tag === tagFilter) : chats
@@ -1066,9 +1066,9 @@ export async function createMobileGateway(options = {}) {
           const created = await command('chat.create', { name: body.name })
           return json(response, 201, { id: created.chat.id, name: created.chat.name })
         }
-        const created = localStore.createChat({ name: body.name, kind: body.kind, roleTemplates: body.roles, tag: body.tag || '' })
+        const created = localStore.createChat({ name: body.name, kind: body.kind, roleTemplates: body.roles, tag: body.tag || '', contextNote: body.contextNote || '' })
         updateView(created, localStore.getStore())
-        return json(response, 201, { id: created.id, name: created.name, kind: created.kind, tag: created.tag || '' })
+        return json(response, 201, { id: created.id, name: created.name, kind: created.kind, tag: created.tag || '', contextNote: created.contextNote || '' })
       }
       if (id === 'import' && !action && !itemId && !tail && method === 'POST') {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
@@ -1090,7 +1090,7 @@ export async function createMobileGateway(options = {}) {
       }
       if (!chat) throw apiError(404, 'chat_not_found')
       const view = views.get(id) ?? updateView(chat, store)
-      if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, pinned: Boolean(chat.pinned), tag: chat.tag || '', ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })
+      if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, pinned: Boolean(chat.pinned), tag: chat.tag || '', contextNote: chat.contextNote || '', ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })
       if (action === 'pin' && !itemId && !tail && method === 'POST') {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
         const body = await jsonBody(request).catch(() => ({}))
@@ -1140,16 +1140,18 @@ export async function createMobileGateway(options = {}) {
         return json(response, 200, { ok: true, updatedCount, roles: nextView.roles })
       }
       if (!action && !itemId && !tail && method === 'PATCH') {
-        const { name, pinned, tag } = await jsonBody(request)
+        const { name, pinned, tag, contextNote } = await jsonBody(request)
         const hasName = typeof name === 'string' && name.trim().length > 0
         const hasPinned = typeof pinned === 'boolean'
         const hasTag = typeof tag === 'string'
-        if (!hasName && !hasPinned && !hasTag) throw apiError(400, 'invalid_request')
+        const hasNote = typeof contextNote === 'string'
+        if (!hasName && !hasPinned && !hasTag && !hasNote) throw apiError(400, 'invalid_request')
         if (usingStandalone) {
           const updated = localStore.updateChat(id, {
             ...(hasName ? { name: name.trim() } : {}),
             ...(hasPinned ? { pinned } : {}),
             ...(hasTag ? { tag } : {}),
+            ...(hasNote ? { contextNote } : {}),
           })
           return json(response, 200, updated)
         }
