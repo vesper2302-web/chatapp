@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3c4c9e"/>
+      <stop offset="55%" stop-color="#5d6ec9"/>
+      <stop offset="100%" stop-color="#8b7be0"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff9e6"/>
+      <stop offset="100%" stop-color="#ffd99a"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="44" fill="url(#bg)"/>
+  <circle cx="54" cy="48" r="4" fill="#ffffff" opacity="0.65"/>
+  <circle cx="146" cy="44" r="3" fill="#fff4cf" opacity="0.85"/>
+  <circle cx="152" cy="138" r="3.5" fill="#ffffff" opacity="0.5"/>
+  <!-- Left chat bubble (GPT celadon glow) -->
+  <rect x="34" y="54" width="76" height="52" rx="22" fill="#ffffff" opacity="0.95"/>
+  <circle cx="58" cy="80" r="6" fill="#2aa889"/>
+  <rect x="71" y="74" width="26" height="5" rx="2.5" fill="#c7d0e6"/>
+  <rect x="71" y="83" width="18" height="5" rx="2.5" fill="#dce2f0"/>
+  <!-- Right chat bubble (Gemini periwinkle glow) -->
+  <rect x="82" y="90" width="76" height="52" rx="22" fill="#eef2ff" opacity="0.96"/>
+  <circle cx="106" cy="116" r="6" fill="#5e72eb"/>
+  <rect x="119" y="110" width="26" height="5" rx="2.5" fill="#b9c3ec"/>
+  <rect x="119" y="119" width="17" height="5" rx="2.5" fill="#d4dbf5"/>
+  <!-- Sparkle star connecting both -->
+  <path d="M96 34 L100 45 L111 49 L100 53 L96 64 L92 53 L81 49 L92 45 Z" fill="url(#star)"/>
+</svg>

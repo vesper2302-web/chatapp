@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>星语 · 主机连接设置</title>
+  <style>
+    :root {
+      --bg: linear-gradient(150deg, #ebe9ff, #f9f7ff 45%, #f6f4fc 80%, #f8eafc);
+      --text: #1f2233;
+      --sub: #626680;
+      --brand: #9b8cf5;
+      --brand-deep: #7b66e2;
+      --err: #e05666;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      -webkit-app-region: drag;
+    }
+    .card {
+      width: min(480px, 92vw);
+      padding: 26px 28px;
+      border-radius: 26px;
+      background: rgba(255, 255, 255, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 18px 42px rgba(72, 54, 140, 0.12);
+      backdrop-filter: blur(22px);
+      -webkit-app-region: no-drag;
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0 0 18px; font-size: 13.5px; color: var(--sub); line-height: 1.6; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+    .tab {
+      border: 1px solid rgba(90, 72, 160, 0.18);
+      background: rgba(238, 236, 248, 0.8);
+      color: var(--sub);
+      border-radius: 13px;
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: linear-gradient(135deg, #ab92f1, #8265d2);
+      color: #fff;
+      border-color: transparent;
+    }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--sub); margin-bottom: 14px; }
+    input {
+      width: 100%;
+      padding: 11px 13px;
+      border-radius: 13px;
+      border: 1px solid rgba(90, 72, 160, 0.22);
+      background: #fff;
+      color: var(--text);
+      font: inherit;
+      font-size: 13.5px;
+      outline: none;
+    }
+    input:focus { border-color: var(--brand); }
+    .hint { font-size: 12px; color: var(--sub); margin-top: -6px; margin-bottom: 14px; line-height: 1.5; }
+    .err { color: var(--err); font-size: 12.5px; min-height: 18px; margin-bottom: 10px; }
+    .actions { display: flex; gap: 10px; justify-content: flex-end; }
+    .btn {
+      border: 1px solid rgba(90, 72, 160, 0.18);
+      background: #fff;
+      color: var(--text);
+      border-radius: 13px;
+      padding: 9px 16px;
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.primary {
+      background: linear-gradient(135deg, #ab92f1, #8265d2);
+      color: #fff;
+      border-color: transparent;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>✦ 星语主机连接设置</h1>
+    <p>推荐使用 <strong>Windows 主机远程模式</strong>：由 Windows 主机运行全部 AI Agent 与本地 CLI（GPT / Gemini / DeepSeek / DSH），Mac 仅作为轻量桌面客户端连接，本地不启动任何 Agent。</p>
+
+    <div class="tabs">
+      <button type="button" class="tab active" id="tabRemote">连接远程主机（推荐）</button>
+      <button type="button" class="tab" id="tabLocal">使用本机网关</button>
+    </div>
+
+    <div id="remotePanel">
+      <label>
+        <span>Windows 主机地址（含 #token=...）</span>
+        <input id="remoteUrl" type="url" placeholder="例如 http://10.126.219.87:19310/#token=..." autocomplete="off" />
+      </label>
+      <div class="hint">可填 Windows 主机的局域网 IP（如 192.168.x.x:19310）或 ZeroTier / Tailscale 组网 IP（如 10.126.219.87:19310）。主机更新界面或角色后，本客户端会自动收到推送同步提示。</div>
+    </div>
+
+    <div id="localPanel" class="hidden">
+      <div class="hint">将在本机 127.0.0.1:19310 启动并使用本地星语网关。</div>
+    </div>
+
+    <div id="errBox" class="err"></div>
+    <div class="actions">
+      <button type="button" class="btn" id="btnRetry">重新连接</button>
+      <button type="button" class="btn primary" id="btnSave">保存并连接</button>
+    </div>
+  </div>
+  <script>
+    let mode = 'remote';
+    const tabRemote = document.getElementById('tabRemote');
+    const tabLocal = document.getElementById('tabLocal');
+    const remotePanel = document.getElementById('remotePanel');
+    const localPanel = document.getElementById('localPanel');
+    const remoteInput = document.getElementById('remoteUrl');
+    const errBox = document.getElementById('errBox');
+
+    function setMode(next) {
+      mode = next === 'local' ? 'local' : 'remote';
+      tabRemote.classList.toggle('active', mode === 'remote');
+      tabLocal.classList.toggle('active', mode === 'local');
+      remotePanel.classList.toggle('hidden', mode !== 'remote');
+      localPanel.classList.toggle('hidden', mode !== 'local');
+      errBox.textContent = '';
+    }
+
+    tabRemote.addEventListener('click', () => setMode('remote'));
+    tabLocal.addEventListener('click', () => setMode('local'));
+
+    (async () => {
+      try {
+        const cfg = await window.xingyuDesktop?.getHostConfig();
+        if (cfg) {
+          setMode(cfg.mode || 'remote');
+          if (cfg.remoteUrl) remoteInput.value = cfg.remoteUrl;
+        }
+      } catch {}
+    })();
+
+    document.getElementById('btnRetry').addEventListener('click', () => {
+      window.xingyuDesktop?.reloadApp();
+    });
+
+    document.getElementById('btnSave').addEventListener('click', async () => {
+      errBox.textContent = '';
+      try {
+        if (mode === 'remote' && !remoteInput.value.trim()) {
+          errBox.textContent = '请填写 Windows 主机的连接地址';
+          return;
+        }
+        await window.xingyuDesktop?.setHostConfig({ mode, remoteUrl: remoteInput.value.trim() });
+      } catch (e) {
+        errBox.textContent = e?.message || '连接地址无效';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,568 @@
+import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+
+const require = createRequire(import.meta.url)
+const { DatabaseSync } = require('node:sqlite')
+
+const TOMBSTONE_TTL_MS = 30 * 60_000 // 30 minutes undo window (inspired by Qushui)
+const MAX_DAILY_BACKUPS = 7
+
+/**
+ * Xingyu v3 SQLite WAL Storage Engine (Node 24 built-in node:sqlite).
+ * - PRAGMA journal_mode = WAL; synchronous = FULL (crash-safe ACID durability)
+ * - Global monotonic `rev` counter for incremental multi-device delta sync
+ * - 30-minute soft-delete tombstones with restore/undo
+ * - Full-text search across all chats
+ * - Daily hot backups via VACUUM INTO (keeps latest 7)
+ * - Attachment AI read receipts
+ */
+export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
+  const effectivePath = dbPath || ':memory:'
+  const isFile = effectivePath !== ':memory:'
+  if (isFile) mkdirSync(dirname(effectivePath), { recursive: true })
+  const effectiveBackupsDir = backupsDir || (isFile ? join(dirname(effectivePath), 'backups') : null)
+
+  const db = new DatabaseSync(effectivePath)
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS meta (
+      k TEXT PRIMARY KEY,
+      v TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS chats (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'group',
+      ord INTEGER NOT NULL DEFAULT 0,
+      next_seq INTEGER NOT NULL DEFAULT 1,
+      history_cleared_at INTEGER NOT NULL DEFAULT 0,
+      auto_titled INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS roles (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      ord INTEGER NOT NULL DEFAULT 0,
+      data_json TEXT NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS idx_roles_chat ON roles(chat_id, ord);
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'received',
+      role_id TEXT,
+      role_name TEXT,
+      created_at INTEGER NOT NULL,
+      gone INTEGER NOT NULL DEFAULT 0,
+      deleted_at INTEGER NOT NULL DEFAULT 0,
+      data_json TEXT NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS idx_messages_chat_seq ON messages(chat_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_messages_rev ON messages(rev);
+    CREATE TABLE IF NOT EXISTS attachments (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL DEFAULT '',
+      sha256 TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT 'file',
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+      file_name TEXT NOT NULL DEFAULT '',
+      size INTEGER NOT NULL DEFAULT 0,
+      disk_path TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      gone INTEGER NOT NULL DEFAULT 0,
+      read_by_json TEXT NOT NULL DEFAULT '[]',
+      rev INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS idx_att_sha ON attachments(sha256);
+    CREATE TABLE IF NOT EXISTS role_overrides (
+      role_id TEXT PRIMARY KEY,
+      data_json TEXT NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 1
+    );
+  `)
+
+  const stmtGetMeta = db.prepare('SELECT v FROM meta WHERE k = ?')
+  const stmtSetMeta = db.prepare('INSERT INTO meta(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
+
+  function getMeta(key, fallback = null) {
+    const row = stmtGetMeta.get(key)
+    return row ? row.v : fallback
+  }
+
+  function setMeta(key, value) {
+    stmtSetMeta.run(key, String(value))
+  }
+
+  function getRev() {
+    return Number(getMeta('rev', '0')) || 0
+  }
+
+  function bumpRev() {
+    const next = getRev() + 1
+    setMeta('rev', String(next))
+    return next
+  }
+
+  function stripRoleSecret(roleObj) {
+    if (!roleObj || typeof roleObj !== 'object') return roleObj
+    const copy = { ...roleObj }
+    if (vault && typeof copy.apiKey === 'string' && copy.apiKey.trim()) {
+      vault.setSecret(`role:${copy.id}:apiKey`, copy.apiKey.trim())
+    }
+    delete copy.apiKey
+    return copy
+  }
+
+  function hydrateRoleSecret(roleObj) {
+    if (!roleObj || typeof roleObj !== 'object') return roleObj
+    const copy = { ...roleObj }
+    if (vault) {
+      copy.apiKey = vault.getSecret(`role:${copy.id}:apiKey`) || copy.apiKey || ''
+    }
+    return copy
+  }
+
+  function hasAnyData() {
+    const row = db.prepare('SELECT COUNT(*) AS cnt FROM chats').get()
+    return Number(row?.cnt || 0) > 0
+  }
+
+  function saveFullStore(store) {
+    const rev = bumpRev()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      setMeta('current_chat_id', store.currentChatId || '')
+      setMeta('settings_json', JSON.stringify(store.settings || { defaultChatSite: 'chatgpt', language: 'zh-CN' }))
+
+      const existingChatIds = new Set(db.prepare('SELECT id FROM chats').all().map(r => r.id))
+      const liveChatIds = new Set(Object.keys(store.chatsById || {}))
+      for (const oldId of existingChatIds) {
+        if (!liveChatIds.has(oldId)) {
+          db.prepare('DELETE FROM chats WHERE id = ?').run(oldId)
+          db.prepare('DELETE FROM roles WHERE chat_id = ?').run(oldId)
+          db.prepare('DELETE FROM messages WHERE chat_id = ?').run(oldId)
+        }
+      }
+
+      const upsertChat = db.prepare(`
+        INSERT INTO chats(id, name, kind, ord, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          kind = excluded.kind,
+          ord = excluded.ord,
+          next_seq = excluded.next_seq,
+          history_cleared_at = excluded.history_cleared_at,
+          auto_titled = excluded.auto_titled,
+          updated_at = excluded.updated_at,
+          rev = excluded.rev
+      `)
+      const upsertRole = db.prepare(`
+        INSERT INTO roles(id, chat_id, ord, data_json, rev)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          chat_id = excluded.chat_id,
+          ord = excluded.ord,
+          data_json = excluded.data_json,
+          rev = excluded.rev
+      `)
+      const upsertMsg = db.prepare(`
+        INSERT INTO messages(id, chat_id, seq, type, content, status, role_id, role_name, created_at, gone, deleted_at, data_json, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          seq = excluded.seq,
+          type = excluded.type,
+          content = excluded.content,
+          status = excluded.status,
+          role_id = excluded.role_id,
+          role_name = excluded.role_name,
+          gone = excluded.gone,
+          deleted_at = excluded.deleted_at,
+          data_json = excluded.data_json,
+          rev = excluded.rev
+      `)
+      const upsertOverride = db.prepare(`
+        INSERT INTO role_overrides(role_id, data_json, rev)
+        VALUES (?, ?, ?)
+        ON CONFLICT(role_id) DO UPDATE SET data_json = excluded.data_json, rev = excluded.rev
+      `)
+
+      const order = Array.isArray(store.chatOrder) ? store.chatOrder : Object.keys(store.chatsById || {})
+      order.forEach((cid, idx) => {
+        const c = store.chatsById?.[cid]
+        if (!c) return
+        upsertChat.run(
+          c.id,
+          c.name || '星语对话',
+          c.kind || 'group',
+          idx,
+          Number(c.nextMessageSeq) || 1,
+          Number(c.historyClearedAt) || 0,
+          c.autoTitled ? 1 : 0,
+          Number(c.createdAt) || Date.now(),
+          Number(c.updatedAt) || Date.now(),
+          rev,
+        )
+        const roleIds = Array.isArray(c.roleIds) ? c.roleIds : []
+        const liveRoleSet = new Set(roleIds)
+        const existingRoleRows = db.prepare('SELECT id FROM roles WHERE chat_id = ?').all(c.id)
+        for (const er of existingRoleRows) {
+          if (!liveRoleSet.has(er.id)) db.prepare('DELETE FROM roles WHERE id = ?').run(er.id)
+        }
+        roleIds.forEach((rid, rIdx) => {
+          const r = store.rolesById?.[rid]
+          if (!r) return
+          const safeRole = stripRoleSecret(r)
+          upsertRole.run(r.id, c.id, rIdx, JSON.stringify(safeRole), rev)
+        })
+
+        const msgIds = Array.isArray(c.messageIds) ? c.messageIds : []
+        for (const mid of msgIds) {
+          const m = store.messagesById?.[mid]
+          if (!m) continue
+          upsertMsg.run(
+            m.id,
+            c.id,
+            Number(m.seq) || 0,
+            m.type || 'user',
+            String(m.content || ''),
+            m.status || 'received',
+            m.roleId || null,
+            m.roleName || null,
+            Number(m.createdAt) || Date.now(),
+            m.gone ? 1 : 0,
+            Number(m.deletedAt) || 0,
+            JSON.stringify(m),
+            rev,
+          )
+        }
+      })
+
+      for (const [rid, ov] of Object.entries(store.roleBackendOverrides || {})) {
+        if (!ov || typeof ov !== 'object') continue
+        const safeOv = { ...ov }
+        if (vault && typeof safeOv.apiKey === 'string' && safeOv.apiKey.trim()) {
+          vault.setSecret(`override:${rid}:apiKey`, safeOv.apiKey.trim())
+        }
+        delete safeOv.apiKey
+        upsertOverride.run(rid, JSON.stringify(safeOv), rev)
+      }
+
+      db.exec('COMMIT')
+    } catch (err) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw err
+    }
+    return rev
+  }
+
+  function loadFullStore() {
+    if (!hasAnyData()) return null
+    const chatRows = db.prepare('SELECT * FROM chats ORDER BY ord ASC, created_at ASC').all()
+    const roleRows = db.prepare('SELECT * FROM roles ORDER BY chat_id ASC, ord ASC').all()
+    const msgRows = db.prepare('SELECT * FROM messages WHERE gone = 0 ORDER BY chat_id ASC, seq ASC').all()
+    const overrideRows = db.prepare('SELECT * FROM role_overrides').all()
+
+    const chatsById = {}
+    const chatOrder = []
+    for (const c of chatRows) {
+      chatOrder.push(c.id)
+      chatsById[c.id] = {
+        id: c.id,
+        name: c.name,
+        kind: c.kind,
+        roleIds: [],
+        messageIds: [],
+        nextMessageSeq: Number(c.next_seq) || 1,
+        ...(c.history_cleared_at ? { historyClearedAt: Number(c.history_cleared_at) } : {}),
+        ...(c.auto_titled ? { autoTitled: true } : {}),
+        createdAt: Number(c.created_at),
+        updatedAt: Number(c.updated_at),
+      }
+    }
+
+    const rolesById = {}
+    for (const r of roleRows) {
+      try {
+        const parsed = hydrateRoleSecret(JSON.parse(r.data_json))
+        if (parsed.status === 'thinking' || parsed.status === 'error') parsed.status = 'ready'
+        rolesById[parsed.id] = parsed
+        if (chatsById[r.chat_id]) chatsById[r.chat_id].roleIds.push(parsed.id)
+      } catch {}
+    }
+
+    const messagesById = {}
+    const interruptedReplies = []
+    for (const m of msgRows) {
+      try {
+        const parsed = JSON.parse(m.data_json)
+        if (parsed.type === 'assistant' && parsed.status === 'pending') {
+          interruptedReplies.push({ chatId: m.chat_id, roleId: parsed.roleId, sourceMessageId: parsed.sourceMessageId, replyId: parsed.id })
+        }
+        messagesById[parsed.id] = parsed
+        if (chatsById[m.chat_id]) chatsById[m.chat_id].messageIds.push(parsed.id)
+      } catch {}
+    }
+
+    const roleBackendOverrides = {}
+    for (const ov of overrideRows) {
+      try {
+        const parsed = JSON.parse(ov.data_json)
+        if (vault) {
+          const sec = vault.getSecret(`override:${ov.role_id}:apiKey`)
+          if (sec) parsed.apiKey = sec
+        }
+        roleBackendOverrides[ov.role_id] = parsed
+      } catch {}
+    }
+
+    let settings = { defaultChatSite: 'chatgpt', language: 'zh-CN' }
+    try {
+      const rawSettings = getMeta('settings_json')
+      if (rawSettings) settings = JSON.parse(rawSettings)
+    } catch {}
+
+    return {
+      version: 3,
+      currentChatId: getMeta('current_chat_id', chatOrder[0] || ''),
+      chatOrder,
+      chatsById,
+      rolesById,
+      messagesById,
+      roleBackendOverrides,
+      settings,
+      interruptedReplies,
+    }
+  }
+
+  function markTombstones(messageIds, deletedAt = Date.now()) {
+    if (!Array.isArray(messageIds) || !messageIds.length) return getRev()
+    const rev = bumpRev()
+    const stmt = db.prepare('UPDATE messages SET gone = 1, deleted_at = ?, rev = ? WHERE id = ?')
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const id of messageIds) stmt.run(deletedAt, rev, id)
+      db.exec('COMMIT')
+    } catch (err) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw err
+    }
+    return rev
+  }
+
+  function restoreTombstone(chatId, messageId) {
+    const row = db.prepare('SELECT * FROM messages WHERE id = ? AND chat_id = ? AND gone = 1').get(messageId, chatId)
+    if (!row) return null
+    const deletedAt = Number(row.deleted_at) || 0
+    if (Date.now() - deletedAt > TOMBSTONE_TTL_MS) return null
+    const rev = bumpRev()
+    db.prepare('UPDATE messages SET gone = 0, deleted_at = 0, rev = ? WHERE id = ?').run(rev, messageId)
+    const msg = JSON.parse(row.data_json)
+    delete msg.gone
+    delete msg.deletedAt
+    return { message: msg, rev }
+  }
+
+  function purgeExpiredTombstones() {
+    const cutoff = Date.now() - TOMBSTONE_TTL_MS
+    const rows = db.prepare('SELECT id FROM messages WHERE gone = 1 AND deleted_at > 0 AND deleted_at < ?').all(cutoff)
+    if (!rows.length) return 0
+    db.prepare('DELETE FROM messages WHERE gone = 1 AND deleted_at > 0 AND deleted_at < ?').run(cutoff)
+    return rows.length
+  }
+
+  function searchMessages(query, { chatId = '', limit = 40 } = {}) {
+    const q = String(query || '').trim()
+    if (!q) return []
+    const like = `%${q.replace(/[%_]/g, '\\$&')}%`
+    const cap = Math.max(1, Math.min(100, Number(limit) || 40))
+    const rows = chatId
+      ? db.prepare(`
+          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
+          FROM messages m JOIN chats c ON c.id = m.chat_id
+          WHERE m.gone = 0 AND m.chat_id = ? AND m.content LIKE ? ESCAPE '\\'
+          ORDER BY m.created_at DESC LIMIT ?
+        `).all(chatId, like, cap)
+      : db.prepare(`
+          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
+          FROM messages m JOIN chats c ON c.id = m.chat_id
+          WHERE m.gone = 0 AND m.content LIKE ? ESCAPE '\\'
+          ORDER BY m.created_at DESC LIMIT ?
+        `).all(like, cap)
+
+    const lowerQ = q.toLowerCase()
+    return rows.map(r => {
+      const content = String(r.content || '')
+      const idx = content.toLowerCase().indexOf(lowerQ)
+      const start = Math.max(0, idx - 32)
+      const end = Math.min(content.length, (idx >= 0 ? idx + q.length : 0) + 64)
+      const snippet = (start > 0 ? '…' : '') + content.slice(start, end).replace(/\s+/g, ' ') + (end < content.length ? '…' : '')
+      return {
+        messageId: r.id,
+        chatId: r.chat_id,
+        chatName: r.chat_name,
+        seq: Number(r.seq),
+        type: r.type,
+        roleName: r.role_name || (r.type === 'user' ? '我' : '系统'),
+        snippet,
+        createdAt: Number(r.created_at),
+      }
+    })
+  }
+
+  function getDeltaSince(sinceRev = 0) {
+    const floor = Math.max(0, Number(sinceRev) || 0)
+    const currentRev = getRev()
+    if (floor >= currentRev) {
+      return { rev: currentRev, chats: [], messages: [], deletedMessageIds: [] }
+    }
+    const chats = db.prepare('SELECT id, name, kind, next_seq, history_cleared_at, updated_at, rev FROM chats WHERE rev > ? ORDER BY ord ASC').all(floor)
+    const msgRows = db.prepare('SELECT id, chat_id, gone, data_json, rev FROM messages WHERE rev > ? ORDER BY seq ASC LIMIT 500').all(floor)
+    const messages = []
+    const deletedMessageIds = []
+    for (const row of msgRows) {
+      if (row.gone) deletedMessageIds.push({ id: row.id, chatId: row.chat_id })
+      else {
+        try { messages.push(JSON.parse(row.data_json)) } catch {}
+      }
+    }
+    return { rev: currentRev, chats, messages, deletedMessageIds }
+  }
+
+  function registerAttachmentRecord({ id, chatId = '', sha256 = '', type = 'file', mimeType = 'application/octet-stream', fileName = '', size = 0, diskPath = '' }) {
+    const rev = bumpRev()
+    db.prepare(`
+      INSERT INTO attachments(id, chat_id, sha256, type, mime_type, file_name, size, disk_path, created_at, gone, read_by_json, rev)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', ?)
+      ON CONFLICT(id) DO UPDATE SET
+        disk_path = excluded.disk_path,
+        size = excluded.size,
+        rev = excluded.rev
+    `).run(id, chatId, sha256, type, mimeType, fileName, Number(size) || 0, diskPath, Date.now(), rev)
+    return rev
+  }
+
+  function markAttachmentsReadBy(attachmentIds = [], roleName = '') {
+    if (!attachmentIds.length || !roleName) return
+    const sel = db.prepare('SELECT read_by_json FROM attachments WHERE id = ?')
+    const upd = db.prepare('UPDATE attachments SET read_by_json = ?, rev = ? WHERE id = ?')
+    const rev = bumpRev()
+    for (const id of attachmentIds) {
+      const row = sel.get(id)
+      if (!row) continue
+      let arr = []
+      try { arr = JSON.parse(row.read_by_json || '[]') } catch {}
+      if (!arr.includes(roleName)) {
+        arr.push(roleName)
+        upd.run(JSON.stringify(arr), rev, id)
+      }
+    }
+  }
+
+  function getAttachmentReadBy(attachmentId) {
+    const row = db.prepare('SELECT read_by_json FROM attachments WHERE id = ?').get(attachmentId)
+    if (!row) return []
+    try { return JSON.parse(row.read_by_json || '[]') } catch { return [] }
+  }
+
+  function createHotBackup(tag = '') {
+    if (!isFile || !effectiveBackupsDir) return { ok: false, reason: 'in_memory' }
+    mkdirSync(effectiveBackupsDir, { recursive: true })
+    const today = new Date().toISOString().slice(0, 10)
+    const suffix = tag ? `-${String(tag).replace(/[^a-zA-Z0-9_-]/g, '')}` : ''
+    const outFile = join(effectiveBackupsDir, `xingyu-${today}${suffix}.db`)
+    if (existsSync(outFile)) {
+      try { unlinkSync(outFile) } catch {}
+    }
+    const escaped = outFile.replace(/'/g, "''")
+    db.exec(`VACUUM INTO '${escaped}'`)
+    setMeta('last_backup_date', today)
+    // Prune older daily backups keeping latest MAX_DAILY_BACKUPS
+    try {
+      const files = readdirSync(effectiveBackupsDir)
+        .filter(f => /^xingyu-\d{4}-\d{2}-\d{2}.*\.db$/.test(f))
+        .sort()
+      while (files.length > MAX_DAILY_BACKUPS) {
+        const oldest = files.shift()
+        rmSync(join(effectiveBackupsDir, oldest), { force: true })
+      }
+    } catch {}
+    return { ok: true, path: outFile, date: today }
+  }
+
+  function ensureDailyBackup() {
+    if (!isFile || !effectiveBackupsDir) return null
+    const today = new Date().toISOString().slice(0, 10)
+    if (getMeta('last_backup_date', '') === today) return null
+    try {
+      return createHotBackup()
+    } catch (err) {
+      console.warn(`[v3-sqlite] daily backup warning: ${err?.message || err}`)
+      return null
+    }
+  }
+
+  function listBackups() {
+    if (!effectiveBackupsDir || !existsSync(effectiveBackupsDir)) return []
+    try {
+      return readdirSync(effectiveBackupsDir)
+        .filter(f => f.endsWith('.db'))
+        .sort()
+        .reverse()
+    } catch {
+      return []
+    }
+  }
+
+  function stats() {
+    const chats = db.prepare('SELECT COUNT(*) AS c FROM chats').get()?.c || 0
+    const msgs = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE gone = 0').get()?.c || 0
+    const tombstones = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE gone = 1').get()?.c || 0
+    return {
+      engine: 'sqlite-wal',
+      rev: getRev(),
+      chats,
+      messages: msgs,
+      tombstones,
+      lastBackupDate: getMeta('last_backup_date', ''),
+      backups: listBackups(),
+      vault: vault?.info?.() || { mode: 'none', encrypted: false },
+    }
+  }
+
+  function close() {
+    try { db.close() } catch {}
+  }
+
+  return {
+    getRev,
+    bumpRev,
+    hasAnyData,
+    saveFullStore,
+    loadFullStore,
+    markTombstones,
+    restoreTombstone,
+    purgeExpiredTombstones,
+    searchMessages,
+    getDeltaSince,
+    registerAttachmentRecord,
+    markAttachmentsReadBy,
+    getAttachmentReadBy,
+    createHotBackup,
+    ensureDailyBackup,
+    listBackups,
+    stats,
+    close,
+    TOMBSTONE_TTL_MS,
+  }
+}

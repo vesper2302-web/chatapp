@@ -1,0 +1,6 @@
+{
+  "version": "3.0.0",
+  "channel": "v3",
+  "defaultPort": 19330,
+  "notes": "星语 v3 架构大升级：深度吸收「曲水」工程与体验优势（SQLite WAL + rev 增量同步 + 每日热备、Windows DPAPI 密钥加密、30 分钟软删撤回、新话题截断线、Ctrl+K 全文检索、分块大文件上传与文件夹拖入、离线 KaTeX/代码高亮/DOMPurify、PWA 离线可用 + IndexedDB 缓存、点选顺序接力与随手记模式、AI 附件已读回执、影青墨韵配色），完整保留本地 CLI / 网页扩展 / HTTP API / 全局 MCP / 语音 / 视频读取与多端能力。默认端口 19330，与现行 v2（19310）完全隔离并行运行。"
+}

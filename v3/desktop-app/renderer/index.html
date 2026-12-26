@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-palette="starlight" data-font="sans" data-font-size="md">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>星语 v3 · GPT / Gemini / DeepSeek / DSH</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="stylesheet" href="/vendor/katex.css" />
+  <script>
+    (function(){
+      try{
+        var t=localStorage.getItem('xingyu_mobile_theme_v1');
+        var d=t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme=d?'dark':'light';
+        var pal=localStorage.getItem('xingyu_palette_v3');
+        if(pal==='celadon'||pal==='starlight')document.documentElement.dataset.palette=pal;
+      }catch(e){}
+      window.__xingyuSplashBoot=Date.now();
+      window.__xingyuDismissSplash=function(){
+        var el=document.getElementById('xingyuSplash');
+        if(!el||el.dataset.leaving)return;
+        el.dataset.leaving='1';
+        var wait=Math.max(0,380-(Date.now()-(window.__xingyuSplashBoot||0)));
+        setTimeout(function(){
+          el.classList.add('is-leaving');
+          setTimeout(function(){try{el.remove();}catch(e){}},440);
+        },wait);
+      };
+      setTimeout(function(){window.__xingyuDismissSplash&&window.__xingyuDismissSplash();},1350);
+    })();
+  </script>
+  <style>
+    #xingyuSplash{
+      position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;
+      align-items:center;justify-content:center;pointer-events:auto;
+      background:radial-gradient(ellipse 62% 48% at 50% 42%,rgba(155,140,245,.15),transparent 72%),#ffffff;
+      transition:opacity .38s cubic-bezier(.22,1,.36,1);
+      will-change:opacity;
+    }
+    html[data-theme="dark"] #xingyuSplash{
+      background:radial-gradient(ellipse 62% 48% at 50% 42%,rgba(155,140,245,.20),transparent 72%),#0a0b0f;
+    }
+    #xingyuSplash .splash-core{
+      display:flex;flex-direction:column;align-items:center;gap:14px;
+      animation:xyDeskSplashIn .48s cubic-bezier(.22,1,.36,1) both;
+      transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .32s ease;
+    }
+    #xingyuSplash .splash-emblem{position:relative;width:112px;height:112px;display:grid;place-items:center;}
+    #xingyuSplash .splash-halo{
+      position:absolute;inset:-16px;border-radius:50%;
+      background:radial-gradient(circle,rgba(166,148,255,.32) 0%,rgba(166,148,255,0) 70%);
+      animation:xyDeskSplashBreath 1.8s ease-in-out infinite;
+    }
+    #xingyuSplash .splash-emblem svg{width:102px;height:102px;position:relative;z-index:1;filter:drop-shadow(0 12px 28px rgba(128,110,224,.24));}
+    #xingyuSplash .splash-brand{
+      position:fixed;bottom:42px;left:0;right:0;
+      display:flex;flex-direction:column;align-items:center;gap:4px;
+      animation:xyDeskSplashTextIn .52s cubic-bezier(.22,1,.36,1) .08s both;
+      transition:opacity .26s ease,transform .32s ease;
+    }
+    #xingyuSplash .splash-name{
+      font-size:21px;font-weight:600;letter-spacing:.3em;padding-left:.3em;color:#232436;
+      font-family:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI",system-ui,sans-serif;
+    }
+    html[data-theme="dark"] #xingyuSplash .splash-name{color:#f2f3fa;}
+    #xingyuSplash .splash-sub{
+      font-size:11px;letter-spacing:.24em;padding-left:.24em;color:rgba(98,102,128,.75);
+      font-family:system-ui,-apple-system,sans-serif;
+    }
+    html[data-theme="dark"] #xingyuSplash .splash-sub{color:rgba(165,168,192,.62);}
+    #xingyuSplash.is-leaving{opacity:0;pointer-events:none;}
+    #xingyuSplash.is-leaving .splash-core{transform:scale(1.12);opacity:0;}
+    #xingyuSplash.is-leaving .splash-brand{opacity:0;transform:translateY(8px);}
+    @keyframes xyDeskSplashIn{from{opacity:0;transform:scale(.90)}to{opacity:1;transform:scale(1)}}
+    @keyframes xyDeskSplashTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+    @keyframes xyDeskSplashBreath{0%,100%{transform:scale(.94);opacity:.72}50%{transform:scale(1.08);opacity:1}}
+  </style>
+  <link rel="stylesheet" href="/desktop/styles.css?v=3.0.0" />
+</head>
+<body>
+  <div id="xingyuSplash" aria-hidden="true">
+    <div class="splash-core">
+      <div class="splash-emblem">
+        <span class="splash-halo"></span>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+          <defs>
+            <linearGradient id="dspRibbon" gradientUnits="userSpaceOnUse" x1="86" y1="86" x2="222" y2="119">
+              <stop stop-color="#9f96d3"/><stop offset=".26" stop-color="#b4a9e5"/><stop offset=".66" stop-color="#d5ccfa"/><stop offset="1" stop-color="#bbaee9"/>
+            </linearGradient>
+            <linearGradient id="dspBeam" x2=".65" y2="1"><stop stop-color="#c3b7ed"/><stop offset="1" stop-color="#9584cf"/></linearGradient>
+            <mask id="dspUnder" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+              <rect width="256" height="256" fill="white"/>
+              <path d="M143.955 159.153C150.159 158.311 156.259 156.975 162.135 155.180C168.011 153.385 173.663 151.130 178.982 148.469C184.300 145.809 189.286 142.743 193.844 139.347C198.401 135.951 202.531 132.225 206.156 128.259C209.780 124.294 212.900 120.089 215.461 115.749" stroke="black" stroke-width="38" transform="rotate(-120 128 116)" fill="none"/>
+              <path d="M143.955 159.153C150.159 158.311 156.259 156.975 162.135 155.180C168.011 153.385 173.663 151.130 178.982 148.469C184.300 145.809 189.286 142.743 193.844 139.347C198.401 135.951 202.531 132.225 206.156 128.259C209.780 124.294 212.900 120.089 215.461 115.749" stroke="black" stroke-width="38" transform="rotate(120 128 116)" fill="none"/>
+            </mask>
+          </defs>
+          <g transform="rotate(0 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#dspUnder)" stroke="url(#dspRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g>
+          <g transform="rotate(120 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#dspUnder)" stroke="url(#dspRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g>
+          <g transform="rotate(240 128 116)"><path d="M74.251 147.032C81.588 150.984 89.627 154.148 98.059 156.374C106.492 158.599 115.315 159.885 124.190 160.169C133.065 160.453 141.989 159.736 150.617 158.052C159.245 156.368 167.576 153.717 175.289 150.227C183.001 146.737 190.095 142.409 196.303 137.450C202.511 132.491 207.832 126.903 212.073 120.957C216.314 115.011 219.476 108.709 221.457 102.358C223.438 96.007 224.238 89.610 223.857 83.485C223.476 77.360 221.914 71.509 219.268 66.229C216.621 60.950 212.893 56.245 208.268 52.365C203.644 48.486 198.125 45.433 191.971 43.390C185.817 41.346 179.030 40.312 171.918 40.382C164.806 40.452 157.370 41.627 149.941 43.903C142.512 46.179 135.091 49.556 128.000 53.935" mask="url(#dspUnder)" stroke="url(#dspRibbon)" stroke-width="25" style="stroke-linecap:butt"/></g>
+          <path transform="translate(128 114) scale(.86) translate(-128 -116)" fill="url(#dspBeam)" d="M128 86 Q131 108 142 102 Q136 113 158 116 Q136 119 142 130 Q131 124 128 146 Q125 124 114 130 Q120 119 98 116 Q120 113 114 102 Q125 108 128 86Z"/>
+        </svg>
+      </div>
+    </div>
+    <div class="splash-brand">
+      <span class="splash-name">星 语</span>
+      <span class="splash-sub">XINGYU v3</span>
+    </div>
+  </div>
+  <div class="desktop-bg" aria-hidden="true">
+    <svg class="sky-silk" viewBox="0 0 1200 420" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="deskSilk" x1="0" x2=".3" y1="0" y2="1">
+          <stop stop-color="#ffffff" stop-opacity=".75"/>
+          <stop offset="1" stop-color="#f7efff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="M-40 90C280 290 760 -40 1260 110V420H-40Z" fill="url(#deskSilk)"/>
+      <path d="M-40 210C340 40 820 340 1260 40V420H-40Z" fill="url(#deskSilk)"/>
+    </svg>
+  </div>
+
+  <div class="desktop-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-header">
+        <div class="brand-left">
+          <span class="star-knot" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+              <defs>
+                <linearGradient id="dRibbon" gradientUnits="userSpaceOnUse" x1="86" y1="86" x2="222" y2="119">
+                  <stop stop-color="#9f96d3"/><stop offset=".26" stop-color="#b4a9e5"/><stop offset=".66" stop-color="#d5ccfa"/><stop offset="1" stop-color="#bbaee9"/>
+                </linearGradient>
+                <linearGradient id="dBeam" x2=".65" y2="1"><stop stop-color="#c3b7ed"/><stop offset="1" stop-color="#9584cf"/></linearGradient>
+              </defs>
+              <g transform="rotate(0 128 116)"><path d="M74.25 147.03C95 158 135 164 175.29 150.23C205 138 224 110 223.86 83.48C223 55 186 35 128 53.94" stroke="url(#dRibbon)" stroke-width="24" stroke-linecap="round"/></g>
+              <g transform="rotate(120 128 116)"><path d="M74.25 147.03C95 158 135 164 175.29 150.23C205 138 224 110 223.86 83.48C223 55 186 35 128 53.94" stroke="url(#dRibbon)" stroke-width="24" stroke-linecap="round"/></g>
+              <g transform="rotate(240 128 116)"><path d="M74.25 147.03C95 158 135 164 175.29 150.23C205 138 224 110 223.86 83.48C223 55 186 35 128 53.94" stroke="url(#dRibbon)" stroke-width="24" stroke-linecap="round"/></g>
+              <path transform="translate(128 114) scale(.86) translate(-128 -116)" fill="url(#dBeam)" d="M128 86 Q131 108 142 102 Q136 113 158 116 Q136 119 142 130 Q131 124 128 146 Q125 124 114 130 Q120 119 98 116 Q120 113 114 102 Q125 108 128 86Z"/>
+            </svg>
+          </span>
+          <div>
+            <div class="brand-name">星语</div>
+            <div id="connSubtitle" class="conn-subtitle"><span id="connDot" class="dot connecting"></span><span id="connText">正在连接…</span></div>
+          </div>
+        </div>
+        <div class="brand-actions">
+          <button id="btnTheme" class="icon-btn" type="button" title="切换昼夜主题">◐</button>
+          <button id="btnNewGroup" class="icon-btn primary-circle" type="button" title="新建群聊">＋</button>
+        </div>
+      </div>
+
+      <!-- Quick Partner Strip (matching UX-02 mobile style) -->
+      <div class="partner-strip" id="partnerStrip">
+        <button type="button" class="partner-btn" data-quick-chat="chat-dm-qiqi">
+          <img src="/avatar-gpt.png" alt="GPT" /><span>GPT</span>
+        </button>
+        <button type="button" class="partner-btn" data-quick-chat="chat-dm-nainai">
+          <img src="/avatar-gemini.png" alt="Gemini" /><span>Gemini</span>
+        </button>
+        <button type="button" class="partner-btn" data-quick-chat="chat-dm-deepseek">
+          <img src="/avatar-deepseek.png" alt="DeepSeek" /><span>DeepSeek</span>
+        </button>
+        <button type="button" class="partner-btn" data-quick-chat="chat-dm-dsh">
+          <img src="/avatar-dsh.svg" alt="DSH" /><span>DSH</span>
+        </button>
+      </div>
+
+      <div class="search-box">
+        <input id="chatSearch" type="search" placeholder="搜索群聊或伙伴…" autocomplete="off" />
+      </div>
+
+      <div id="chatList" class="chat-list"></div>
+
+      <div class="sidebar-footer">
+        <div id="cliQuickStatus" class="cli-quick-status"></div>
+        <div class="footer-btns">
+          <button id="btnMobilePair" class="pill-btn subtle" type="button">📱 多端连接</button>
+          <button id="btnToggleInspector" class="pill-btn active" type="button">⚙️ 接口切换</button>
+        </div>
+        <div class="footer-btns">
+          <button id="btnUpdateSync" class="pill-btn subtle small" type="button">🔄 更新与推送</button>
+          <button id="btnHostSettings" class="pill-btn subtle small hidden" type="button">🔗 主机切换</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Chat Stage -->
+    <section class="chat-stage">
+      <header class="stage-header">
+        <div class="stage-title-group">
+          <h1 id="chatTitle">星语三人群聊</h1>
+          <div id="roleChipBar" class="role-chip-bar"></div>
+        </div>
+        <div class="stage-actions">
+          <button id="btnGlobalSearch" class="pill-btn subtle" type="button" title="全文搜索历史消息 (Ctrl+K)">🔍 搜索</button>
+          <button id="btnTopicDivider" class="pill-btn subtle" type="button" title="插入「新话题」分隔线（截断 AI 上下文，保留界面记录）">✂ 新话题</button>
+          <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
+          <button id="btnRelayMode" class="pill-btn subtle" type="button" title="切换接力/并行回复模式">⇄ 接力模式</button>
+          <button id="btnClearChat" class="pill-btn subtle" type="button" title="清空当前聊天记录">清空</button>
+          <button id="btnRefresh" class="icon-btn" type="button" title="刷新同步">↻</button>
+        </div>
+      </header>
+
+      <div id="updateBanner" class="update-banner hidden" role="status">
+        <div class="update-banner-left">
+          <span class="dot ok"></span>
+          <span id="updateBannerText">✦ 主机已推送新版本，点击同步最新界面</span>
+        </div>
+        <div class="update-banner-actions">
+          <button id="btnSyncReload" class="pill-btn active small" type="button">立即同步刷新</button>
+          <button id="btnSyncShell" class="pill-btn subtle small hidden" type="button">同步客户端壳</button>
+          <button id="btnDismissUpdate" class="mini-close" type="button" aria-label="稍后">×</button>
+        </div>
+      </div>
+
+      <div id="timeline" class="timeline">
+        <div id="emptyState" class="empty-state hidden">
+          <div class="empty-orbit">
+            <img src="/avatar-gpt.png" alt="GPT" />
+            <span class="star-sep">✦</span>
+            <img src="/avatar-gemini.png" alt="Gemini" />
+            <span class="star-sep">✦</span>
+            <img src="/avatar-deepseek.png" alt="DeepSeek" />
+            <span class="star-sep">✦</span>
+            <img src="/avatar-dsh.svg" alt="DSH" />
+          </div>
+          <h2>星语桌面端 · 多模型协作</h2>
+          <p>与手机端共享同一星结主题与实时会话。点击右上角「接口切换」即可为 GPT、Gemini、DeepSeek 与 DSH CLI 随时切换本地 CLI、网页接口或 HTTP API。</p>
+          <div class="quick-prompts">
+            <button type="button" class="chip-prompt" data-prompt="请各位先用一句话打个招呼，并说明你当前正在使用什么模型和接口。">测试多模型接入</button>
+            <button type="button" class="chip-prompt" data-prompt="帮我对比一下今天的工作优先级，给一个简洁可执行的计划。">协作规划任务</button>
+          </div>
+        </div>
+        <div id="messageList" class="message-list"></div>
+        <div id="typingRow" class="typing-row hidden"></div>
+        <div id="timelineAnchor" class="timeline-anchor" aria-hidden="true"></div>
+      </div>
+      <button id="btnJumpBottom" type="button" class="jump-bottom-btn hidden">↓ 回到底部</button>
+
+      <footer class="composer">
+        <div id="replyBar" class="reply-bar hidden">
+          <span id="replyPreview"></span>
+          <button id="btnCancelReply" type="button" class="mini-close">×</button>
+        </div>
+        <div id="draftImages" class="draft-images hidden"></div>
+        <div class="composer-targets">
+          <div id="targetPills" class="target-pills"></div>
+          <div class="composer-right">
+            <button id="btnVoiceAutoSend" class="pill-btn subtle small active" type="button" title="开启后语音识别完成自动发送，关闭则填入输入框">⚡ 语音直发</button>
+            <span class="composer-hint">Enter 发送 · Ctrl+K 搜索 · Alt+V 语音</span>
+          </div>
+        </div>
+        <div id="voiceBar" class="voice-bar hidden" role="status">
+          <button id="btnVoiceCancel" type="button" class="voice-bar-cancel" title="取消录音 (Esc)">取消</button>
+          <div class="voice-bar-center">
+            <span class="voice-pulse"></span>
+            <span class="voice-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <span id="voiceStatusText" class="voice-bar-timer">00:00</span>
+            <span class="voice-bar-hint">Enter 发送 · Esc 取消</span>
+          </div>
+          <button id="btnVoiceStop" type="button" class="voice-bar-send">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+            <span id="voiceStopLabel">发送</span>
+          </button>
+        </div>
+        <div class="composer-input-row">
+          <button id="btnAttach" class="icon-btn" type="button" title="上传文件或图片（支持 .md / 文档 / 代码 / PDF / 图片）">📎</button>
+          <input id="fileInput" type="file" multiple hidden />
+          <button id="btnVoiceInput" class="icon-btn voice-btn" type="button" title="语音输入（Alt+V）" aria-label="语音输入">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9.25" y="3" width="5.5" height="10.5" rx="2.75"/>
+              <path d="M6.25 11.25a5.75 5.75 0 0 0 11.5 0"/>
+              <path d="M12 17v3.5"/>
+              <path d="M9.5 20.5h5"/>
+            </svg>
+          </button>
+          <textarea id="msgInput" rows="1" placeholder="直接把 .md / 文档 / 图片拖到这里即可识别上传，也可粘贴或输入消息…"></textarea>
+          <button id="btnSend" class="send-btn" type="button" disabled>发送</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Right Backend & Appearance Inspector -->
+    <aside id="inspector" class="inspector">
+      <div class="inspector-head">
+        <h2>接口与角色设置</h2>
+        <button id="btnCloseInspector" class="mini-close" type="button">×</button>
+      </div>
+      <div class="inspector-body">
+        <div class="inspector-card">
+          <div class="card-title">本机 CLI 环境检测</div>
+          <div id="detectPills" class="detect-pills"></div>
+          <button id="btnRedetect" class="pill-btn subtle small" type="button">重新扫描本机 CLI</button>
+        </div>
+
+        <div class="inspector-card mcp-card">
+          <div class="mcp-card-head">
+            <div class="card-title" style="margin:0">🌐 全局 MCP（所有 AI 共用）</div>
+            <label class="mcp-switch" title="全局 MCP 总开关">
+              <input id="chkGlobalMcp" type="checkbox" checked />
+              <span>启用</span>
+            </label>
+          </div>
+          <label class="mcp-check-row" title="开启后 agy / codex / claude 可免确认直接调用桌面与游戏操控类 MCP（如 cua-driver 打云顶之弈）">
+            <input id="chkMcpDesktop" type="checkbox" checked />
+            <span>允许免确认桌面/游戏操控（Gemini / GPT / DeepSeek 共用）</span>
+          </label>
+          <div id="mcpPrivRow" class="mcp-priv-row">
+            <span id="mcpPrivText" class="mcp-priv-text">主机权限检测中…</span>
+            <button id="btnMcpElevate" class="pill-btn subtle small hidden" type="button" title="在 Windows 主机弹出官方 UAC 提示并以管理员权限重启网关与 cua-driver">🛡️ 管理员重启</button>
+          </div>
+          <div id="mcpServerList" class="mcp-server-list"></div>
+          <div class="mcp-actions-row">
+            <button id="btnMcpDiscover" class="pill-btn subtle small" type="button">扫描本机 MCP</button>
+            <button id="btnMcpAddOpen" class="pill-btn active small" type="button">＋ 添加 / 导入</button>
+          </div>
+        </div>
+
+        <div class="inspector-card">
+          <div class="card-title">当前群聊名称</div>
+          <form id="renameChatForm" class="inline-form">
+            <input id="renameInput" type="text" placeholder="群聊名称" />
+            <button class="pill-btn active small" type="submit">保存</button>
+          </form>
+        </div>
+
+        <div id="roleCards" class="role-cards"></div>
+
+        <div class="inspector-card">
+          <div class="card-title">🗄️ v3 存储引擎与加密热备</div>
+          <div id="storageStatsText" class="mcp-priv-text" style="font-size:12px;line-height:1.5">SQLite WAL · DPAPI 加密仓库检测中…</div>
+          <div class="mcp-actions-row">
+            <button id="btnHotBackup" class="pill-btn subtle small" type="button">💾 立即热备数据库</button>
+          </div>
+        </div>
+
+        <div class="inspector-card">
+          <div class="card-title">阅读字体与配色风格</div>
+          <div class="seg-row" id="palettePills">
+            <button type="button" class="pill-btn subtle small active" data-palette="starlight">✦ 浅紫星结</button>
+            <button type="button" class="pill-btn subtle small" data-palette="celadon">🫧 影青墨韵</button>
+          </div>
+          <div class="seg-row" id="fontPills">
+            <button type="button" class="pill-btn subtle small active" data-font="sans">清雅</button>
+            <button type="button" class="pill-btn subtle small" data-font="kai">温润楷</button>
+            <button type="button" class="pill-btn subtle small" data-font="serif">书卷宋</button>
+          </div>
+          <div class="seg-row" id="sizePills">
+            <button type="button" class="pill-btn subtle small" data-size="sm">小</button>
+            <button type="button" class="pill-btn subtle small active" data-size="md">标准</button>
+            <button type="button" class="pill-btn subtle small" data-size="lg">大</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Mobile & Mac Pairing Modal -->
+  <dialog id="pairDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>📱 手机与 Mac 客户端连接</h3>
+      <button id="btnClosePair" class="mini-close" type="button">×</button>
+    </div>
+    <p class="modal-desc">所有角色与 Agent 均在当前主机运行。手机（iPhone / Android / Safari）或 Mac 客户端只需连接下面地址即可共用同一主机：</p>
+    <div id="pairLinks" class="pair-links"></div>
+  </dialog>
+
+  <!-- Push Update & Sync Modal -->
+  <dialog id="updateDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>🔄 推送更新与多端同步</h3>
+      <button id="btnCloseUpdate" class="mini-close" type="button">×</button>
+    </div>
+    <p class="modal-desc">Windows 主机更新代码后，可直接向所有在线的 Mac 桌面端与手机端推送实时更新提示，各端一键同步最新界面与功能。</p>
+    <div id="updateStatusBox" class="update-status-box">正在读取主机版本信息…</div>
+    <div class="update-modal-actions">
+      <button id="btnCheckUpdates" class="pill-btn subtle" type="button">检查 GitHub 更新</button>
+      <button id="btnApplyHostUpdate" class="pill-btn active" type="button">主机拉取并推送全部设备</button>
+      <button id="btnNotifyClients" class="pill-btn subtle" type="button">仅推送刷新到 Mac / 手机</button>
+      <button id="btnModalSyncShell" class="pill-btn subtle hidden" type="button">同步本机桌面壳与图标</button>
+    </div>
+  </dialog>
+
+  <!-- Create Group Dialog -->
+  <dialog id="newGroupDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>✦ 新建群聊</h3>
+      <button id="btnCloseNewGroup" class="mini-close" type="button">×</button>
+    </div>
+    <form id="newGroupForm" class="modal-form">
+      <label class="field">
+        <span>群聊名称</span>
+        <input id="newGroupName" type="text" placeholder="例如：代码评审三人组" required />
+      </label>
+      <p class="modal-desc">新群聊会自动加入 GPT、Gemini、DeepSeek、DSH 四位 AI 助手，建好后可在右侧自由切换每个角色的本地 CLI / 网页 / API 接口。</p>
+      <div class="modal-footer">
+        <button id="btnCancelNewGroup" type="button" class="pill-btn subtle">取消</button>
+        <button type="submit" class="pill-btn active">创建群聊</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Auth Modal -->
+  <dialog id="authDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>✦ 连接星语网关</h3>
+    </div>
+    <form id="authForm" class="modal-form">
+      <label class="field">
+        <span>配对码（Token）</span>
+        <input id="authTokenInput" type="text" placeholder="粘贴网关启动时输出的 token" required />
+      </label>
+      <div class="modal-footer">
+        <button type="submit" class="pill-btn active">连接</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add / Import Global MCP Dialog -->
+  <dialog id="mcpAddDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>🌐 添加或导入全局 MCP</h3>
+      <button id="btnCloseMcpAdd" class="mini-close" type="button">×</button>
+    </div>
+    <p class="modal-desc">添加到这里后，所有 AI 角色（Gemini / GPT / DeepSeek / DSH / HTTP API）将自动共用该 MCP 工具。</p>
+    <form id="mcpAddForm" class="modal-form">
+      <label class="field">
+        <span>名称（英文字母/数字/短横线）</span>
+        <input id="mcpInName" type="text" placeholder="例如：cua-driver 或 filesystem" />
+      </label>
+      <label class="field">
+        <span>连接方式</span>
+        <select id="mcpInTransport">
+          <option value="stdio">本地命令（stdio）</option>
+          <option value="http">远程 / 本地地址（http）</option>
+        </select>
+      </label>
+      <label class="field" id="mcpFieldCmd">
+        <span>启动命令（command）</span>
+        <input id="mcpInCommand" type="text" placeholder="例如：npx 或 cua-driver.exe" />
+      </label>
+      <label class="field" id="mcpFieldArgs">
+        <span>启动参数（空格分隔）</span>
+        <input id="mcpInArgs" type="text" placeholder="例如：mcp 或 -y @modelcontextprotocol/server-filesystem C:\work" />
+      </label>
+      <label class="field hidden" id="mcpFieldUrl">
+        <span>MCP HTTP 地址</span>
+        <input id="mcpInUrl" type="url" placeholder="例如：http://127.0.0.1:18060/mcp" />
+      </label>
+      <label class="field">
+        <span>用途说明（可选）</span>
+        <input id="mcpInDesc" type="text" placeholder="例如：桌面与游戏操控（云顶之弈看屏与点击）" />
+      </label>
+      <label class="field">
+        <span>或直接粘贴标准 mcpServers JSON（填写后优先按 JSON 批量导入）</span>
+        <textarea id="mcpInJson" rows="4" placeholder='{"mcpServers":{"demo":{"command":"npx","args":["-y","..."]}}}' style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-family:monospace;font-size:12px;"></textarea>
+      </label>
+      <div class="modal-footer">
+        <button id="btnCancelMcpAdd" type="button" class="pill-btn subtle">取消</button>
+        <button type="submit" class="pill-btn active">保存并同步所有 AI</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Global Full-Text Search Dialog (Ctrl/Cmd + K) -->
+  <dialog id="searchDialog" class="modal-dialog search-dialog">
+    <div class="modal-head">
+      <h3>🔍 全局历史消息搜索</h3>
+      <button id="btnCloseSearch" class="mini-close" type="button">×</button>
+    </div>
+    <div class="search-dialog-bar">
+      <input id="globalSearchInput" type="search" placeholder="输入关键词搜索所有群聊与私聊历史…（Esc 关闭）" autocomplete="off" />
+    </div>
+    <div id="globalSearchResults" class="search-results-list">
+      <div class="search-empty-hint">输入关键词即可跨群聊全文检索，点击结果直接跳转定位。</div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/vendor/marked.js"></script>
+  <script src="/vendor/purify.js"></script>
+  <script src="/vendor/katex.js"></script>
+  <script src="/vendor/highlight.js"></script>
+  <script src="/rich-render.js?v=3.0.0"></script>
+  <script src="/idb-cache.js?v=3.0.0"></script>
+  <script src="/desktop/app.js?v=3.0.0"></script>
+</body>
+</html>
