@@ -1029,6 +1029,11 @@ export async function createMobileGateway(options = {}) {
         for (const peer of peers) if (peer.chatId === id) peer.send({ eventId: nextCursor, type: 'resync_required', chatId: id, data: { cleared: true } })
         return json(response, 200, { ok: true, chatId: id })
       }
+      if (action === 'stop' && !itemId && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const res = localStore.stopChat(id)
+        return json(response, 200, res)
+      }
       if (action === 'topic' && !itemId && !tail && method === 'POST') {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
         const body = await jsonBody(request, true)
@@ -1204,6 +1209,11 @@ export async function createMobileGateway(options = {}) {
         }
         const { role } = await command('role.update', { chatId: id, roleId: itemId, name, promptMode, siteBinding })
         return json(response, 200, roleView(id, role, store.settings.defaultChatSite))
+      }
+      if (action === 'roles' && itemId && !tail && method === 'DELETE') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const res = localStore.deleteRole(id, itemId)
+        return json(response, 200, res)
       }
       if (action === 'roles' && itemId && tail === 'new-chat' && method === 'POST') {
         if (usingStandalone) {

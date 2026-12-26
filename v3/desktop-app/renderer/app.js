@@ -297,6 +297,7 @@
     $('btnRelayMode').textContent = state.sequential ? '⇄ 接力模式' : '⚡ 并行模式';
 
     const thinking = state.roles.filter(r => r.state === 'thinking' || r.state === 'busy');
+    $('btnStopGen')?.classList.toggle('hidden', thinking.length === 0);
     if (thinking.length) {
       $('typingRow').classList.remove('hidden');
       $('typingRow').textContent = `${thinking.map(r => `${r.name} (${modeLabel(r)})`).join('、')} 正在生成回复…`;
@@ -405,8 +406,13 @@
             </label>
           </div>
 
+          <label class="field">
+            <span>人设 / 系统提示词</span>
+            <textarea class="f-sys-prompt" rows="2" placeholder="可选：自定义该角色的语气、分工或专业背景" style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-size:12px;resize:vertical;">${escapeHtml(r.systemPrompt || '')}</textarea>
+          </label>
           <div class="test-msg" data-test-msg="1"></div>
           <div class="role-card-footer">
+            ${state.roles.length > 1 ? '<button type="button" class="pill-btn subtle small btn-del-role" style="color:var(--danger)">移除</button>' : ''}
             <button type="button" class="pill-btn subtle small btn-test-role">测试连通</button>
             <button type="button" class="pill-btn active small btn-save-role">保存切换</button>
           </div>
@@ -1325,6 +1331,42 @@
     const input = $('msgInput');
     const text = input.value.trim();
     if (!text && !state.draftImages.length && !state.draftFiles.length) return;
+
+    // v3.2 Power-User Slash Commands (/topic, /memo, /search, /export, /stop, /clear)
+    if (!state.draftImages.length && !state.draftFiles.length && /^\/[a-z]+(\s|$)/i.test(text)) {
+      const [cmd, ...restParts] = text.split(/\s+/);
+      const arg = restParts.join(' ').trim();
+      const lower = cmd.toLowerCase();
+      if (['/topic', '/memo', '/search', '/export', '/stop', '/clear'].includes(lower)) {
+        input.value = '';
+        input.style.height = 'auto';
+        if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
+        updateSendEnabled();
+        if (lower === '/topic') {
+          const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/topic`, { method: 'POST', body: JSON.stringify({ label: arg || '新话题' }) });
+          if (res?.message) upsertMessage(res.message);
+          showToast(`✂ 已开启「${arg || '新话题'}」`);
+        } else if (lower === '/memo') {
+          state.selectedRoleIds = Array.isArray(state.selectedRoleIds) && state.selectedRoleIds.length === 0 ? null : [];
+          renderRoles();
+          showToast(state.selectedRoleIds?.length === 0 ? '📝 已切换为随手记模式' : '✦ 已恢复全员回复');
+        } else if (lower === '/search') {
+          await openGlobalSearch();
+          if (arg && $('globalSearchInput')) {
+            $('globalSearchInput').value = arg;
+            $('globalSearchInput').dispatchEvent(new Event('input'));
+          }
+        } else if (lower === '/export') {
+          $('btnExportChat')?.click();
+        } else if (lower === '/stop') {
+          $('btnStopGen')?.click();
+        } else if (lower === '/clear') {
+          $('btnClearChat')?.click();
+        }
+        return;
+      }
+    }
+
     const targetRoleIds = getActiveTargetIds();
     const isMemoMode = targetRoleIds.length === 0;
 
@@ -1490,6 +1532,7 @@
       apiKey: card.querySelector('.f-api-key').value.trim(),
       apiModel: card.querySelector('.f-api-model').value.trim(),
       webUrl: card.querySelector('.f-web-url').value.trim(),
+      systemPrompt: card.querySelector('.f-sys-prompt')?.value?.trim() || '',
     };
   }
 
@@ -1915,6 +1958,48 @@
   $('editMsgForm')?.addEventListener('submit', e => { e.preventDefault(); void submitEditedMessage(false); });
   $('btnSaveEditRerun')?.addEventListener('click', () => void submitEditedMessage(true));
 
+  $('btnStopGen')?.addEventListener('click', async () => {
+    if (!state.chatId) return;
+    try {
+      await api(`/v1/chats/${encodeURIComponent(state.chatId)}/stop`, { method: 'POST', body: '{}' });
+      for (const r of state.roles) { if (r.state === 'thinking' || r.state === 'busy') r.state = 'ready'; }
+      renderRoles();
+      showToast('⏹ 已停止本轮 AI 生成');
+    } catch (err) {
+      showToast(`停止失败：${err.message}`);
+    }
+  });
+  $('btnAddRoleOpen')?.addEventListener('click', () => $('addRoleDialog')?.showModal());
+  $('btnCloseAddRole')?.addEventListener('click', () => $('addRoleDialog')?.close());
+  $('btnCancelAddRole')?.addEventListener('click', () => $('addRoleDialog')?.close());
+  $('addRoleForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!state.chatId) return;
+    const name = $('addRoleName')?.value?.trim();
+    if (!name) return;
+    try {
+      const created = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/roles`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          site: $('addRoleSite')?.value || 'chatgpt',
+          backendMode: $('addRoleMode')?.value || 'cli',
+          systemPrompt: $('addRolePrompt')?.value?.trim() || '',
+        }),
+      });
+      if (created?.id) {
+        state.roles.push(created);
+        renderRoles();
+        renderRoleCards();
+      }
+      $('addRoleForm').reset();
+      $('addRoleDialog')?.close();
+      showToast(`🤖 已添加角色「${name}」`);
+    } catch (err) {
+      showToast(`添加角色失败：${err.message}`);
+    }
+  });
+
   $('btnHotBackup')?.addEventListener('click', async () => {
     try {
       const res = await api('/v1/storage/backup', { method: 'POST', body: '{}' });
@@ -2151,6 +2236,23 @@
       }
       return;
     }
+    if (e.target.closest('.btn-del-role')) {
+      const targetRole = state.roles.find(r => r.id === roleId);
+      if (!targetRole || !confirm(`确定从当前群聊移除「${targetRole.name}」？`)) return;
+      try {
+        await api(`/v1/chats/${encodeURIComponent(state.chatId)}/roles/${encodeURIComponent(roleId)}`, { method: 'DELETE' });
+        state.roles = state.roles.filter(r => r.id !== roleId);
+        if (Array.isArray(state.selectedRoleIds)) {
+          state.selectedRoleIds = state.selectedRoleIds.filter(id => id !== roleId);
+        }
+        renderRoles();
+        renderRoleCards();
+        showToast(`已移除角色「${targetRole.name}」`);
+      } catch (err) {
+        showToast(`移除失败：${err.message}`);
+      }
+      return;
+    }
     if (e.target.closest('.btn-save-role')) {
       const f = collectRoleForm(card);
       const siteBinding = f.webUrl ? { url: f.webUrl, mode: /\/c\/|\/app\//.test(f.webUrl) ? 'conversation' : 'entry' } : null;
@@ -2159,7 +2261,7 @@
         body: JSON.stringify({
           name: f.name, site: f.site, backendMode: f.backendMode, cliCommand: f.cliCommand, cliModel: f.cliModel,
           cliArgs: f.cliArgs, apiBaseUrl: f.apiBaseUrl, apiKey: f.apiKey || '__UNCHANGED__', apiModel: f.apiModel,
-          promptMode: 'relay', siteBinding,
+          systemPrompt: f.systemPrompt, promptMode: 'relay', siteBinding,
         }),
       });
       const idx = state.roles.findIndex(r => r.id === roleId);

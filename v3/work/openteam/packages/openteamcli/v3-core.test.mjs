@@ -349,4 +349,68 @@ describe('Xingyu v3 core upgrades (Qushui-inspired architecture)', () => {
     const health = await fetch(`http://127.0.0.1:${gw.port}/v1/health`).then(r => r.json())
     expect(health.ok).toBe(true)
   })
+
+  it('supports stopChat (cleanly aborts in-flight generation) and dynamic add/delete roles with persisted systemPrompt', async () => {
+    const dir = makeTmpDir('xingyu-v3-2-')
+    const dbPath = join(dir, 'xingyu-v3-2.db')
+    let aborted = false
+    const gw = await createMobileGateway({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'v32-tok',
+      standaloneMode: true,
+      dbPath,
+      disableDpapi: true,
+      skipMcpCliSync: true,
+      skipMcpAutoDiscover: true,
+      runLocalCli: async ({ signal }) => new Promise((resolve, reject) => {
+        const t = setTimeout(() => resolve({ text: 'never', provider: 'mock', model: 'm' }), 15_000)
+        signal?.addEventListener('abort', () => {
+          aborted = true
+          clearTimeout(t)
+          reject(new Error('已停止生成'))
+        }, { once: true })
+      }),
+    })
+    cleanups.push(() => gw.close())
+
+    // Add a custom role with systemPrompt
+    const added = await apiReq(gw.port, gw.token, '/v1/chats/chat-star-main/roles', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '架构审稿官',
+        site: 'claude',
+        backendMode: 'cli',
+        systemPrompt: '你是资深系统架构师，擅长一针见血找出隐患。',
+      }),
+    })
+    expect(added.status).toBe(201)
+    expect(added.json.systemPrompt).toContain('资深系统架构师')
+
+    // Trigger a slow generation and stop it cleanly via POST /v1/chats/:id/stop
+    const sent = await apiReq(gw.port, gw.token, '/v1/chats/chat-star-main/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        clientMessageId: 'stop-test-1',
+        text: '请长篇大论分析',
+        targetRoleIds: [added.json.id],
+      }),
+    })
+    expect(sent.status).toBe(202)
+    await new Promise(r => setTimeout(r, 1700)) // let batch flush and enter runLocalCli
+
+    const stopRes = await apiReq(gw.port, gw.token, '/v1/chats/chat-star-main/stop', { method: 'POST', body: '{}' })
+    expect(stopRes.status).toBe(200)
+    expect(stopRes.json.ok).toBe(true)
+    expect(aborted).toBe(true)
+
+    // No error bubble left behind after clean stop!
+    const hist = await apiReq(gw.port, gw.token, '/v1/chats/chat-star-main/messages?afterSeq=0&limit=50')
+    expect(hist.json.messages.some(m => m.status === 'error')).toBe(false)
+
+    // Delete the custom role cleanly
+    const delRole = await apiReq(gw.port, gw.token, `/v1/chats/chat-star-main/roles/${added.json.id}`, { method: 'DELETE' })
+    expect(delRole.status).toBe(200)
+    expect(delRole.json.ok).toBe(true)
+  }, 15_000)
 })

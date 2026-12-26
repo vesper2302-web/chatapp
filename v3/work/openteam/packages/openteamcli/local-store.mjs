@@ -556,6 +556,64 @@ export function createLocalChatStore(options = {}) {
     return role
   }
 
+  function deleteRole(chatId, roleId) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    if (!chat.roleIds.includes(roleId)) throw Object.assign(new Error('role_not_found'), { status: 404, code: 'role_not_found' })
+    if (chat.roleIds.length <= 1) {
+      throw Object.assign(new Error('群聊至少需要保留一位 AI 角色'), { status: 400, code: 'cannot_delete_last_role' })
+    }
+    resetRole(chatId, roleId)
+    chat.roleIds = chat.roleIds.filter(id => id !== roleId)
+    delete store.rolesById[roleId]
+    chat.updatedAt = Date.now()
+    persist()
+    notify(chatId)
+    return { ok: true, id: roleId, chatId }
+  }
+
+  function stopChat(chatId) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    let stoppedCount = 0
+    const pending = pendingBatches.get(chatId)
+    if (pending) {
+      clearTimeout(pending.timer)
+      pendingBatches.delete(chatId)
+      stoppedCount++
+    }
+    const dispatches = activeDispatches.get(chatId)
+    if (dispatches) {
+      for (const d of dispatches) d.pendingRoles.clear()
+      activeDispatches.delete(chatId)
+    }
+    for (const roleId of chat.roleIds) {
+      const runKey = `${chatId}:${roleId}`
+      queuedRetrySources.delete(runKey)
+      roleEpochs.set(runKey, (roleEpochs.get(runKey) || 0) + 1)
+      const active = activeRuns.get(runKey)
+      if (active && !active.superseded) {
+        active.superseded = true
+        stoppedCount++
+        if (active.replyId && store.messagesById[active.replyId]?.status !== 'received') {
+          chat.messageIds = chat.messageIds.filter(mid => mid !== active.replyId)
+          delete store.messagesById[active.replyId]
+        }
+        try { active.controller?.abort() } catch {}
+      }
+      const role = store.rolesById[roleId]
+      if (role && role.status === 'thinking') {
+        role.status = 'ready'
+        delete role.lastPromptMessageId
+        role.updatedAt = Date.now()
+      }
+    }
+    chat.updatedAt = Date.now()
+    persist()
+    notify(chatId)
+    return { ok: true, chatId, stoppedCount }
+  }
+
   function clearChat(chatId) {
     const chat = store.chatsById[chatId]
     if (!chat) return false
@@ -1354,6 +1412,8 @@ export function createLocalChatStore(options = {}) {
     deleteChat,
     addRole,
     updateRole,
+    deleteRole,
+    stopChat,
     clearChat,
     resetRole,
     getAttachment,

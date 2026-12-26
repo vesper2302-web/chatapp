@@ -275,7 +275,8 @@
               <path d="M9.5 20.5h5"/>
             </svg>
           </button>
-          <textarea id="msgInput" rows="1" placeholder="直接把 .md / 文档 / 图片拖到这里即可识别上传，也可粘贴或输入消息…"></textarea>
+          <textarea id="msgInput" rows="1" placeholder="直接拖入文件/文件夹，输入消息，或输入 /topic /memo /search /export 等快捷指令…"></textarea>
+          <button id="btnStopGen" class="pill-btn subtle small hidden" type="button" title="立即停止正在生成的 AI 回复" style="color:var(--danger);border-color:rgba(239,68,68,.35)">⏹ 停止</button>
           <button id="btnSend" class="send-btn" type="button" disabled>发送</button>
         </div>
       </footer>
@@ -325,6 +326,12 @@
           </form>
         </div>
 
+        <div class="inspector-card">
+          <div class="mcp-card-head">
+            <div class="card-title" style="margin:0">🤖 群聊 AI 角色（可增删与定制人设）</div>
+            <button id="btnAddRoleOpen" class="pill-btn active small" type="button">＋ 添加角色</button>
+          </div>
+        </div>
         <div id="roleCards" class="role-cards"></div>
 
         <div class="inspector-card">
@@ -475,6 +482,47 @@
     <div id="globalSearchResults" class="search-results-list">
       <div class="search-empty-hint">输入关键词即可跨群聊全文检索，点击结果直接跳转定位。</div>
     </div>
+  </dialog>
+
+  <!-- Add Role to Current Chat Dialog -->
+  <dialog id="addRoleDialog" class="modal-dialog">
+    <div class="modal-head">
+      <h3>🤖 添加 AI 角色到当前群聊</h3>
+      <button id="btnCloseAddRole" class="mini-close" type="button">×</button>
+    </div>
+    <form id="addRoleForm" class="modal-form">
+      <label class="field">
+        <span>角色名称</span>
+        <input id="addRoleName" type="text" placeholder="例如：Claude / 审稿专家 / 本地 DeepSeek" required />
+      </label>
+      <label class="field">
+        <span>模型平台</span>
+        <select id="addRoleSite">
+          <option value="chatgpt">ChatGPT (GPT / OpenAI 兼容)</option>
+          <option value="gemini">Gemini</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="dsh">DeepSeek Harness (DSH CLI)</option>
+          <option value="claude">Claude</option>
+          <option value="external">自定义兼容 API / Ollama</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>接口模式</span>
+        <select id="addRoleMode">
+          <option value="cli">本地 CLI</option>
+          <option value="api">HTTP API</option>
+          <option value="web">网页接口</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>人设 / 系统提示词（可选）</span>
+        <textarea id="addRolePrompt" rows="3" placeholder="例如：你是严格的代码架构师，擅长指出隐藏边界条件和性能隐患。" style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-size:13px;"></textarea>
+      </label>
+      <div class="modal-footer">
+        <button id="btnCancelAddRole" type="button" class="pill-btn subtle">取消</button>
+        <button type="submit" class="pill-btn active">加入群聊</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Inline Edit Message Dialog -->
