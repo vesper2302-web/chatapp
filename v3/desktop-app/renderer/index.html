@@ -555,10 +555,21 @@
       <button id="btnCloseSearch" class="mini-close" type="button">×</button>
     </div>
     <div class="search-dialog-bar">
-      <input id="globalSearchInput" type="search" placeholder="输入关键词搜索所有群聊与私聊历史…（Esc 关闭）" autocomplete="off" />
+      <input id="globalSearchInput" type="search" placeholder="输入关键词，或直接点选下方筛选条件浏览…（Esc 关闭）" autocomplete="off" />
     </div>
+    <div class="search-filter-bar" id="searchFilterBar">
+      <button type="button" class="pill-btn subtle small search-filter-pill" id="searchFilterCurrentChat" data-sfilter="currentChat">💬 仅当前群</button>
+      <button type="button" class="pill-btn subtle small search-filter-pill" id="searchFilterStarred" data-sfilter="starredOnly">⭐ 仅收藏</button>
+      <button type="button" class="pill-btn subtle small search-filter-pill" id="searchFilterAttachment" data-sfilter="hasAttachment">📎 仅含附件</button>
+      <select id="searchFilterRole" class="search-filter-select" aria-label="按发言角色筛选">
+        <option value="">全部角色</option>
+        <option value="我">我（用户）</option>
+      </select>
+      <button type="button" class="pill-btn subtle small" id="btnResetSearchFilters" title="清除所有筛选条件">重置</button>
+    </div>
+    <div id="globalSearchStatus" class="search-status-line hidden"></div>
     <div id="globalSearchResults" class="search-results-list">
-      <div class="search-empty-hint">输入关键词即可跨群聊全文检索，点击结果直接跳转定位。</div>
+      <div class="search-empty-hint">输入关键词或启用上方筛选胶囊即可检索消息，点击结果直接跳转定位。</div>
     </div>
   </dialog>
 

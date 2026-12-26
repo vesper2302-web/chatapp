@@ -56,9 +56,12 @@
   - **Desktop & Mobile/iPad UI**：同一提问收到 >=2 位 AI 角色回复时自动提供「⚖️ 对比(N)」按钮与 `/compare` 指令；桌面端弹出多列自适应并排对比卡片（含「⚡ 最快」徽章、耗时/字数、完整 KaTeX/代码高亮渲染、卡片内直接收藏/复制/一键从此回答分叉）；手机/iPad 端同步上线横向滑动对齐对比弹窗。
   - **验证**：全量 20 组 Vitest 套件 + 无头 Edge CDP 真实双 AI（GPT + Gemini）并行回答并排对比实测 + 独立视觉审查通过。
 
-- [ ] **Sprint 9（`v3.13.0`）— 高级搜索过滤器（按角色 / 仅收藏 / 仅含附件）与高亮上下文预览**
-  - **Backend & SQLite**：增强 `GET /v1/search` 支持 `roleName`、`starredOnly=1`、`hasAttachment=1` 复合条件过滤，保持 FTS5 毫秒级检索速度。
-  - **Desktop & Mobile UI**：全局搜索弹窗新增快捷筛选胶囊，配合 `v3-search-filters.test.mjs` 与 Edge CDP 实测验证。
+- [x] **Sprint 9（`v3.13.0`）— 高级搜索过滤器（按角色 / 仅收藏 / 仅含附件）与高亮上下文预览**
+  - **Backend & SQLite**：升级 `sqlite-store.mjs` `searchMessages()` 与 `GET /v1/search`，支持 `roleName`（含 `我` / 用户消息）、`starredOnly=1`、`hasAttachment=1`、`chatId` 任意组合条件过滤及无关键词纯条件浏览，Markdown 净化上下文摘要并透传 `starred` / `hasAttachment` / `attachmentCount` 标记，保持 FTS5 毫秒级检索。
+  - **Desktop & Mobile/iPad UI**：桌面端（`Ctrl+K`）与手机/iPad 端全局搜索弹窗同步上线快捷筛选胶囊（仅当前群 / ⭐ 仅收藏 / 📎 仅含附件）、动态角色下拉器、匹配条数提示与 `★` / `📎` 结果角标；新增 `v3-search-filters.test.mjs`，全量 21 组 Vitest 套件 + 无头 Edge CDP 实测 + 独立视觉复核通过。
 
 - [ ] **Sprint 10（`v3.14.0`）— 自定义快捷提示词模板持久化（SQLite CRUD）与跨端同步**
   - **Backend & UI**：将桌面端预设模板升级为 SQLite 持久化表 `prompt_templates`（支持增删改、置顶排序与 `GET/POST/DELETE /v1/templates`），并同步至手机/iPad 端输入框快捷调用，新增 `v3-templates.test.mjs` 与全端 E2E 回归。
+
+- [ ] **Sprint 11（`v3.15.0`）— 群聊内 AI 角色批量配置、系统人设预设库与置顶群聊排序**
+  - **Backend & UI**：为 `chats` 增加置顶（`pinned` / `pinned_at`）持久化排序与接口 `POST /v1/chats/:id/pin`，同时内置精选系统人设模板库（架构师 / 严谨审稿人 / 产品经理 / 代码重构专家等）一键套用，桌面端与手机/iPad 端同步支持置顶群聊与人设快速切换，新增 `v3-pin-presets.test.mjs` 与全端回归。

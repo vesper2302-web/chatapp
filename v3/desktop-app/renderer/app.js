@@ -1953,57 +1953,132 @@
     updateVoiceToggleUI();
     showToast(state.autoSpeak ? '已开启 AI 回复自动语音播报' : '已关闭自动语音播报');
   });
+  const searchFilters = { currentChat: false, starredOnly: false, hasAttachment: false, roleName: '' };
+
+  function syncSearchFilterUI() {
+    $('searchFilterCurrentChat')?.classList.toggle('active', searchFilters.currentChat);
+    $('searchFilterStarred')?.classList.toggle('active', searchFilters.starredOnly);
+    $('searchFilterAttachment')?.classList.toggle('active', searchFilters.hasAttachment);
+    const sel = $('searchFilterRole');
+    if (sel) sel.value = searchFilters.roleName;
+  }
+
+  function populateSearchRoleOptions() {
+    const sel = $('searchFilterRole');
+    if (!sel) return;
+    const names = new Set();
+    for (const r of (state.chat?.roles || [])) {
+      if (r?.name) names.add(r.name);
+    }
+    for (const c of (state.chats || [])) {
+      for (const r of (c?.roles || [])) {
+        if (r?.name) names.add(r.name);
+      }
+    }
+    const prev = searchFilters.roleName;
+    sel.innerHTML = '<option value="">全部角色</option><option value="我">我（用户）</option>'
+      + [...names].map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+    sel.value = (prev === '我' || names.has(prev)) ? prev : '';
+    searchFilters.roleName = sel.value;
+  }
+
+  async function runGlobalSearch() {
+    const q = $('globalSearchInput')?.value.trim() || '';
+    const listEl = $('globalSearchResults');
+    const statusEl = $('globalSearchStatus');
+    const hasFilter = searchFilters.starredOnly || searchFilters.hasAttachment || Boolean(searchFilters.roleName);
+    if (!q && !hasFilter) {
+      statusEl?.classList.add('hidden');
+      listEl.innerHTML = '<div class="search-empty-hint">输入关键词或启用上方筛选胶囊即可检索消息，点击结果直接跳转定位。</div>';
+      return;
+    }
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (searchFilters.currentChat && state.chatId) params.set('chatId', state.chatId);
+    if (searchFilters.roleName) params.set('roleName', searchFilters.roleName);
+    if (searchFilters.starredOnly) params.set('starredOnly', '1');
+    if (searchFilters.hasAttachment) params.set('hasAttachment', '1');
+    params.set('limit', '50');
+    try {
+      const res = await api(`/v1/search?${params.toString()}`);
+      const items = res.results || [];
+      if (statusEl) {
+        statusEl.textContent = `找到 ${items.length} 条匹配消息`;
+        statusEl.classList.remove('hidden');
+      }
+      if (!items.length) {
+        const label = q ? `包含「${escapeHtml(q)}」` : '符合当前筛选条件';
+        listEl.innerHTML = `<div class="search-empty-hint">未找到${label}的历史消息</div>`;
+        return;
+      }
+      const hiSnippet = (snip) => {
+        const esc = escapeHtml(snip || '');
+        const escQ = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return escQ ? esc.replace(new RegExp(escQ, 'gi'), m => `<mark class="xy-search-hit">${m}</mark>`) : esc;
+      };
+      listEl.innerHTML = items.map(it => {
+        const dt = it.createdAt ? new Date(it.createdAt).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        const badges = [
+          it.starred ? '<span class="search-badge star">★ 收藏</span>' : '',
+          it.hasAttachment ? `<span class="search-badge attach">📎 ${it.attachmentCount || 1}</span>` : '',
+        ].filter(Boolean).join('');
+        return `
+          <button type="button" class="search-result-item" data-jump-chat="${escapeHtml(it.chatId)}" data-jump-msg="${escapeHtml(it.messageId)}">
+            <div class="search-result-meta">
+              <span class="search-result-who">${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)} ${badges}</span>
+              <span>${dt}</span>
+            </div>
+            <div class="search-result-snippet">${hiSnippet(it.snippet)}</div>
+          </button>
+        `;
+      }).join('');
+    } catch (err) {
+      statusEl?.classList.add('hidden');
+      listEl.innerHTML = `<div class="search-empty-hint">搜索失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+
   async function openGlobalSearch() {
     const dlg = $('searchDialog');
     if (!dlg) return;
+    populateSearchRoleOptions();
+    syncSearchFilterUI();
     if (!dlg.open) dlg.showModal();
     const input = $('globalSearchInput');
     if (input) {
       input.focus();
       input.select();
     }
+    void runGlobalSearch();
   }
 
   let searchDebounce = null;
   $('btnGlobalSearch')?.addEventListener('click', () => void openGlobalSearch());
   $('btnCloseSearch')?.addEventListener('click', () => $('searchDialog')?.close());
+  $('searchFilterBar')?.addEventListener('click', e => {
+    const pill = e.target.closest('[data-sfilter]');
+    if (!pill) return;
+    const key = pill.dataset.sfilter;
+    searchFilters[key] = !searchFilters[key];
+    syncSearchFilterUI();
+    void runGlobalSearch();
+  });
+  $('searchFilterRole')?.addEventListener('change', e => {
+    searchFilters.roleName = e.target.value || '';
+    void runGlobalSearch();
+  });
+  $('btnResetSearchFilters')?.addEventListener('click', () => {
+    searchFilters.currentChat = false;
+    searchFilters.starredOnly = false;
+    searchFilters.hasAttachment = false;
+    searchFilters.roleName = '';
+    if ($('globalSearchInput')) $('globalSearchInput').value = '';
+    syncSearchFilterUI();
+    void runGlobalSearch();
+  });
   $('globalSearchInput')?.addEventListener('input', () => {
     clearTimeout(searchDebounce);
-    const q = $('globalSearchInput').value.trim();
-    const listEl = $('globalSearchResults');
-    if (!q) {
-      listEl.innerHTML = '<div class="search-empty-hint">输入关键词即可跨群聊全文检索，点击结果直接跳转定位。</div>';
-      return;
-    }
-    searchDebounce = setTimeout(async () => {
-      try {
-        const res = await api(`/v1/search?q=${encodeURIComponent(q)}&limit=40`);
-        const items = res.results || [];
-        if (!items.length) {
-          listEl.innerHTML = `<div class="search-empty-hint">未找到包含「${escapeHtml(q)}」的历史消息</div>`;
-          return;
-        }
-        const hiSnippet = (snip) => {
-          const esc = escapeHtml(snip || '');
-          const escQ = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          return escQ ? esc.replace(new RegExp(escQ, 'gi'), m => `<mark class="xy-search-hit">${m}</mark>`) : esc;
-        };
-        listEl.innerHTML = items.map(it => {
-          const dt = it.createdAt ? new Date(it.createdAt).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-          return `
-            <button type="button" class="search-result-item" data-jump-chat="${escapeHtml(it.chatId)}" data-jump-msg="${escapeHtml(it.messageId)}">
-              <div class="search-result-meta">
-                <span>${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}</span>
-                <span>${dt}</span>
-              </div>
-              <div class="search-result-snippet">${hiSnippet(it.snippet)}</div>
-            </button>
-          `;
-        }).join('');
-      } catch (err) {
-        listEl.innerHTML = `<div class="search-empty-hint">搜索失败：${escapeHtml(err.message)}</div>`;
-      }
-    }, 180);
+    searchDebounce = setTimeout(() => void runGlobalSearch(), 160);
   });
   $('globalSearchResults')?.addEventListener('click', async e => {
     const item = e.target.closest('[data-jump-msg]');

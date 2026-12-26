@@ -780,8 +780,16 @@ export async function createMobileGateway(options = {}) {
       if (method === 'GET' && url.pathname === '/v1/search') {
         const q = url.searchParams.get('q') || ''
         const chatId = url.searchParams.get('chatId') || ''
+        const roleName = url.searchParams.get('roleName') || ''
+        const starredOnly = ['1', 'true'].includes(String(url.searchParams.get('starredOnly') || '').toLowerCase())
+        const hasAttachment = ['1', 'true'].includes(String(url.searchParams.get('hasAttachment') || '').toLowerCase())
         const limit = Number(url.searchParams.get('limit') ?? 40)
-        return json(response, 200, { ok: true, query: q, results: localStore.searchMessages(q, { chatId, limit }) })
+        return json(response, 200, {
+          ok: true,
+          query: q,
+          filters: { chatId, roleName, starredOnly, hasAttachment },
+          results: localStore.searchMessages(q, { chatId, roleName, starredOnly, hasAttachment, limit }),
+        })
       }
       if (method === 'GET' && url.pathname === '/v1/bookmarks') {
         const chatId = url.searchParams.get('chatId') || ''

@@ -559,83 +559,130 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     return rows.length
   }
 
-  function searchMessages(query, { chatId = '', limit = 40 } = {}) {
+  function searchMessages(query, { chatId = '', roleName = '', starredOnly = false, hasAttachment = false, limit = 40 } = {}) {
     const q = String(query || '').trim()
-    if (!q) return []
+    const cid = String(chatId || '').trim()
+    const role = String(roleName || '').trim()
+    const star = Boolean(starredOnly)
+    const attach = Boolean(hasAttachment)
+    if (!q && !role && !star && !attach) return []
+
     const cap = Math.max(1, Math.min(100, Number(limit) || 40))
     const seenIds = new Set()
     const combinedRows = []
 
-    if (ftsEnabled) {
-      const ftsTokens = q.split(/\s+/).filter(Boolean).map(t => `"${t.replace(/"/g, '""')}"*`).join(' AND ')
-      if (ftsTokens) {
-        try {
-          const ftsRows = chatId
-            ? db.prepare(`
-                SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
-                FROM messages_fts f
-                JOIN messages m ON m.id = f.msg_id
-                JOIN chats c ON c.id = m.chat_id
-                WHERE m.gone = 0 AND m.chat_id = ? AND messages_fts MATCH ?
-                ORDER BY bm25(messages_fts), m.created_at DESC LIMIT ?
-              `).all(chatId, ftsTokens, cap)
-            : db.prepare(`
-                SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
-                FROM messages_fts f
-                JOIN messages m ON m.id = f.msg_id
-                JOIN chats c ON c.id = m.chat_id
-                WHERE m.gone = 0 AND messages_fts MATCH ?
-                ORDER BY bm25(messages_fts), m.created_at DESC LIMIT ?
-              `).all(ftsTokens, cap)
-          for (const r of ftsRows) {
-            if (!seenIds.has(r.id)) {
-              seenIds.add(r.id)
-              combinedRows.push(r)
-            }
-          }
-        } catch {}
+    const buildFilterParts = () => {
+      const clauses = ['m.gone = 0']
+      const params = []
+      if (cid) {
+        clauses.push('m.chat_id = ?')
+        params.push(cid)
       }
-    }
-
-    if (combinedRows.length < cap) {
-      const like = `%${q.replace(/[%_]/g, '\\$&')}%`
-      const likeRows = chatId
-        ? db.prepare(`
-            SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
-            FROM messages m JOIN chats c ON c.id = m.chat_id
-            WHERE m.gone = 0 AND m.chat_id = ? AND m.content LIKE ? ESCAPE '\\'
-            ORDER BY m.created_at DESC LIMIT ?
-          `).all(chatId, like, cap)
-        : db.prepare(`
-            SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
-            FROM messages m JOIN chats c ON c.id = m.chat_id
-            WHERE m.gone = 0 AND m.content LIKE ? ESCAPE '\\'
-            ORDER BY m.created_at DESC LIMIT ?
-          `).all(like, cap)
-      for (const r of likeRows) {
-        if (combinedRows.length >= cap) break
-        if (!seenIds.has(r.id)) {
-          seenIds.add(r.id)
-          combinedRows.push(r)
+      if (star) {
+        clauses.push('m.starred = 1')
+      }
+      if (role) {
+        if (role === '我' || role.toLowerCase() === 'user') {
+          clauses.push("m.type = 'user'")
+        } else {
+          const escRole = role.toLowerCase().replace(/[%_]/g, '\\$&')
+          clauses.push("(LOWER(COALESCE(m.role_name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(m.role_id, '')) = ?)")
+          params.push(`%${escRole}%`, role.toLowerCase())
         }
       }
+      if (attach) {
+        clauses.push("(m.data_json LIKE '%\"attachments\":[{%' OR m.data_json LIKE '%\"attachments\": [{%')")
+      }
+      return { whereSql: clauses.join(' AND '), params }
+    }
+
+    const { whereSql, params: baseParams } = buildFilterParts()
+
+    const pushRow = (r) => {
+      if (combinedRows.length >= cap || seenIds.has(r.id)) return
+      let parsed = null
+      try { parsed = r.data_json ? JSON.parse(r.data_json) : null } catch {}
+      const attachmentCount = Array.isArray(parsed?.attachments) ? parsed.attachments.length : 0
+      if (attach && attachmentCount === 0) return
+      seenIds.add(r.id)
+      combinedRows.push({ ...r, _parsed: parsed, _attachmentCount: attachmentCount })
+    }
+
+    if (q) {
+      if (ftsEnabled) {
+        const ftsTokens = q.split(/\s+/).filter(Boolean).map(t => `"${t.replace(/"/g, '""')}"*`).join(' AND ')
+        if (ftsTokens) {
+          try {
+            const ftsRows = db.prepare(`
+              SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_id, m.role_name,
+                     m.content, m.created_at, m.starred, m.data_json
+              FROM messages_fts f
+              JOIN messages m ON m.id = f.msg_id
+              JOIN chats c ON c.id = m.chat_id
+              WHERE ${whereSql} AND messages_fts MATCH ?
+              ORDER BY bm25(messages_fts), m.created_at DESC LIMIT ?
+            `).all(...baseParams, ftsTokens, cap * 2)
+            for (const r of ftsRows) pushRow(r)
+          } catch {}
+        }
+      }
+
+      if (combinedRows.length < cap) {
+        const like = `%${q.replace(/[%_]/g, '\\$&')}%`
+        const likeRows = db.prepare(`
+          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_id, m.role_name,
+                 m.content, m.created_at, m.starred, m.data_json
+          FROM messages m JOIN chats c ON c.id = m.chat_id
+          WHERE ${whereSql} AND (m.content LIKE ? ESCAPE '\\' OR m.data_json LIKE ? ESCAPE '\\')
+          ORDER BY m.created_at DESC LIMIT ?
+        `).all(...baseParams, like, like, cap * 2)
+        for (const r of likeRows) pushRow(r)
+      }
+    } else {
+      const filterRows = db.prepare(`
+        SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_id, m.role_name,
+               m.content, m.created_at, m.starred, m.data_json
+        FROM messages m JOIN chats c ON c.id = m.chat_id
+        WHERE ${whereSql}
+        ORDER BY m.created_at DESC LIMIT ?
+      `).all(...baseParams, cap * 2)
+      for (const r of filterRows) pushRow(r)
     }
 
     const lowerQ = q.toLowerCase()
     return combinedRows.map(r => {
-      const content = String(r.content || '')
-      const idx = content.toLowerCase().indexOf(lowerQ)
-      const start = Math.max(0, idx - 32)
-      const end = Math.min(content.length, (idx >= 0 ? idx + q.length : 0) + 64)
-      const snippet = (start > 0 ? '…' : '') + content.slice(start, end).replace(/\s+/g, ' ') + (end < content.length ? '…' : '')
+      const rawContent = String(r.content || '')
+      const clean = rawContent
+        .replace(/```[\s\S]*?```/g, ' [代码片段] ')
+        .replace(/[#>*_`~]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      let snippet = ''
+      if (clean) {
+        if (lowerQ) {
+          const idx = clean.toLowerCase().indexOf(lowerQ)
+          const start = Math.max(0, idx >= 0 ? idx - 32 : 0)
+          const end = Math.min(clean.length, (idx >= 0 ? idx + q.length : 0) + 72)
+          snippet = (start > 0 ? '…' : '') + clean.slice(start, end) + (end < clean.length ? '…' : '')
+        } else {
+          snippet = clean.length > 110 ? `${clean.slice(0, 110)}…` : clean
+        }
+      } else if (r._attachmentCount > 0) {
+        const names = (r._parsed?.attachments || []).map(a => a?.fileName || a?.name || '附件').slice(0, 3).join('、')
+        snippet = `📎 ${names}`
+      }
       return {
         messageId: r.id,
         chatId: r.chat_id,
         chatName: r.chat_name,
         seq: Number(r.seq),
         type: r.type,
+        roleId: r.role_id || '',
         roleName: r.role_name || (r.type === 'user' ? '我' : '系统'),
         snippet,
+        starred: Boolean(r.starred),
+        hasAttachment: r._attachmentCount > 0,
+        attachmentCount: r._attachmentCount,
         createdAt: Number(r.created_at),
       }
     })

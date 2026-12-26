@@ -571,7 +571,16 @@
       </div>
       <button id="btnCloseMobileSearch" class="mini-close" type="button">×</button>
     </div>
-    <input id="mobileSearchInput" type="search" placeholder="输入关键词搜索所有群聊…" autocomplete="off" style="width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text);font-size:14px;" />
+    <input id="mobileSearchInput" type="search" placeholder="输入关键词，或点选下方筛选条件…" autocomplete="off" style="width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text);font-size:14px;" />
+    <div id="mobileSearchFilters" class="mobile-search-filters">
+      <button type="button" class="pill-btn subtle small" data-ms-filter="currentChat">仅本群</button>
+      <button type="button" class="pill-btn subtle small" data-ms-filter="starredOnly">⭐ 收藏</button>
+      <button type="button" class="pill-btn subtle small" data-ms-filter="hasAttachment">📎 附件</button>
+      <select id="mobileSearchRoleSelect" class="mobile-search-role-select" aria-label="按角色筛选">
+        <option value="">全部角色</option>
+        <option value="我">我</option>
+      </select>
+    </div>
     <div id="mobileSearchResults" style="margin-top:10px;max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
   </dialog>
 

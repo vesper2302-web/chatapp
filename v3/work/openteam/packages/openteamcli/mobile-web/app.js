@@ -5196,13 +5196,73 @@
       } catch {}
     });
 
-    // Global full-text search & bookmarks dialog (v3.6)
+    // Global full-text search & bookmarks dialog (v3.6 / v3.13 composite filters)
     const searchDlg = $('mobileSearchDialog');
     const searchInput = $('mobileSearchInput');
     const searchResults = $('mobileSearchResults');
     const searchTabs = $('mobileSearchTabs');
+    const searchFiltersEl = $('mobileSearchFilters');
+    const searchRoleSelect = $('mobileSearchRoleSelect');
+    const mobileSearchFilters = { currentChat: false, starredOnly: false, hasAttachment: false, roleName: '' };
     let mobileSearchTab = 'search';
     let searchTimer = null;
+
+    function populateMobileSearchRoles() {
+      if (!searchRoleSelect) return;
+      const names = new Set();
+      for (const r of (state.activeChat?.roles || [])) if (r?.name) names.add(r.name);
+      for (const c of (state.chats || [])) for (const r of (c?.roles || [])) if (r?.name) names.add(r.name);
+      const prev = mobileSearchFilters.roleName;
+      searchRoleSelect.innerHTML = '<option value="">全部角色</option><option value="我">我</option>'
+        + [...names].map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+      searchRoleSelect.value = (prev === '我' || names.has(prev)) ? prev : '';
+      mobileSearchFilters.roleName = searchRoleSelect.value;
+    }
+
+    async function runMobileSearch() {
+      if (!searchResults) return;
+      const q = (searchInput?.value || '').trim();
+      const hasFilter = mobileSearchFilters.starredOnly || mobileSearchFilters.hasAttachment || Boolean(mobileSearchFilters.roleName);
+      if (!q && !hasFilter) {
+        searchResults.innerHTML = '';
+        return;
+      }
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (mobileSearchFilters.currentChat && state.chatId) params.set('chatId', state.chatId);
+      if (mobileSearchFilters.roleName) params.set('roleName', mobileSearchFilters.roleName);
+      if (mobileSearchFilters.starredOnly) params.set('starredOnly', '1');
+      if (mobileSearchFilters.hasAttachment) params.set('hasAttachment', '1');
+      params.set('limit', '35');
+      try {
+        const res = await apiFetch(`/v1/search?${params.toString()}`);
+        const items = res?.results || [];
+        if (!items.length) {
+          const desc = q ? `「${escapeHtml(q)}」` : '符合筛选条件的消息';
+          searchResults.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">未找到${desc}</div>`;
+          return;
+        }
+        const hiSnip = (s) => {
+          const esc = escapeHtml(s || '');
+          const eq = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return eq ? esc.replace(new RegExp(eq, 'gi'), m => `<mark class="xy-search-hit">${m}</mark>`) : esc;
+        };
+        searchResults.innerHTML = items.map(it => {
+          const tags = [
+            it.starred ? '★' : '',
+            it.hasAttachment ? `📎${it.attachmentCount || 1}` : '',
+          ].filter(Boolean).join(' ');
+          return `
+            <button type="button" class="mobile-search-result" data-jump-chat="${escapeHtml(it.chatId)}" data-jump-msg="${escapeHtml(it.messageId)}">
+              <div class="mobile-search-meta"><span>${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}${tags ? ` · ${tags}` : ''}</span></div>
+              <div class="mobile-search-snippet">${hiSnip(it.snippet)}</div>
+            </button>
+          `;
+        }).join('');
+      } catch (err) {
+        searchResults.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">搜索失败：${escapeHtml(err.message)}</div>`;
+      }
+    }
 
     async function renderMobileBookmarks() {
       if (!searchResults) return;
@@ -5231,10 +5291,12 @@
         btn.classList.toggle('active', btn.getAttribute('data-ms-tab') === mobileSearchTab);
       });
       if (searchInput) searchInput.style.display = mobileSearchTab === 'search' ? '' : 'none';
+      if (searchFiltersEl) searchFiltersEl.style.display = mobileSearchTab === 'search' ? '' : 'none';
       if (mobileSearchTab === 'bookmarks') {
         void renderMobileBookmarks();
       } else {
-        searchResults.innerHTML = '';
+        populateMobileSearchRoles();
+        void runMobileSearch();
         searchInput?.focus();
       }
     }
@@ -5244,6 +5306,19 @@
       if (btn) setMobileSearchTab(btn.getAttribute('data-ms-tab'));
     });
 
+    searchFiltersEl?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ms-filter]');
+      if (!btn) return;
+      const key = btn.getAttribute('data-ms-filter');
+      mobileSearchFilters[key] = !mobileSearchFilters[key];
+      btn.classList.toggle('active', mobileSearchFilters[key]);
+      void runMobileSearch();
+    });
+    searchRoleSelect?.addEventListener('change', (e) => {
+      mobileSearchFilters.roleName = e.target.value || '';
+      void runMobileSearch();
+    });
+
     $('btnMobileSearch')?.addEventListener('click', () => {
       if (searchDlg && !searchDlg.open) searchDlg.showModal();
       setMobileSearchTab('search');
@@ -5251,31 +5326,7 @@
     $('btnCloseMobileSearch')?.addEventListener('click', () => searchDlg?.close());
     searchInput?.addEventListener('input', () => {
       clearTimeout(searchTimer);
-      const q = searchInput.value.trim();
-      if (!q) { searchResults.innerHTML = ''; return; }
-      searchTimer = setTimeout(async () => {
-        try {
-          const res = await apiFetch(`/v1/search?q=${encodeURIComponent(q)}&limit=30`);
-          const items = res?.results || [];
-          if (!items.length) {
-            searchResults.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">未找到「${escapeHtml(q)}」</div>`;
-            return;
-          }
-          const hiSnip = (s) => {
-            const esc = escapeHtml(s || '');
-            const eq = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            return eq ? esc.replace(new RegExp(eq, 'gi'), m => `<mark class="xy-search-hit">${m}</mark>`) : esc;
-          };
-          searchResults.innerHTML = items.map(it => `
-            <button type="button" class="mobile-search-result" data-jump-chat="${escapeHtml(it.chatId)}" data-jump-msg="${escapeHtml(it.messageId)}">
-              <div class="mobile-search-meta"><span>${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}</span></div>
-              <div class="mobile-search-snippet">${hiSnip(it.snippet)}</div>
-            </button>
-          `).join('');
-        } catch (err) {
-          searchResults.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">搜索失败：${escapeHtml(err.message)}</div>`;
-        }
-      }, 200);
+      searchTimer = setTimeout(() => void runMobileSearch(), 180);
     });
     searchResults?.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-jump-msg]');
