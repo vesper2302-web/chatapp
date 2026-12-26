@@ -98,5 +98,10 @@
   - **Backend & SQLite**：新增 `GET /v1/storage/audit`（执行 SQLite `PRAGMA quick_check` 完整性校验、`page_count`/`freelist_count` 碎片与 WAL 体积统计、扫描未引用孤儿附件及过期软删除墓碑）与 `POST /v1/storage/cleanup`（安全清理过期墓碑与孤儿附件、严格保护 30 分钟撤销池内附件、执行 `WAL checkpoint(TRUNCATE)` + `VACUUM` 空间压缩）。
   - **Desktop & Mobile/iPad UI**：桌面端统计与存储仪表盘（支持 `/cleanup` 指令）及手机/iPad 设置页上线「🩺 存储健康体检与一键清理」卡片与按钮，展示完整性状态、库/WAL/碎片/孤儿体积并支持一键压缩刷新；新增 `v3-storage-maintenance.test.mjs`，全量 29 组 Vitest 套件（67 passed, 0 failed）+ 无头 Edge CDP 全端实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 18（`v3.22.0`）— 智能 `@角色` 提及补全弹层 + 语音朗读倍速调节（0.8×–2.0×）**
-  - **Desktop & Mobile/iPad UX**：在输入框键入 `@` 自动弹出本群 AI 角色（及 `@全体`）快捷补全菜单，支持鼠标点击与键盘 `↑/↓/Enter/Esc` 极速选择，选中后自动锁定或追加该目标 AI 发言人；同时为全端 TTS 语音朗读新增 `0.8× / 1.0× / 1.25× / 1.5× / 2.0×` 倍速切换与持久化存储，配合 E2E 自动化验证与视觉 QA 复核。
+- [x] **Sprint 18（`v3.22.0`）— 智能 `@角色` 提及补全弹层 + 语音朗读倍速调节（0.8×–2.0×）**
+  - **Desktop & Mobile/iPad UX**：桌面端与手机/iPad 端输入框键入 `@` 自动弹出本群 AI 角色（及 `✦ 全体 AI`）快捷补全弹层，支持鼠标点击与键盘 `↑/↓/Enter/Tab/Esc` 极速选择，选中后自动锁定或追加目标 AI 发言人；双端同步上线 TTS 语音朗读倍速调节（`0.8× / 1.0× / 1.25× / 1.5× / 2.0×`，持久化至 `localStorage` 并支持朗读中实时变速，兼容 Web Audio 降级路径）。
+  - **验证**：新增 `v3-mentions-tts.test.mjs`，全量 30 组 Vitest 套件（69 passed, 0 failed）+ 无头 Edge CDP 双端 `@ge` 补全与倍速持久化实测（0 Console Error / 0 Failed Request）+ 独立视觉复核通过。
+
+- [ ] **Sprint 19（`v3.23.0` · 5 小时冲刺收官版）— 系统一键脱敏诊断报告（`GET /v1/system/diagnostics`）+ 全量端到端文档/脚本终极验收**
+  - **Backend**：新增 `GET /v1/system/diagnostics`（输出运行环境、版本、Node/OS、SQLite WAL 健康体检、FTS5/保险箱状态、已安装 CLI 探测、全局 MCP 状态与安全脱敏摘要，严格零密钥泄露）。
+  - **Desktop & Mobile/iPad UI**：桌面端统计面板与手机/iPad 设置页上线「📋 复制脱敏诊断报告」一键按钮，方便快速排障；全面刷新 `v3/README.md` 功能矩阵至 `v3.23.0`，同步完成 Electron / Android / iOS / Tray 全端检查与最终收官全回归。

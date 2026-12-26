@@ -11,7 +11,11 @@
     sequential: 'xingyu_mobile_seq_v1',
     voiceAutoSend: 'xingyu_voice_autosend_v1',
     autoSpeak: 'xingyu_voice_autospeak_v1',
+    ttsRate: 'xingyu_tts_rate_v1',
   };
+
+  const TTS_SPEEDS = [0.8, 1.0, 1.25, 1.5, 2.0];
+  const savedTtsRate = Number(localStorage.getItem(STORAGE.ttsRate) || 1);
 
   const state = {
     token: localStorage.getItem(STORAGE.token) || '',
@@ -24,6 +28,7 @@
     sequential: localStorage.getItem(STORAGE.sequential) !== '0',
     voiceAutoSend: localStorage.getItem(STORAGE.voiceAutoSend) !== '0',
     autoSpeak: localStorage.getItem(STORAGE.autoSpeak) === '1',
+    ttsRate: TTS_SPEEDS.includes(savedTtsRate) ? savedTtsRate : 1.0,
     speakingMsgId: null,
     stickToBottom: true,
     anchorUserMsgId: null,
@@ -917,6 +922,7 @@
       if (state.speakingMsgId !== msgId) return;
       activeAudioUrl = URL.createObjectURL(blob);
       activeAudio = new Audio(activeAudioUrl);
+      activeAudio.playbackRate = state.ttsRate || 1.0;
       activeAudio.onended = () => stopSpeaking();
       activeAudio.onerror = () => stopSpeaking();
       await activeAudio.play();
@@ -936,6 +942,12 @@
     if (autoSpeakBtn) {
       autoSpeakBtn.classList.toggle('active', state.autoSpeak);
       autoSpeakBtn.textContent = state.autoSpeak ? '🔊 自动播报' : '🔇 自动播报';
+    }
+    const speedBtn = $('btnTtsSpeed');
+    if (speedBtn) {
+      const rate = Number(state.ttsRate || 1);
+      speedBtn.textContent = `🔊 ${rate.toFixed(rate % 1 === 0 ? 1 : (rate * 100 % 10 === 0 ? 1 : 2))}×`;
+      speedBtn.classList.toggle('active', rate !== 1.0);
     }
   }
 
@@ -1863,17 +1875,148 @@
     updateSendEnabled();
     void sendMessage();
   });
+  // v3.22 Smart @Role Mention Autocomplete Popup (Desktop)
+  const mentionState = { open: false, startIdx: -1, query: '', items: [], activeIdx: 0 };
+
+  function closeMentionPopup() {
+    mentionState.open = false;
+    mentionState.items = [];
+    mentionState.activeIdx = 0;
+    const pop = $('mentionPopup');
+    if (pop) { pop.classList.add('hidden'); pop.innerHTML = ''; }
+  }
+
+  function renderMentionPopup() {
+    const pop = $('mentionPopup');
+    if (!pop) return;
+    if (!mentionState.open || !mentionState.items.length) {
+      closeMentionPopup();
+      return;
+    }
+    pop.classList.remove('hidden');
+    pop.innerHTML = mentionState.items.map((item, idx) => `
+      <button type="button" class="mention-item${idx === mentionState.activeIdx ? ' active' : ''}" role="option" aria-selected="${idx === mentionState.activeIdx}" data-mention-idx="${idx}">
+        <span class="mention-avatar">${item.avatarHtml}</span>
+        <span class="mention-name">${escapeHtml(item.label)}</span>
+        <span class="mention-meta">${escapeHtml(item.meta)}</span>
+      </button>
+    `).join('');
+  }
+
+  function updateMentionSuggestions() {
+    const input = $('msgInput');
+    if (!input) return;
+    const caret = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    const before = input.value.slice(0, caret);
+    const m = before.match(/(?:^|\s)@([^\s@]{0,24})$/);
+    if (!m) { closeMentionPopup(); return; }
+    const q = (m[1] || '').toLowerCase();
+    const atPos = before.lastIndexOf('@');
+    const allItem = {
+      id: '__all__',
+      label: '全体 AI',
+      insertText: '@全体 ',
+      meta: `全部 ${(state.roles || []).length} 位同时回复`,
+      avatarHtml: '✦',
+    };
+    const roleItems = (state.roles || []).map(r => {
+      const av = avatarFor(r);
+      const modeTag = r.backendMode === 'api' ? 'API' : (r.backendMode === 'web' ? 'Web' : 'CLI');
+      return {
+        id: r.id,
+        label: r.name,
+        insertText: `@${r.name} `,
+        meta: `${modeTag}${r.cliModel || r.apiModel ? ' · ' + (r.cliModel || r.apiModel) : ''}`,
+        avatarHtml: av ? `<img src="${av}" alt="" />` : '🤖',
+        searchKey: `${r.name} ${r.site || ''} ${r.cliCommand || ''}`.toLowerCase(),
+      };
+    });
+    const matched = [];
+    if (!q || '全体all'.includes(q)) matched.push(allItem);
+    for (const ri of roleItems) {
+      if (!q || ri.searchKey.includes(q)) matched.push(ri);
+    }
+    if (!matched.length) { closeMentionPopup(); return; }
+    mentionState.open = true;
+    mentionState.startIdx = atPos;
+    mentionState.query = q;
+    mentionState.items = matched;
+    mentionState.activeIdx = Math.min(mentionState.activeIdx, matched.length - 1);
+    renderMentionPopup();
+  }
+
+  function applyMentionSelection(idx) {
+    const item = mentionState.items[idx];
+    const input = $('msgInput');
+    if (!item || !input) { closeMentionPopup(); return; }
+    const caret = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    const before = input.value.slice(0, mentionState.startIdx);
+    const after = input.value.slice(caret);
+    input.value = `${before}${item.insertText}${after}`;
+    const nextPos = before.length + item.insertText.length;
+    input.focus();
+    try { input.setSelectionRange(nextPos, nextPos); } catch {}
+    if (item.id === '__all__') {
+      state.selectedRoleIds = null;
+    } else if (Array.isArray(state.selectedRoleIds) && state.selectedRoleIds.length > 0) {
+      if (!state.selectedRoleIds.includes(item.id)) state.selectedRoleIds = [...state.selectedRoleIds, item.id];
+    } else {
+      state.selectedRoleIds = [item.id];
+    }
+    renderRoles();
+    if (state.chatId) localStorage.setItem(`xingyu_draft_${state.chatId}`, input.value);
+    updateSendEnabled();
+    closeMentionPopup();
+  }
+
+  $('mentionPopup')?.addEventListener('mousedown', e => {
+    const btn = e.target.closest('[data-mention-idx]');
+    if (!btn) return;
+    e.preventDefault();
+    applyMentionSelection(Number(btn.dataset.mentionIdx));
+  });
+
   $('msgInput').addEventListener('input', () => {
     const el = $('msgInput');
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 160) + 'px';
     if (state.chatId) localStorage.setItem(`xingyu_draft_${state.chatId}`, el.value);
     updateSendEnabled();
+    updateMentionSuggestions();
   });
   $('msgInput').addEventListener('keydown', e => {
+    if (mentionState.open && mentionState.items.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        mentionState.activeIdx = (mentionState.activeIdx + 1) % mentionState.items.length;
+        renderMentionPopup();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        mentionState.activeIdx = (mentionState.activeIdx - 1 + mentionState.items.length) % mentionState.items.length;
+        renderMentionPopup();
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) {
+        e.preventDefault();
+        applyMentionSelection(mentionState.activeIdx);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMentionPopup();
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       void sendMessage();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (mentionState.open && !e.target.closest?.('#mentionPopup') && e.target !== $('msgInput')) {
+      closeMentionPopup();
     }
   });
   $('msgInput').addEventListener('paste', e => {
@@ -2038,6 +2181,16 @@
     localStorage.setItem(STORAGE.voiceAutoSend, state.voiceAutoSend ? '1' : '0');
     updateVoiceToggleUI();
     showToast(state.voiceAutoSend ? '已开启：语音识别后自动发送' : '已切换：语音识别后先填入输入框');
+  });
+  $('btnTtsSpeed')?.addEventListener('click', () => {
+    const idx = TTS_SPEEDS.indexOf(Number(state.ttsRate || 1));
+    state.ttsRate = TTS_SPEEDS[(idx + 1) % TTS_SPEEDS.length];
+    localStorage.setItem(STORAGE.ttsRate, String(state.ttsRate));
+    if (activeAudio) {
+      try { activeAudio.playbackRate = state.ttsRate; } catch {}
+    }
+    updateVoiceToggleUI();
+    showToast(`🔊 语音朗读倍速已切换为 ${state.ttsRate}×`, 1800);
   });
   $('btnAutoSpeak')?.addEventListener('click', () => {
     state.autoSpeak = !state.autoSpeak;

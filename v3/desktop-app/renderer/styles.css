@@ -1719,6 +1719,29 @@ body.platform-darwin .desktop-shell {
 .audit-badge.ok { background: var(--accent-soft); color: var(--accent-strong); }
 .audit-badge.warn { background: rgba(225, 29, 72, 0.14); color: #e11d48; }
 .audit-meta { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+.composer { position: relative; }
+.mention-popup {
+  position: absolute; left: 16px; right: 16px; bottom: calc(100% + 8px); z-index: 45;
+  max-width: 360px; max-height: 240px; overflow-y: auto;
+  padding: 6px; border-radius: 13px; border: 1px solid var(--border-strong);
+  background: var(--surface-strong); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.mention-popup.hidden { display: none; }
+.mention-item {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  padding: 7px 10px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--text); font-size: 13px; text-align: left; cursor: pointer;
+}
+.mention-item:hover, .mention-item.active { background: var(--accent-soft); }
+.mention-avatar {
+  width: 22px; height: 22px; border-radius: 7px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-soft); font-size: 13px; overflow: hidden;
+}
+.mention-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.mention-name { font-weight: 600; color: var(--text); }
+.mention-meta { margin-left: auto; font-size: 11px; color: var(--text-muted); }
 .tpl-manager-list { max-height: 44vh; }
 .tpl-mgr-card {
   padding: 10px 12px; border-radius: 11px; border: 1px solid var(--border);

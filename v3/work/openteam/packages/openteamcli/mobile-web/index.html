@@ -295,6 +295,7 @@
 
     <!-- Composer Dock -->
     <footer class="composer-dock">
+      <div id="mobileMentionPopup" class="mobile-mention-popup hidden" role="listbox" aria-label="@提及 AI 角色"></div>
       <!-- Reply preview -->
       <div id="mobileBatchBar" class="mobile-batch-bar hidden" role="toolbar" aria-label="批量消息操作">
         <span id="mobileBatchCount" class="mobile-batch-count">已选 0 条</span>
@@ -528,6 +529,19 @@
               <button type="button" class="pill-btn" data-font-size="sm">小</button>
               <button type="button" class="pill-btn" data-font-size="md">标准</button>
               <button type="button" class="pill-btn" data-font-size="lg">大</button>
+            </div>
+          </div>
+          <div class="section-row">
+            <div>
+              <div class="section-title">语音朗读倍速</div>
+              <div class="section-desc">调节 AI 回复语音播报语速</div>
+            </div>
+            <div id="ttsSpeedPills" class="segmented-pills" role="group" aria-label="语音朗读倍速">
+              <button type="button" class="pill-btn" data-tts-speed="0.8">0.8×</button>
+              <button type="button" class="pill-btn" data-tts-speed="1">1.0×</button>
+              <button type="button" class="pill-btn" data-tts-speed="1.25">1.25×</button>
+              <button type="button" class="pill-btn" data-tts-speed="1.5">1.5×</button>
+              <button type="button" class="pill-btn" data-tts-speed="2">2.0×</button>
             </div>
           </div>
           <div class="section-row">

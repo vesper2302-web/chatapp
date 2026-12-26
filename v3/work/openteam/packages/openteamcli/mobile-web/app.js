@@ -665,11 +665,18 @@
     }
   }
 
+  const MOBILE_TTS_SPEEDS = [0.8, 1, 1.25, 1.5, 2];
+  let mobileTtsRate = (() => {
+    const v = Number(localStorage.getItem('xingyu_tts_rate_v1') || 1);
+    return MOBILE_TTS_SPEEDS.includes(v) ? v : 1;
+  })();
+
   function getVoicePlayer() {
     if (voicePlayer) return voicePlayer;
     voicePlayer = document.createElement('audio');
     voicePlayer.hidden = true;
     voicePlayer.preload = 'auto';
+    voicePlayer.playbackRate = mobileTtsRate;
     document.body.append(voicePlayer);
     for (const event of ['playing', 'pause', 'ended']) voicePlayer.addEventListener(event, () => renderMessages());
     voicePlayer.addEventListener('loadedmetadata', () => {
@@ -713,6 +720,7 @@
           if (revision !== playbackRevision) return;
           const source = voiceContext.createBufferSource();
           source.buffer = decoded;
+          if (source.playbackRate) source.playbackRate.value = mobileTtsRate;
           source.connect(voiceContext.destination);
           source.onended = () => {
             if (activeVoiceSource === source) activeVoiceSource = undefined;
@@ -768,6 +776,7 @@
     playingId = message.id;
     voiceUrl = URL.createObjectURL(entry.blob);
     player.src = voiceUrl;
+    player.playbackRate = mobileTtsRate;
     upsertMessage({ ...current, voice: { state: 'ready', explicit: false } });
     // When preloaded, play() is invoked before yielding out of the tap handler.
     const playback = startVoice(message, entry, revision, activation);
@@ -4395,8 +4404,120 @@
         showToast('下载文件失败');
       }
     });
-    el.msgInput.addEventListener('input', autoResizeInput);
+    // v3.22 Mobile/iPad @Role Mention Autocomplete & TTS Playback Speed Controls
+    const mobileMention = { open: false, startIdx: -1, items: [], activeIdx: 0 };
+    const closeMobileMention = () => {
+      mobileMention.open = false;
+      mobileMention.items = [];
+      mobileMention.activeIdx = 0;
+      const pop = $('mobileMentionPopup');
+      if (pop) { pop.classList.add('hidden'); pop.innerHTML = ''; }
+    };
+    const renderMobileMention = () => {
+      const pop = $('mobileMentionPopup');
+      if (!pop) return;
+      if (!mobileMention.open || !mobileMention.items.length) { closeMobileMention(); return; }
+      pop.classList.remove('hidden');
+      pop.innerHTML = mobileMention.items.map((it, idx) => `
+        <button type="button" class="mobile-mention-item${idx === mobileMention.activeIdx ? ' active' : ''}" role="option" data-m-mention-idx="${idx}">
+          <span>${escapeHtml(it.label)}</span>
+          <span class="mobile-mention-meta">${escapeHtml(it.meta)}</span>
+        </button>
+      `).join('');
+    };
+    const updateMobileMention = () => {
+      const caret = typeof el.msgInput.selectionStart === 'number' ? el.msgInput.selectionStart : el.msgInput.value.length;
+      const before = el.msgInput.value.slice(0, caret);
+      const m = before.match(/(?:^|\s)@([^\s@]{0,24})$/);
+      if (!m) { closeMobileMention(); return; }
+      const q = (m[1] || '').toLowerCase();
+      const ordered = getOrderedRoles();
+      const matched = [];
+      if (!q || '全体all'.includes(q)) {
+        matched.push({ id: '__all__', label: '✦ 全体 AI', insertText: '@全体 ', meta: `全部 ${ordered.length} 位` });
+      }
+      for (const r of ordered) {
+        const key = `${r.name} ${r.site || ''}`.toLowerCase();
+        if (!q || key.includes(q)) {
+          matched.push({ id: r.id, label: r.name, insertText: `@${r.name} `, meta: backendModeLabel(r) });
+        }
+      }
+      if (!matched.length) { closeMobileMention(); return; }
+      mobileMention.open = true;
+      mobileMention.startIdx = before.lastIndexOf('@');
+      mobileMention.items = matched;
+      mobileMention.activeIdx = Math.min(mobileMention.activeIdx, matched.length - 1);
+      renderMobileMention();
+    };
+    const applyMobileMention = (idx) => {
+      const it = mobileMention.items[idx];
+      if (!it) { closeMobileMention(); return; }
+      const caret = typeof el.msgInput.selectionStart === 'number' ? el.msgInput.selectionStart : el.msgInput.value.length;
+      const before = el.msgInput.value.slice(0, mobileMention.startIdx);
+      const after = el.msgInput.value.slice(caret);
+      el.msgInput.value = `${before}${it.insertText}${after}`;
+      const nextPos = before.length + it.insertText.length;
+      el.msgInput.focus();
+      try { el.msgInput.setSelectionRange(nextPos, nextPos); } catch {}
+      state.targetMode = it.id === '__all__' ? 'both' : it.id;
+      renderRolesUI();
+      autoResizeInput();
+      closeMobileMention();
+    };
+    $('mobileMentionPopup')?.addEventListener('mousedown', (e) => {
+      const btn = e.target.closest('[data-m-mention-idx]');
+      if (!btn) return;
+      e.preventDefault();
+      applyMobileMention(Number(btn.dataset.mMentionIdx));
+    });
+    const syncMobileTtsSpeedPills = () => {
+      document.querySelectorAll('#ttsSpeedPills [data-tts-speed]').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.ttsSpeed) === mobileTtsRate);
+      });
+    };
+    syncMobileTtsSpeedPills();
+    $('ttsSpeedPills')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tts-speed]');
+      if (!btn) return;
+      const v = Number(btn.dataset.ttsSpeed);
+      if (!MOBILE_TTS_SPEEDS.includes(v)) return;
+      mobileTtsRate = v;
+      localStorage.setItem('xingyu_tts_rate_v1', String(v));
+      if (voicePlayer) { try { voicePlayer.playbackRate = v; } catch {} }
+      if (activeVoiceSource?.playbackRate) { try { activeVoiceSource.playbackRate.value = v; } catch {} }
+      syncMobileTtsSpeedPills();
+      showToast(`🔊 语音朗读倍速已设为 ${v}×`);
+    });
+
+    el.msgInput.addEventListener('input', () => {
+      autoResizeInput();
+      updateMobileMention();
+    });
     el.msgInput.addEventListener('keydown', (e) => {
+      if (mobileMention.open && mobileMention.items.length) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          mobileMention.activeIdx = (mobileMention.activeIdx + 1) % mobileMention.items.length;
+          renderMobileMention();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          mobileMention.activeIdx = (mobileMention.activeIdx - 1 + mobileMention.items.length) % mobileMention.items.length;
+          renderMobileMention();
+          return;
+        }
+        if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) {
+          e.preventDefault();
+          applyMobileMention(mobileMention.activeIdx);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeMobileMention();
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.isComposing) {
         if (e.metaKey || e.ctrlKey) {
           e.preventDefault();

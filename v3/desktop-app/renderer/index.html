@@ -285,6 +285,7 @@
       </div>
 
       <footer class="composer">
+        <div id="mentionPopup" class="mention-popup hidden" role="listbox" aria-label="@提及 AI 角色"></div>
         <div id="replyBar" class="reply-bar hidden">
           <span id="replyPreview"></span>
           <button id="btnCancelReply" type="button" class="mini-close">×</button>
@@ -297,6 +298,7 @@
               <button id="btnPromptTemplates" class="pill-btn subtle small" type="button" title="一键插入常用提问模板">⚡ 模板</button>
               <div id="promptTemplatesMenu" class="prompt-tpl-menu hidden" role="menu"></div>
             </div>
+            <button id="btnTtsSpeed" class="pill-btn subtle small" type="button" title="切换 AI 语音朗读倍速（0.8× – 2.0×）">🔊 1.0×</button>
             <button id="btnVoiceAutoSend" class="pill-btn subtle small active" type="button" title="开启后语音识别完成自动发送，关闭则填入输入框">⚡ 语音直发</button>
             <span class="composer-hint">Enter 发送 · Ctrl+K 搜索 · Alt+V 语音</span>
           </div>
