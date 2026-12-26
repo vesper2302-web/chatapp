@@ -5548,6 +5548,16 @@
       }
       return `SQLite WAL · ${st?.chats || 0} 群聊 · ${st?.messages || 0} 消息 · ${st?.backups?.length || 0} 份热备`;
     };
+    $('btnMobileCopyDiagnostics')?.addEventListener('click', async () => {
+      try {
+        const diag = await apiFetch('/v1/system/diagnostics');
+        const md = diag?.markdown || JSON.stringify(diag, null, 2);
+        try { await navigator.clipboard?.writeText(md); } catch {}
+        showToast('📋 已复制系统脱敏诊断报告');
+      } catch (err) {
+        showToast(`诊断获取失败：${err.message || '请稍后重试'}`);
+      }
+    });
     $('btnMobileCleanupStorage')?.addEventListener('click', async () => {
       try {
         const res = await apiFetch('/v1/storage/cleanup', { method: 'POST', body: JSON.stringify({ vacuum: true, purgeTombstones: true, purgeOrphanAttachments: true }) });

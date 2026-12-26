@@ -857,6 +857,88 @@ export async function createMobileGateway(options = {}) {
       if (method === 'GET' && url.pathname === '/v1/storage/stats') {
         return json(response, 200, { ok: true, ...localStore.getStorageStats() })
       }
+      if (method === 'GET' && url.pathname === '/v1/system/diagnostics') {
+        const st = localStore.getStorageStats()
+        const au = localStore.auditStorage()
+        const rawStore = localStore.getStore()
+        const allChats = Object.values(rawStore?.chatsById || {})
+        const allRoles = Object.values(rawStore?.rolesById || {})
+        const mcpCfg = mcpManager.getConfig()
+        const mcpServers = Array.isArray(mcpCfg?.servers) ? mcpCfg.servers : []
+        const actualPort = server.address()?.port ?? port
+        const pinnedChats = allChats.filter(c => c.pinned).length
+        const taggedChats = allChats.filter(c => Boolean(c.tag)).length
+        const totalRoles = allRoles.length
+        const rolesWithApiKeyConfigured = allRoles.filter(r => Boolean(r?.apiKey || r?.hasApiKey)).length
+        const diag = {
+          ok: true,
+          sanitized: true,
+          generatedAt: new Date().toISOString(),
+          app: {
+            name: 'xingyu',
+            channel: 'v3',
+            version: buildInfo.version || '3.23.0',
+            buildId: buildInfo.buildId || '',
+            port: actualPort,
+            standaloneMode: Boolean(standalonePolicy),
+          },
+          runtime: {
+            nodeVersion: process.version,
+            platform: process.platform,
+            arch: process.arch,
+            uptimeSec: Math.round(process.uptime()),
+            memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+          },
+          storage: {
+            engine: st.engine || 'sqlite-wal',
+            fts5: Boolean(st.fts5),
+            integrityOk: Boolean(au.integrityOk),
+            rev: Number(st.rev || 0),
+            chats: Number(st.chats || 0),
+            messages: Number(st.messages || 0),
+            tombstones: Number(au.tombstones || 0),
+            expiredTombstones: Number(au.expiredTombstones || 0),
+            totalDbBytes: Number(au.totalDbBytes || 0),
+            walBytes: Number(au.walBytes || 0),
+            reclaimableDbBytes: Number(au.reclaimableDbBytes || 0),
+            totalAttachmentCount: Number(au.totalAttachmentCount || 0),
+            orphanAttachmentCount: Number(au.orphanAttachmentCount || 0),
+            orphanAttachmentBytes: Number(au.orphanAttachmentBytes || 0),
+            backupCount: Array.isArray(st.backups) ? st.backups.length : 0,
+            lastBackupDate: st.lastBackupDate || '',
+            vaultMode: st.vault?.mode || 'none',
+            vaultEncrypted: Boolean(st.vault?.encrypted),
+          },
+          chatsSummary: {
+            totalChats: allChats.length,
+            pinnedChats,
+            taggedChats,
+            totalRoles,
+            rolesWithApiKeyConfigured,
+          },
+          mcp: {
+            enabled: Boolean(mcpCfg?.enabled),
+            totalServers: mcpServers.length,
+            enabledServers: mcpServers.filter(s => s.enabled !== false).length,
+            servers: mcpServers.map(s => ({
+              name: String(s.name || s.id || ''),
+              transport: String(s.transport || 'stdio'),
+              enabled: s.enabled !== false,
+            })),
+          },
+        }
+        const fmtKb = (b) => b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(2)} MB` : `${(b / 1024).toFixed(1)} KB`
+        diag.markdown = [
+          `### 星语 v3 脱敏系统诊断报告`,
+          `- **版本 / 端口**：\`v${diag.app.version}\` (port \`${diag.app.port}\`, standalone=${diag.app.standaloneMode})`,
+          `- **运行环境**：Node \`${diag.runtime.nodeVersion}\` · \`${diag.runtime.platform}/${diag.runtime.arch}\` · Uptime \`${diag.runtime.uptimeSec}s\` · RSS \`${diag.runtime.memoryRssMb} MB\``,
+          `- **SQLite WAL 存储**：完整性 \`${diag.storage.integrityOk ? 'OK' : 'WARN'}\` · FTS5 \`${diag.storage.fts5}\` · 保险箱 \`${diag.storage.vaultMode}\` · 库体积 \`${fmtKb(diag.storage.totalDbBytes)}\` (WAL \`${fmtKb(diag.storage.walBytes)}\`) · 孤儿附件 \`${diag.storage.orphanAttachmentCount}\` · 热备 \`${diag.storage.backupCount}\` 份`,
+          `- **会话规模**：\`${diag.chatsSummary.totalChats}\` 群聊（置顶 \`${diag.chatsSummary.pinnedChats}\` / 标签 \`${diag.chatsSummary.taggedChats}\`） · \`${diag.storage.messages}\` 消息 · \`${diag.chatsSummary.totalRoles}\` 角色`,
+          `- **全局 MCP**：enabled=\`${diag.mcp.enabled}\` · \`${diag.mcp.enabledServers}/${diag.mcp.totalServers}\` 服务启用`,
+          `- **生成时间**：\`${diag.generatedAt}\`（严格脱敏，零密钥/零令牌/零本地路径）`,
+        ].join('\n')
+        return json(response, 200, diag)
+      }
       if (method === 'GET' && url.pathname === '/v1/storage/audit') {
         return json(response, 200, { ok: true, ...localStore.auditStorage() })
       }

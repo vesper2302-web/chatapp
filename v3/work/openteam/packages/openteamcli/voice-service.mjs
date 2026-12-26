@@ -177,6 +177,7 @@ export function createVoiceService(options = {}) {
         }
       })
 
+      child.stdin?.on('error', () => {})
       child.once('error', err => {
         clearTimeout(startupTimer)
         if (!settled) { settled = true; rejectReady(err) }

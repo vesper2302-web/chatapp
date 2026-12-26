@@ -102,6 +102,6 @@
   - **Desktop & Mobile/iPad UX**：桌面端与手机/iPad 端输入框键入 `@` 自动弹出本群 AI 角色（及 `✦ 全体 AI`）快捷补全弹层，支持鼠标点击与键盘 `↑/↓/Enter/Tab/Esc` 极速选择，选中后自动锁定或追加目标 AI 发言人；双端同步上线 TTS 语音朗读倍速调节（`0.8× / 1.0× / 1.25× / 1.5× / 2.0×`，持久化至 `localStorage` 并支持朗读中实时变速，兼容 Web Audio 降级路径）。
   - **验证**：新增 `v3-mentions-tts.test.mjs`，全量 30 组 Vitest 套件（69 passed, 0 failed）+ 无头 Edge CDP 双端 `@ge` 补全与倍速持久化实测（0 Console Error / 0 Failed Request）+ 独立视觉复核通过。
 
-- [ ] **Sprint 19（`v3.23.0` · 5 小时冲刺收官版）— 系统一键脱敏诊断报告（`GET /v1/system/diagnostics`）+ 全量端到端文档/脚本终极验收**
-  - **Backend**：新增 `GET /v1/system/diagnostics`（输出运行环境、版本、Node/OS、SQLite WAL 健康体检、FTS5/保险箱状态、已安装 CLI 探测、全局 MCP 状态与安全脱敏摘要，严格零密钥泄露）。
-  - **Desktop & Mobile/iPad UI**：桌面端统计面板与手机/iPad 设置页上线「📋 复制脱敏诊断报告」一键按钮，方便快速排障；全面刷新 `v3/README.md` 功能矩阵至 `v3.23.0`，同步完成 Electron / Android / iOS / Tray 全端检查与最终收官全回归。
+- [x] **Sprint 19（`v3.23.0` · 5 小时冲刺收官版）— 系统一键脱敏诊断报告（`GET /v1/system/diagnostics`）+ 全量端到端文档/脚本终极验收**
+  - **Backend & Stability**：新增 `GET /v1/system/diagnostics`（输出运行环境、版本、Node/OS/RSS、SQLite WAL 完整性与碎片、FTS5/保险箱、会话与 MCP 摘要及即用 Markdown 诊断报告，严格零令牌/零 API Key/零 MCP 密钥/零本机路径泄露）；顺手加固 `voice-service.mjs` `child.stdin` EPIPE 异常防护。
+  - **Desktop / Mobile / Docs**：桌面端统计面板（支持 `/diag` 指令）与手机/iPad 端设置页上线「📋 复制脱敏诊断」一键按钮；全面刷新 `v3/README.md` 覆盖 `v3.0–v3.23` 全部 19 轮冲刺能力矩阵；通过 `v3-diagnostics.test.mjs`、全量 **31 组 Vitest（70 passed, 0 failed）**、`.NET csc.exe` 原生托盘零告警编译、无头 Edge CDP 全端回归（0 Console Error / 0 Failed Request / 0 横向溢出）与现行 `v2`（`19310`）零干扰实测。

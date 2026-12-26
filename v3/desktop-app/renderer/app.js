@@ -1445,7 +1445,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/select', '/export', '/import', '/stop', '/clear', '/stats', '/cleanup', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/select', '/export', '/import', '/stop', '/clear', '/stats', '/cleanup', '/diag', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1480,9 +1480,10 @@
           }
         } else if (lower === '/select') {
           setBatchMode(!batchMode);
-        } else if (lower === '/stats' || lower === '/cleanup' || lower === '/help') {
-          await openHelpStats((lower === '/stats' || lower === '/cleanup') ? 'stats' : 'shortcuts');
+        } else if (lower === '/stats' || lower === '/cleanup' || lower === '/diag' || lower === '/help') {
+          await openHelpStats((lower === '/stats' || lower === '/cleanup' || lower === '/diag') ? 'stats' : 'shortcuts');
           if (lower === '/cleanup') $('btnCleanupStorage')?.click();
+          if (lower === '/diag') $('btnCopyDiagnostics')?.click();
         } else if (lower === '/import') {
           $('importChatInput')?.click();
         } else if (lower === '/export') {
@@ -2757,6 +2758,16 @@
   $('helpStatsTabs')?.addEventListener('click', e => {
     const b = e.target.closest('[data-hs-tab]');
     if (b) setHelpStatsTab(b.dataset.hsTab);
+  });
+  $('btnCopyDiagnostics')?.addEventListener('click', async () => {
+    try {
+      const diag = await api('/v1/system/diagnostics');
+      const md = diag?.markdown || JSON.stringify(diag, null, 2);
+      try { await navigator.clipboard?.writeText(md); } catch {}
+      showToast('📋 已复制系统脱敏诊断报告（零密钥泄露）', 2800);
+    } catch (err) {
+      showToast(`诊断报告获取失败：${err.message || '请稍后重试'}`);
+    }
   });
   $('btnExportHtmlArchive')?.addEventListener('click', () => void exportCurrentChat('html'));
   $('btnImportChatJson')?.addEventListener('click', () => $('importChatInput')?.click());
