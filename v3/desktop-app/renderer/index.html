@@ -169,6 +169,13 @@
       <div class="search-box">
         <input id="chatSearch" type="search" placeholder="搜索群聊或伙伴…" autocomplete="off" />
       </div>
+      <div class="chat-tag-filter-bar" id="desktopChatTagBar" role="tablist" aria-label="按分类筛选会话">
+        <button type="button" class="tag-filter-pill active" data-tag-filter="">全部</button>
+        <button type="button" class="tag-filter-pill" data-tag-filter="dev">💻 开发</button>
+        <button type="button" class="tag-filter-pill" data-tag-filter="work">💼 工作</button>
+        <button type="button" class="tag-filter-pill" data-tag-filter="idea">💡 灵感</button>
+        <button type="button" class="tag-filter-pill" data-tag-filter="archive">📦 归档</button>
+      </div>
 
       <div id="chatList" class="chat-list"></div>
 
@@ -328,11 +335,18 @@
         </div>
 
         <div class="inspector-card">
-          <div class="card-title">当前群聊名称</div>
+          <div class="card-title">当前群聊名称与分类</div>
           <form id="renameChatForm" class="inline-form">
             <input id="renameInput" type="text" placeholder="群聊名称" />
             <button class="pill-btn active small" type="submit">保存</button>
           </form>
+          <div class="chat-tag-setter" id="desktopChatTagSetter" aria-label="设置当前会话标签">
+            <button type="button" class="tag-filter-pill active" data-set-chat-tag="">无标签</button>
+            <button type="button" class="tag-filter-pill" data-set-chat-tag="dev">💻 开发</button>
+            <button type="button" class="tag-filter-pill" data-set-chat-tag="work">💼 工作</button>
+            <button type="button" class="tag-filter-pill" data-set-chat-tag="idea">💡 灵感</button>
+            <button type="button" class="tag-filter-pill" data-set-chat-tag="archive">📦 归档</button>
+          </div>
         </div>
 
         <div class="inspector-card">

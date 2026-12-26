@@ -161,6 +161,13 @@
           <svg class="home-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="chatSearchInput" class="home-search" type="search" placeholder="筛选群聊与伙伴…" autocomplete="off" />
         </div>
+        <div id="mobileChatTagBar" class="mobile-tag-filter-bar" role="tablist" aria-label="按分类筛选会话">
+          <button type="button" class="mobile-tag-pill active" data-mtag-filter="">全部</button>
+          <button type="button" class="mobile-tag-pill" data-mtag-filter="dev">💻 开发</button>
+          <button type="button" class="mobile-tag-pill" data-mtag-filter="work">💼 工作</button>
+          <button type="button" class="mobile-tag-pill" data-mtag-filter="idea">💡 灵感</button>
+          <button type="button" class="mobile-tag-pill" data-mtag-filter="archive">📦 归档</button>
+        </div>
         <div id="homeCreateWrap" class="home-create-wrap hidden">
           <form id="createChatForm" class="create-chat-form">
             <input id="newChatNameInput" type="text" placeholder="输入新群聊名称…" autocomplete="off" />
@@ -402,6 +409,14 @@
           </label>
           <button id="btnSaveChatName" class="pill-btn active" type="submit">保存名称</button>
         </form>
+        <div id="mobileChatTagSetter" class="mobile-tag-setter" aria-label="设置当前会话标签">
+          <span style="font-size:12px;color:var(--text-muted)">分类标签：</span>
+          <button type="button" class="mobile-tag-pill active" data-mset-tag="">无标签</button>
+          <button type="button" class="mobile-tag-pill" data-mset-tag="dev">💻 开发</button>
+          <button type="button" class="mobile-tag-pill" data-mset-tag="work">💼 工作</button>
+          <button type="button" class="mobile-tag-pill" data-mset-tag="idea">💡 灵感</button>
+          <button type="button" class="mobile-tag-pill" data-mset-tag="archive">📦 归档</button>
+        </div>
         <p class="sheet-hint">每个角色都可以独立切换 <strong>本地 CLI</strong>（codex / agy / dsh / ollama / lms）、<strong>网页接口</strong>（ChatGPT / Gemini / DeepSeek 网页）或 <strong>HTTP API</strong>，保存后立即生效。</p>
         <div id="cliDetectSummary" class="cli-detect-summary"></div>
         <div id="roleSettingsList" class="role-settings-list"></div>

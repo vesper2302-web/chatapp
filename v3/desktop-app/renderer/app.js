@@ -243,16 +243,43 @@
     }).join('');
   }
 
+  const CHAT_TAG_META = {
+    dev: { icon: '💻', label: '开发' },
+    work: { icon: '💼', label: '工作' },
+    idea: { icon: '💡', label: '灵感' },
+    archive: { icon: '📦', label: '归档' },
+  };
+  let activeChatTagFilter = '';
+
+  function formatChatTagBadge(tag) {
+    if (!tag) return '';
+    const m = CHAT_TAG_META[tag];
+    return `<span class="chat-tag-pill">${m ? `${m.icon} ${m.label}` : escapeHtml(tag)}</span>`;
+  }
+
+  function syncDesktopChatTagSetter() {
+    const curTag = state.chats.find(c => c.id === state.chatId)?.tag || state.chat?.tag || '';
+    document.querySelectorAll('#desktopChatTagSetter [data-set-chat-tag]').forEach(b => {
+      b.classList.toggle('active', (b.dataset.setChatTag || '') === curTag);
+    });
+  }
+
   function renderChatList() {
     const q = ($('chatSearch').value || '').trim().toLowerCase();
     const list = state.chats
-      .filter(c => !q || (c.name || '').toLowerCase().includes(q))
+      .filter(c => (!q || (c.name || '').toLowerCase().includes(q)) && (!activeChatTagFilter || (c.tag || '') === activeChatTagFilter))
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+    syncDesktopChatTagSetter();
+    if (!list.length) {
+      $('chatList').innerHTML = '<div class="search-empty-hint" style="padding:18px 10px;text-align:center;font-size:12px;">当前分类下暂无会话</div>';
+      return;
+    }
     $('chatList').innerHTML = list.map(c => `
       <div class="chat-item ${c.id === state.chatId ? 'active' : ''} ${c.pinned ? 'pinned' : ''}" data-chat-id="${escapeHtml(c.id)}" role="button" tabindex="0">
         <span class="chat-item-main">
           ${c.pinned ? '<span title="已置顶">📌</span>' : ''}
           <span class="chat-item-title">${escapeHtml(c.name || c.id)}</span>
+          ${formatChatTagBadge(c.tag)}
         </span>
         <span class="chat-item-ops">
           <button type="button" class="chat-op-btn" data-pin-chat="${escapeHtml(c.id)}" title="${c.pinned ? '取消置顶' : '置顶对话'}">${c.pinned ? '取消置顶' : '📌'}</button>
@@ -1718,6 +1745,34 @@
     showToast('已清空记录');
   });
   $('chatSearch').addEventListener('input', renderChatList);
+  $('desktopChatTagBar')?.addEventListener('click', e => {
+    const btn = e.target.closest('[data-tag-filter]');
+    if (!btn) return;
+    activeChatTagFilter = btn.dataset.tagFilter || '';
+    document.querySelectorAll('#desktopChatTagBar [data-tag-filter]').forEach(b => {
+      b.classList.toggle('active', (b.dataset.tagFilter || '') === activeChatTagFilter);
+    });
+    renderChatList();
+  });
+  $('desktopChatTagSetter')?.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-set-chat-tag]');
+    if (!btn || !state.chatId) return;
+    const tag = btn.dataset.setChatTag || '';
+    try {
+      const updated = await api(`/v1/chats/${encodeURIComponent(state.chatId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ tag }),
+      });
+      const target = state.chats.find(c => c.id === state.chatId);
+      if (target) target.tag = updated?.tag ?? tag;
+      if (state.chat) state.chat.tag = updated?.tag ?? tag;
+      renderChatList();
+      const label = tag && CHAT_TAG_META[tag] ? `${CHAT_TAG_META[tag].icon} ${CHAT_TAG_META[tag].label}` : '无标签';
+      showToast(`已设为分类：${label}`, 1800);
+    } catch (err) {
+      showToast(`分类更新失败：${err.message}`);
+    }
+  });
   $('chatList').addEventListener('click', async e => {
     const pinBtn = e.target.closest('[data-pin-chat]');
     if (pinBtn) {

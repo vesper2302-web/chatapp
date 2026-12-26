@@ -38,6 +38,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       kind TEXT NOT NULL DEFAULT 'group',
       ord INTEGER NOT NULL DEFAULT 0,
       pinned INTEGER NOT NULL DEFAULT 0,
+      tag TEXT NOT NULL DEFAULT '',
       next_seq INTEGER NOT NULL DEFAULT 1,
       history_cleared_at INTEGER NOT NULL DEFAULT 0,
       auto_titled INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +109,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
 
   // Safe schema evolution for existing v3 databases
   try { db.exec('ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0') } catch {}
+  try { db.exec("ALTER TABLE chats ADD COLUMN tag TEXT NOT NULL DEFAULT ''") } catch {}
   try { db.exec('ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0') } catch {}
   try { db.exec('ALTER TABLE messages ADD COLUMN starred_at INTEGER NOT NULL DEFAULT 0') } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(starred, starred_at DESC)') } catch {}
@@ -204,13 +206,14 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       }
 
       const upsertChat = db.prepare(`
-        INSERT INTO chats(id, name, kind, ord, pinned, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chats(id, name, kind, ord, pinned, tag, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           kind = excluded.kind,
           ord = excluded.ord,
           pinned = excluded.pinned,
+          tag = excluded.tag,
           next_seq = excluded.next_seq,
           history_cleared_at = excluded.history_cleared_at,
           auto_titled = excluded.auto_titled,
@@ -259,6 +262,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
           c.kind || 'group',
           idx,
           c.pinned ? 1 : 0,
+          String(c.tag || '').trim().slice(0, 16),
           Number(c.nextMessageSeq) || 1,
           Number(c.historyClearedAt) || 0,
           c.autoTitled ? 1 : 0,
@@ -338,6 +342,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
         name: c.name,
         kind: c.kind,
         ...(c.pinned ? { pinned: true } : {}),
+        ...(c.tag ? { tag: String(c.tag) } : {}),
         roleIds: [],
         messageIds: [],
         nextMessageSeq: Number(c.next_seq) || 1,
@@ -406,13 +411,14 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     if (!chat?.id) return getRev()
     const rev = bumpRev()
     db.prepare(`
-      INSERT INTO chats(id, name, kind, ord, pinned, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO chats(id, name, kind, ord, pinned, tag, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         kind = excluded.kind,
         ord = excluded.ord,
         pinned = excluded.pinned,
+        tag = excluded.tag,
         next_seq = excluded.next_seq,
         history_cleared_at = excluded.history_cleared_at,
         auto_titled = excluded.auto_titled,
@@ -424,6 +430,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       chat.kind || 'group',
       Number(ord) || 0,
       chat.pinned ? 1 : 0,
+      String(chat.tag || '').trim().slice(0, 16),
       Number(chat.nextMessageSeq) || 1,
       Number(chat.historyClearedAt) || 0,
       chat.autoTitled ? 1 : 0,
@@ -752,7 +759,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     if (floor >= currentRev) {
       return { rev: currentRev, chats: [], messages: [], deletedMessageIds: [] }
     }
-    const chats = db.prepare('SELECT id, name, kind, next_seq, history_cleared_at, updated_at, rev FROM chats WHERE rev > ? ORDER BY ord ASC').all(floor)
+    const chats = db.prepare('SELECT id, name, kind, pinned, tag, next_seq, history_cleared_at, updated_at, rev FROM chats WHERE rev > ? ORDER BY ord ASC').all(floor)
     const msgRows = db.prepare('SELECT id, chat_id, gone, data_json, rev FROM messages WHERE rev > ? ORDER BY seq ASC LIMIT 500').all(floor)
     const messages = []
     const deletedMessageIds = []

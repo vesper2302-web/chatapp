@@ -403,8 +403,9 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
-  function createChat({ name, kind = 'group', roleTemplates }) {
+  function createChat({ name, kind = 'group', roleTemplates, tag = '' }) {
     const cleanName = String(name || '').trim() || '新群聊'
+    const cleanTag = String(tag || '').trim().slice(0, 16)
     const id = `chat-${randomUUID().slice(0, 10)}`
     const now = Date.now()
     const detected = detectLocalClis()
@@ -441,6 +442,7 @@ export function createLocalChatStore(options = {}) {
       id,
       name: cleanName,
       kind,
+      ...(cleanTag ? { tag: cleanTag } : {}),
       roleIds: roles.map(r => r.id),
       messageIds: [],
       nextMessageSeq: 1,
@@ -576,16 +578,21 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
-  function updateChat(chatId, { name, pinned }) {
+  function updateChat(chatId, { name, pinned, tag }) {
     const chat = store.chatsById[chatId]
     if (!chat) return null
     if (typeof name === 'string' && name.trim()) chat.name = name.trim()
     if (typeof pinned === 'boolean') chat.pinned = pinned
+    if (typeof tag === 'string') {
+      const cleanTag = tag.trim().slice(0, 16)
+      if (cleanTag) chat.tag = cleanTag
+      else delete chat.tag
+    }
     chat.updatedAt = Date.now()
     const ord = store.chatOrder.indexOf(chatId)
     sqlite.upsertChatMeta(chat, ord >= 0 ? ord : 0)
     notify(chatId)
-    return { id: chat.id, name: chat.name, pinned: Boolean(chat.pinned) }
+    return { id: chat.id, name: chat.name, pinned: Boolean(chat.pinned), tag: chat.tag || '' }
   }
 
   function deleteChat(chatId) {

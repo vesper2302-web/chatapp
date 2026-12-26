@@ -74,6 +74,11 @@
   - **Shared Renderer & Cross-Device UI**：升级桌面与手机/iPad 共享渲染器 `rich-render.js`，自动为 >= 14 行长代码块添加行数徽标（`lang · N 行`）、默认折叠视窗与一键「展开/折叠」切换条（同步加入 DOMPurify 安全白名单）；双端回复气泡均上线可点击「↩ 回复原消息」溯源跳转按钮（自动跨分页回溯并脉冲高亮原消息）；桌面端新增「紧凑 / 标准 / 舒适 / 舒展」4 档持久化字号与 `Ctrl+=` / `Ctrl+-` / `Ctrl+0` 实时字号快捷键。
   - **验证**：新增 `v3-rich-ux.test.mjs`，全量 24 组 Vitest 套件（62 passed, 0 failed）+ 无头 Edge CDP 18 行代码折叠展开/引用脉冲跳转/XL 字号全端实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 13（`v3.17.0`）— 会话标签分类筛选（工作 / 开发 / 灵感 / 归档）与聊天列表极速过滤**
-  - **Backend & SQLite**：为 `chats` 表热迁移新增 `tag` 字段（`PATCH /v1/chats/:id` 与 `POST /v1/chats` 支持设置/清除分类标签，`GET /v1/chats` 透传标签字段），支持重启持久化与增量同步。
-  - **Desktop & Mobile/iPad UI**：桌面端左侧边栏与手机/iPad 首页会话列表新增一键标签过滤胶囊（全部 / 💻 开发 / 💼 工作 / 💡 灵感 / 📦 归档）与快捷设标入口，配合 `v3-chat-tags.test.mjs` 与 Edge CDP 实测验证。
+- [x] **Sprint 13（`v3.17.0`）— 会话标签分类筛选（工作 / 开发 / 灵感 / 归档）与聊天列表极速过滤**
+  - **Backend & SQLite**：为 `chats` 表热迁移新增 `tag` 字段（兼容旧库无损升级），`GET / POST / PATCH /v1/chats` 及增量同步均完整支持分类标签读写与 `?tag=` 过滤，重启 100% 持久化。
+  - **Desktop & Mobile/iPad UI**：桌面端左侧边栏与手机/iPad 首页会话列表上线「全部 / 💻 开发 / 💼 工作 / 💡 灵感 / 📦 归档」一键过滤胶囊及会话标签徽标；右侧面板与手机群聊设置同步上线一键设标/清标交互。
+  - **验证**：新增 `v3-chat-tags.test.mjs`，全量 25 组 Vitest 套件（63 passed, 0 failed）+ 无头 Edge CDP 桌面设标→手机/iPad 实时分类过滤实测 + 独立视觉复核通过。
+
+- [ ] **Sprint 14（`v3.18.0`）— 精美排版独立 HTML 归档导出 + 群聊内多模型对比统计分析面板**
+  - **Backend**：升级 `GET /v1/chats/:id/export?format=html` 生成自包含、高颜值「影青墨韵」暗/亮自适应独立 HTML 归档页（含目录索引、角色徽章、耗时统计与完整 XSS 转义防护），并新增 `GET /v1/chats/:id/analytics` 输出当前群聊各 AI 角色发言数、平均响应耗时、总字数、收藏数与附件数统计。
+  - **Desktop & Mobile/iPad UI**：桌面端仪表盘与 `/export html` 指令支持一键导出排版 HTML 归档并查看各 AI 角色效率对比柱状条，手机/iPad 设置页同步支持导出 HTML 归档，配合 `v3-export-analytics.test.mjs` 与 Edge CDP 实测验证。

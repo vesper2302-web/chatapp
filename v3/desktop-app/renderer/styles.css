@@ -1628,6 +1628,22 @@ body.platform-darwin .desktop-shell {
 .msg-quote-bar { width: 3px; align-self: stretch; border-radius: 2px; background: var(--accent); flex: none; }
 .msg-row.user .msg-quote-bar { background: rgba(255, 255, 255, 0.85); }
 .msg-quote-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.chat-tag-filter-bar, .chat-tag-setter {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+}
+.chat-tag-filter-bar { padding: 0 12px 8px; }
+.chat-tag-setter { margin-top: 8px; }
+.tag-filter-pill {
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.5;
+  border: 1px solid var(--border); background: var(--surface-soft); color: var(--text-secondary);
+  cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.tag-filter-pill:hover { border-color: var(--accent); color: var(--text); }
+.tag-filter-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.chat-tag-pill {
+  font-size: 10px; padding: 0 5px; border-radius: 999px; flex: none;
+  background: var(--accent-soft); color: var(--accent-strong); font-weight: 600;
+}
 .tpl-manager-list { max-height: 44vh; }
 .tpl-mgr-card {
   padding: 10px 12px; border-radius: 11px; border: 1px solid var(--border);

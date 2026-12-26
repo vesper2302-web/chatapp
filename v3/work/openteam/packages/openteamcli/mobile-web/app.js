@@ -1928,6 +1928,21 @@
     return `${d.getMonth() + 1}/${d.getDate()}`;
   }
 
+  const MOBILE_CHAT_TAGS = {
+    dev: '💻 开发',
+    work: '💼 工作',
+    idea: '💡 灵感',
+    archive: '📦 归档',
+  };
+  let mobileTagFilter = '';
+
+  function syncMobileTagSetter() {
+    const curTag = state.chats.find(c => c.id === state.chatId)?.tag || state.chat?.tag || '';
+    document.querySelectorAll('#mobileChatTagSetter [data-mset-tag]').forEach(b => {
+      b.classList.toggle('active', (b.getAttribute('data-mset-tag') || '') === curTag);
+    });
+  }
+
   function renderChatPickerList() {
     syncNativeNavState();
     if (!state.chats.length) {
@@ -1937,13 +1952,14 @@
     const q = ($('chatSearchInput')?.value || '').trim().toLowerCase();
     const filtered = state.chats
       .filter(c => {
+        if (mobileTagFilter && (c.tag || '') !== mobileTagFilter) return false;
         if (!q) return true;
         const hay = `${c.name || ''} ${(c.roles || []).map(r => r.name).join(' ')} ${c.lastPreview || ''}`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     if (!filtered.length) {
-      el.chatList.innerHTML = '<p class="sheet-hint" style="padding:24px 16px;text-align:center;">没有匹配的聊天对象或群聊。</p>';
+      el.chatList.innerHTML = '<p class="sheet-hint" style="padding:24px 16px;text-align:center;">当前分类下没有匹配的聊天或群聊。</p>';
       return;
     }
     el.chatList.innerHTML = filtered.map((c) => {
@@ -1953,6 +1969,7 @@
       const preview = c.lastPreview || (isDm ? '点击开始私聊' : (roleSummary || '群聊对话'));
       const timeLabel = formatHomeTime(c.lastAt);
       const isActive = c.id === state.chatId;
+      const tagBadge = c.tag ? `<span class="mobile-home-tag">${escapeHtml(MOBILE_CHAT_TAGS[c.tag] || c.tag)}</span>` : '';
       return `
         <div class="home-chat-row${c.pinned ? ' pinned' : ''}">
           <button type="button" class="home-chat-item${isActive ? ' active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
@@ -1964,6 +1981,7 @@
               </span>
               <span class="home-chat-bottom">
                 <span class="home-chat-preview">${escapeHtml(preview)}</span>
+                ${tagBadge}
                 ${!isDm ? '<span class="home-chat-badge">群</span>' : ''}
               </span>
             </span>
@@ -1993,6 +2011,7 @@
     el.btnSaveChatName.disabled = !chat;
     el.chkSequential.checked = state.sequential;
     el.currentGatewayLabel.textContent = getApiOrigin();
+    syncMobileTagSetter();
     renderRoleSettings();
     void loadBackendDetection();
     void loadMobileGlobalMcp();
@@ -5503,6 +5522,34 @@
     }
 
     $('btnMobileTemplatesTop')?.addEventListener('click', () => void openMobileTemplates());
+    $('mobileChatTagBar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mtag-filter]');
+      if (!btn) return;
+      mobileTagFilter = btn.getAttribute('data-mtag-filter') || '';
+      document.querySelectorAll('#mobileChatTagBar [data-mtag-filter]').forEach(b => {
+        b.classList.toggle('active', (b.getAttribute('data-mtag-filter') || '') === mobileTagFilter);
+      });
+      renderChatPickerList();
+    });
+    $('mobileChatTagSetter')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-mset-tag]');
+      if (!btn || !state.chatId) return;
+      const tag = btn.getAttribute('data-mset-tag') || '';
+      try {
+        const updated = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ tag }),
+        });
+        const target = state.chats.find(c => c.id === state.chatId);
+        if (target) target.tag = updated?.tag ?? tag;
+        if (state.chat) state.chat.tag = updated?.tag ?? tag;
+        syncMobileTagSetter();
+        renderChatPickerList();
+        showToast(tag ? `已设为「${MOBILE_CHAT_TAGS[tag] || tag}」` : '已清除会话分类标签');
+      } catch (err) {
+        showToast(`分类更新失败：${err.message || '请稍后重试'}`);
+      }
+    });
     $('btnMobileTemplatesMenu')?.addEventListener('click', () => void openMobileTemplates());
     $('btnCloseMobileTemplates')?.addEventListener('click', () => mTplDlg?.close());
     $('btnMobileTplAdd')?.addEventListener('click', async () => {
