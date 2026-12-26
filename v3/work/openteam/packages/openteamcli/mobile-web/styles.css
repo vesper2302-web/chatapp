@@ -3713,3 +3713,20 @@ html.ipad-layout .sheet-handle {
   border-radius: 8px; border: 1px solid var(--border);
   background: var(--surface); color: var(--text); font-size: 12.5px;
 }
+.xy-code-actions { display: inline-flex; align-items: center; gap: 6px; }
+.xy-code-toggle {
+  background: transparent; border: 1px solid var(--border); color: var(--text-secondary);
+  border-radius: 6px; padding: 1px 8px; font-size: 11px; cursor: pointer;
+}
+.xy-code-wrap { position: relative; }
+.xy-code-wrap.xy-code-collapsed pre { max-height: 220px; overflow-y: hidden; }
+.xy-code-expand-fade { display: none; }
+.xy-code-wrap.xy-code-collapsed .xy-code-expand-fade {
+  display: block; width: 100%; border: 0; border-top: 1px solid var(--border);
+  padding: 6px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  color: var(--accent); background: var(--surface-soft); text-align: center;
+}
+.quote-jump-btn {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  border: 0; border-left: 3px solid var(--accent);
+}

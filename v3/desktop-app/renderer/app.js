@@ -691,6 +691,18 @@
           ? (turnRepliesMap.get(m.id)?.length >= 2 ? m.id : '')
           : ((m.sourceMessageId && turnRepliesMap.get(m.sourceMessageId)?.length >= 2) ? m.sourceMessageId : '');
         const compareCount = compareSourceId ? (turnRepliesMap.get(compareSourceId)?.length || 0) : 0;
+        let quoteHtml = '';
+        if (m.replyToMessageId) {
+          const ref = state.messages.find(x => x.id === m.replyToMessageId);
+          if (ref) {
+            const refAuthor = ref.type === 'user' ? '我' : (ref.roleName || '伙伴');
+            const cleanSnip = String(ref.content || '').replace(/\s+/g, ' ').trim();
+            const shortSnip = cleanSnip.length > 72 ? `${cleanSnip.slice(0, 72)}…` : (cleanSnip || '（附件消息）');
+            quoteHtml = `<button type="button" class="msg-quote-jump" data-jump-quote="${escapeHtml(m.replyToMessageId)}" title="点击跳转并脉冲高亮原消息"><span class="msg-quote-bar"></span><span class="msg-quote-text">↩ 回复 ${escapeHtml(refAuthor)}：${escapeHtml(shortSnip)}</span></button>`;
+          } else {
+            quoteHtml = `<button type="button" class="msg-quote-jump" data-jump-quote="${escapeHtml(m.replyToMessageId)}" title="点击向上回溯定位原消息"><span class="msg-quote-bar"></span><span class="msg-quote-text">↩ 回复更早消息（点击定位）</span></button>`;
+          }
+        }
         html = `
           <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''} ${m.starred ? 'starred' : ''}" data-msg-id="${escapeHtml(m.id)}">
             ${isUser ? '' : `<img class="msg-avatar" src="${avatarFor(role || m.roleName)}" alt="" />`}
@@ -703,7 +715,7 @@
                 ${m.starred ? '<span class="msg-star-badge">★ 已收藏</span>' : ''}
                 ${m.editedAt ? '<span class="msg-edited-tag">已编辑</span>' : ''}
               </div>
-              <div class="bubble">${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
+              <div class="bubble">${quoteHtml}${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
               <div class="msg-actions">
                 ${compareSourceId ? `<button type="button" class="msg-action-btn compare-btn" data-compare="${escapeHtml(compareSourceId)}" title="将同轮 ${compareCount} 位 AI 回答横向并排对照">⚖️ 对比(${compareCount})</button>` : ''}
                 ${!isUser && m.content ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
@@ -2907,6 +2919,43 @@
   });
   $('btnCancelReply').addEventListener('click', () => { state.replyTo = null; $('replyBar').classList.add('hidden'); });
   $('messageList').addEventListener('click', async e => {
+    const codeToggleBtn = e.target.closest('[data-toggle-code]');
+    if (codeToggleBtn) {
+      const wrap = codeToggleBtn.closest('.xy-code-wrap');
+      if (wrap) {
+        const collapsed = wrap.classList.toggle('xy-code-collapsed');
+        const lines = Number(wrap.dataset.codeLines || 0);
+        const topBtn = wrap.querySelector('.xy-code-toggle');
+        if (topBtn) {
+          topBtn.textContent = collapsed ? `展开 (${lines} 行)` : '折叠';
+          topBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        }
+      }
+      return;
+    }
+    const jumpQuoteBtn = e.target.closest('[data-jump-quote]');
+    if (jumpQuoteBtn) {
+      const targetId = jumpQuoteBtn.dataset.jumpQuote;
+      if (targetId) {
+        let target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(targetId)}"]`);
+        if (!target && state.hasMoreOlder) {
+          let guard = 0;
+          while (!target && state.hasMoreOlder && guard < 25) {
+            guard += 1;
+            await loadOlderMessages();
+            target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(targetId)}"]`);
+          }
+        }
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.add('search-flash');
+          setTimeout(() => target.classList.remove('search-flash'), 2000);
+        } else {
+          showToast('原被引用消息已被清空或删除');
+        }
+      }
+      return;
+    }
     const codeCopyBtn = e.target.closest('.xy-code-copy');
     if (codeCopyBtn) {
       const pre = codeCopyBtn.closest('.xy-code-wrap')?.querySelector('pre code');
@@ -3046,6 +3095,27 @@
   });
   $('fontPills').addEventListener('click', e => { const b = e.target.closest('[data-font]'); if (b) applyFont(b.dataset.font); });
   $('sizePills').addEventListener('click', e => { const b = e.target.closest('[data-size]'); if (b) applyFontSize(b.dataset.size); });
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    const order = ['sm', 'md', 'lg', 'xl'];
+    const cur = document.documentElement.dataset.fontSize || 'md';
+    const idx = Math.max(0, order.indexOf(cur));
+    if (e.key === '=' || e.key === '+') {
+      e.preventDefault();
+      const next = order[Math.min(order.length - 1, idx + 1)];
+      applyFontSize(next);
+      showToast(`字号已调整：${next.toUpperCase()}`, 1200);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      const next = order[Math.max(0, idx - 1)];
+      applyFontSize(next);
+      showToast(`字号已调整：${next.toUpperCase()}`, 1200);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      applyFontSize('md');
+      showToast('字号已重置为标准', 1200);
+    }
+  });
 
   $('roleCards').addEventListener('click', async e => {
     const card = e.target.closest('[data-role-card]');

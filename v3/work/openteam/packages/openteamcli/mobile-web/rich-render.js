@@ -12,6 +12,7 @@ const escapeHtml = (str = '') =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+const CODE_FOLD_LINE_THRESHOLD = 14;
 const renderer = new Renderer();
 renderer.code = function (codeOrToken, maybeLang) {
   const isObj = codeOrToken && typeof codeOrToken === 'object';
@@ -25,8 +26,17 @@ renderer.code = function (codeOrToken, maybeLang) {
       highlighted = hljs.highlightAuto(code).value;
     }
   } catch {}
+  const lines = code.length ? code.replace(/\n$/, '').split('\n').length : 0;
+  const isLong = lines >= CODE_FOLD_LINE_THRESHOLD;
   const label = lang ? escapeHtml(lang) : 'code';
-  return `<div class="xy-code-wrap"><div class="xy-code-bar"><span class="xy-code-lang">${label}</span><button type="button" class="xy-code-copy" data-copy-code="1">复制</button></div><pre><code class="hljs${lang ? ` language-${escapeHtml(lang)}` : ''}">${highlighted}</code></pre></div>`;
+  const lineBadge = lines > 1 ? ` · ${lines} 行` : '';
+  const toggleBtn = isLong
+    ? `<button type="button" class="xy-code-toggle" data-toggle-code="1" aria-expanded="false">展开 (${lines} 行)</button>`
+    : '';
+  const bottomFade = isLong
+    ? `<button type="button" class="xy-code-expand-fade" data-toggle-code="1">▾ 展开全部 ${lines} 行代码</button>`
+    : '';
+  return `<div class="xy-code-wrap${isLong ? ' xy-code-collapsed' : ''}" data-code-lines="${lines}"><div class="xy-code-bar"><span class="xy-code-lang">${label}${lineBadge}</span><span class="xy-code-actions">${toggleBtn}<button type="button" class="xy-code-copy" data-copy-code="1">复制</button></span></div><pre><code class="hljs${lang ? ` language-${escapeHtml(lang)}` : ''}">${highlighted}</code></pre>${bottomFade}</div>`;
 };
 
 marked.use({
@@ -89,7 +99,7 @@ function renderRichMarkdown(raw = '') {
   let html = marked.parse(mathMasked);
   html = DOMPurify.sanitize(html, {
     ADD_TAGS: ['button'],
-    ADD_ATTR: ['data-copy-code', 'data-ts-sec', 'type', 'title', 'target', 'rel'],
+    ADD_ATTR: ['data-copy-code', 'data-toggle-code', 'data-code-lines', 'data-ts-sec', 'aria-expanded', 'type', 'title', 'target', 'rel'],
   });
   if (slots.length) {
     html = html.replace(/@@XYMATH(\d+)@@/g, (_, i) => slots[Number(i)] ?? '');

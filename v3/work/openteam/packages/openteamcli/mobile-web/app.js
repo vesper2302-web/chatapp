@@ -1579,8 +1579,10 @@
         const ref = state.messagesById.get(m.replyToMessageId);
         if (ref) {
           const refAuthor = ref.type === 'user' ? '我' : (ref.roleName || 'AI');
-          const snippet = isFailedReply(ref) ? '还没收到回复' : String(ref.content || '').slice(0, 68);
-          quoteHtml = `<div class="quote-ref">引用 ${escapeHtml(refAuthor)}：${escapeHtml(snippet)}${ref.content && ref.content.length > 68 ? '…' : ''}</div>`;
+          const snippet = isFailedReply(ref) ? '还没收到回复' : String(ref.content || '').replace(/\s+/g, ' ').slice(0, 68);
+          quoteHtml = `<button type="button" class="quote-ref quote-jump-btn" data-jump-quote="${escapeHtml(m.replyToMessageId)}" title="点击定位原消息">↩ 引用 ${escapeHtml(refAuthor)}：${escapeHtml(snippet)}${ref.content && ref.content.length > 68 ? '…' : ''}</button>`;
+        } else {
+          quoteHtml = `<button type="button" class="quote-ref quote-jump-btn" data-jump-quote="${escapeHtml(m.replyToMessageId)}" title="点击回溯定位原消息">↩ 引用更早消息（点击定位）</button>`;
         }
       }
 
@@ -5215,8 +5217,45 @@
       }
     });
 
-    // Code copy click handler on rich-rendered code blocks
+    // Code copy, code fold/expand & clickable reply-quote jump handlers (v3.16)
     el.messageList?.addEventListener('click', async (e) => {
+      const toggleBtn = e.target.closest('[data-toggle-code]');
+      if (toggleBtn) {
+        const wrap = toggleBtn.closest('.xy-code-wrap');
+        if (wrap) {
+          const collapsed = wrap.classList.toggle('xy-code-collapsed');
+          const lines = Number(wrap.getAttribute('data-code-lines') || 0);
+          const topBtn = wrap.querySelector('.xy-code-toggle');
+          if (topBtn) {
+            topBtn.textContent = collapsed ? `展开 (${lines} 行)` : '折叠';
+            topBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+          }
+        }
+        return;
+      }
+      const jumpQuoteBtn = e.target.closest('[data-jump-quote]');
+      if (jumpQuoteBtn) {
+        const qid = jumpQuoteBtn.getAttribute('data-jump-quote');
+        if (qid) {
+          let node = el.messageList?.querySelector(`[data-msg-id="${CSS.escape(qid)}"]`);
+          if (!node && state.hasMoreOlder) {
+            let guard = 0;
+            while (!node && state.hasMoreOlder && guard < 25) {
+              guard += 1;
+              await loadOlderMessages();
+              node = el.messageList?.querySelector(`[data-msg-id="${CSS.escape(qid)}"]`);
+            }
+          }
+          if (node) {
+            node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            node.classList.add('search-flash');
+            setTimeout(() => node.classList.remove('search-flash'), 2000);
+          } else {
+            showToast('原被引用消息已被清空或删除');
+          }
+        }
+        return;
+      }
       const copyBtn = e.target.closest('.xy-code-copy');
       if (copyBtn) {
         const code = copyBtn.closest('.xy-code-wrap')?.querySelector('pre code');
