@@ -508,7 +508,11 @@
               <div class="section-title">会话与本地 SQLite 引擎</div>
               <div id="mobileStorageSummary" class="section-desc">SQLite WAL + FTS5 运行中</div>
             </div>
-            <button id="btnMobileBackupNow" class="pill-btn subtle" type="button">💾 立即热备</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <button id="btnMobileImportChat" class="pill-btn subtle" type="button">📂 导入</button>
+              <button id="btnMobileBackupNow" class="pill-btn subtle" type="button">💾 立即热备</button>
+            </div>
+            <input id="mobileImportInput" type="file" accept=".json,application/json" hidden />
           </div>
           <div class="section-row">
             <div>

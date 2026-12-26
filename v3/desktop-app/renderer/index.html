@@ -515,9 +515,11 @@
       <div id="sessionStatsGrid" class="stats-grid"></div>
       <div class="shortcut-section-title" style="margin-top:12px;">SQLite WAL 本地引擎与保险箱</div>
       <div id="storageStatsGrid" class="stats-grid"></div>
-      <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button id="btnImportChatJson" type="button" class="pill-btn subtle small">📂 导入会话 JSON</button>
         <button id="btnQuickHotBackup" type="button" class="pill-btn active small">💾 立即执行 SQLite 热备</button>
       </div>
+      <input id="importChatInput" type="file" accept=".json,application/json" hidden />
     </div>
   </dialog>
 

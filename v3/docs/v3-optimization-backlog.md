@@ -48,9 +48,9 @@
 
 ## 第二阶段深度进化冲刺队列（Phase 2）
 
-- [ ] **Sprint 7（`v3.11.0`）— 会话级导入/恢复（Import JSON）与一键整库迁移校验**
-  - **Backend**：新增 `POST /v1/chats/import`（支持导入星语 `v3` 导出的结构化 JSON 会话文件，严格校验 schema、清洗字段并原子落盘 SQLite，返回新会话 ID）。
-  - **Desktop & Mobile/iPad UI**：支持导入 `.json` 会话备份并自动切入预览；新增 `v3-import-export.test.mjs` 验证导出→导入无损往返（含话题分隔线、收藏标记、人设与耗时字段）及畸形 JSON 400 防护。
+- [x] **Sprint 7（`v3.11.0`）— 会话级导入/恢复（Import JSON）与一键整库迁移校验**
+  - **Backend**：增强 JSON 导出保留完整角色人设与遥测元数据；新增 `POST /v1/chats/import`（最高 20MB，严格 Schema 校验、自动剥离外部 `apiKey`、原子落盘 SQLite WAL + FTS5 实时索引）。
+  - **Desktop & Mobile/iPad UI**：桌面端仪表盘与 `/import` 指令、手机/iPad 设置页均支持一键导入 `.json` 会话备份并自动切入；新增 `v3-import-export.test.mjs` 验证无损往返与畸形 JSON 400 防护，全量 20 组 Vitest 套件 + Edge CDP 多端实测全通过。
 
 - [ ] **Sprint 8（`v3.12.0`）— 多模型回复横向对比视图（⚖️ 同题并排对照）**
   - **Desktop UI**：当同一条用户提问收到 >=2 位 AI 角色（如 GPT / Gemini / DeepSeek）回复时，在气泡操作栏提供「⚖️ 对比同轮回复」弹窗，将同一 `sourceMessageId` 下的多位 AI 回答以多列并排卡片展示（含耗时/字数/一键复制/一键收藏），方便高密度横向决策。

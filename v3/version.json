@@ -1,6 +1,6 @@
 {
-  "version": "3.10.0",
+  "version": "3.11.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.10 全端深度审计与效率仪表盘旗舰版：桌面端新增「? / Ctrl+/」全局快捷键与斜杠指令一览 + 实时会话/SQLite 存储统计仪表盘（含一键热备）；手机/iPad 端设置页同步新增 SQLite 实时状态与一键热备；Electron main.cjs 加固来源白名单麦克风权限校验与休眠唤醒 powerMonitor 自动重连；iOS EndpointTests 全面对齐 19330 端口；Windows v3 托盘 Program.cs 通过 .NET csc.exe 零告警编译复核。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.11 会话 JSON 无损导入导出闭环版：增强 JSON 导出保留 roleId/systemPrompt/provider/model/elapsedMs/charCount 全量元数据；新增 POST /v1/chats/import（20MB 上限、严格 Schema 校验、自动剥离外部恶意 apiKey、事务原子写入 SQLite WAL 并立即可搜/可收藏）；Desktop（统计面板与 /import 指令）与 Mobile/iPad（设置页）同步上线一键导入 `.json` 会话备份；新增 v3-import-export.test.mjs 无损往返与畸形载荷专项测试。全程与现行 v2（19310）完全隔离。"
 }

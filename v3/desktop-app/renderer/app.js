@@ -1360,7 +1360,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/export', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1385,6 +1385,8 @@
           await forkCurrentChat('', arg);
         } else if (lower === '/stats' || lower === '/help') {
           await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
+        } else if (lower === '/import') {
+          $('importChatInput')?.click();
         } else if (lower === '/export') {
           void exportCurrentChat(arg.toLowerCase() === 'json' ? 'json' : 'md');
         } else if (lower === '/stop') {
@@ -2191,6 +2193,28 @@
   $('helpStatsTabs')?.addEventListener('click', e => {
     const b = e.target.closest('[data-hs-tab]');
     if (b) setHelpStatsTab(b.dataset.hsTab);
+  });
+  $('btnImportChatJson')?.addEventListener('click', () => $('importChatInput')?.click());
+  $('importChatInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await api('/v1/chats/import', {
+        method: 'POST',
+        body: JSON.stringify(parsed),
+      });
+      const { chats } = await api('/v1/chats');
+      state.chats = chats || state.chats;
+      renderChatList();
+      $('helpStatsDialog')?.close();
+      if (res?.id) await selectChat(res.id);
+      showToast(`📂 已导入会话「${res?.name || '导入对话'}」（${res?.importedMessageCount ?? 0} 条消息）`, 3200);
+    } catch (err) {
+      showToast(`导入失败：${err.message || '请确认是星语 v3 导出的 JSON 文件'}`, 4000);
+    }
   });
   $('btnQuickHotBackup')?.addEventListener('click', async () => {
     try {

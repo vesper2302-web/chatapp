@@ -655,10 +655,26 @@ export function createLocalChatStore(options = {}) {
           exportedAt: new Date().toISOString(),
           version: 3,
           chat: { id: chat.id, name: chat.name, kind: chat.kind, pinned: Boolean(chat.pinned) },
-          roles: roles.map(r => ({ id: r.id, name: r.name, site: r.site, backendMode: r.backendMode })),
+          roles: roles.map(r => ({
+            id: r.id,
+            name: r.name,
+            site: r.site,
+            backendMode: r.backendMode,
+            ...(r.systemPrompt ? { systemPrompt: r.systemPrompt } : {}),
+          })),
           messages: messages.map(m => ({
-            id: m.id, seq: m.seq, type: m.type, roleName: m.roleName || (m.type === 'user' ? '我' : '系统'),
-            content: m.content, createdAt: m.createdAt, editedAt: m.editedAt,
+            id: m.id,
+            seq: m.seq,
+            type: m.type,
+            ...(m.roleId ? { roleId: m.roleId } : {}),
+            roleName: m.roleName || (m.type === 'user' ? '我' : '系统'),
+            content: m.content,
+            createdAt: m.createdAt,
+            ...(m.editedAt ? { editedAt: m.editedAt } : {}),
+            ...(m.provider ? { provider: m.provider } : {}),
+            ...(m.model ? { model: m.model } : {}),
+            ...(typeof m.elapsedMs === 'number' ? { elapsedMs: m.elapsedMs } : {}),
+            ...(typeof m.charCount === 'number' ? { charCount: m.charCount } : {}),
             ...(m.starred && { starred: true, starredAt: m.starredAt || 0 }),
             attachments: (m.attachments || []).map(a => ({ id: a.id, type: a.type, fileName: a.fileName, size: a.size, readBy: a.readBy || [] })),
           })),
@@ -689,6 +705,140 @@ export function createLocalChatStore(options = {}) {
       mimeType: 'text/markdown; charset=utf-8',
       fileName: `${chat.name || chat.id}.md`,
       body: lines.join('\n'),
+    }
+  }
+
+  function importChat(payload, { nameOverride = '' } = {}) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw Object.assign(new Error('导入内容必须为有效的 JSON 对象'), { status: 400, code: 'invalid_import_payload' })
+    }
+    const rawMessages = payload.messages
+    if (!Array.isArray(rawMessages)) {
+      throw Object.assign(new Error('缺少 messages 数组，请导入星语 v3 导出的会话 JSON 文件'), { status: 400, code: 'invalid_import_payload' })
+    }
+    if (rawMessages.length > 10_000) {
+      throw Object.assign(new Error('单次导入消息数超过上限（10,000 条）'), { status: 400, code: 'invalid_import_payload' })
+    }
+    const now = Date.now()
+    const newChatId = `chat-${randomUUID().slice(0, 10)}`
+    const rawName = String(nameOverride || payload.chat?.name || payload.name || '导入对话').trim()
+    const cleanName = (rawName || '导入对话').slice(0, 80)
+    const kind = payload.chat?.kind === 'dm' ? 'dm' : 'group'
+    const detected = detectLocalClis()
+
+    const roleIdMap = new Map()
+    const roleByName = new Map()
+    const newRoles = []
+    if (Array.isArray(payload.roles) && payload.roles.length > 0 && payload.roles.length <= 24) {
+      payload.roles.forEach((tpl, idx) => {
+        if (!tpl || typeof tpl !== 'object') return
+        const site = ALLOWED_SITES.has(tpl.site) ? tpl.site : 'chatgpt'
+        const defaults = PROVIDER_DEFAULTS[site] || PROVIDER_DEFAULTS.chatgpt
+        const recCli = detected.providers[site]?.recommendedCli || defaults.cliCommand || ''
+        const newRid = `${newChatId}-r${idx + 1}-${randomUUID().slice(0, 4)}`
+        const roleName = String(tpl.name || defaults.label).trim().slice(0, 40) || defaults.label
+        const roleObj = {
+          id: newRid,
+          chatId: newChatId,
+          name: roleName,
+          site,
+          chatSite: site,
+          backendMode: ALLOWED_MODES.has(tpl.backendMode) ? tpl.backendMode : (detected.providers[site]?.available ? 'cli' : 'api'),
+          cliCommand: recCli,
+          cliModel: defaults.cliModel || '',
+          cliArgs: '',
+          apiBaseUrl: defaults.apiBaseUrl,
+          apiKey: '', // Never import plaintext API keys from external JSON
+          apiModel: defaults.apiModel,
+          systemPrompt: typeof tpl.systemPrompt === 'string' ? tpl.systemPrompt.slice(0, 4000) : '',
+          promptMode: 'relay',
+          siteBinding: null,
+          status: 'ready',
+          createdAt: now,
+          updatedAt: now,
+        }
+        store.rolesById[newRid] = roleObj
+        newRoles.push(roleObj)
+        if (typeof tpl.id === 'string' && tpl.id) roleIdMap.set(tpl.id, newRid)
+        if (!roleByName.has(roleName)) roleByName.set(roleName, newRid)
+      })
+    }
+    if (!newRoles.length) {
+      const defaults = createDefaultRoles(newChatId, detected)
+      for (const r of defaults) {
+        store.rolesById[r.id] = r
+        newRoles.push(r)
+        if (!roleByName.has(r.name)) roleByName.set(r.name, r.id)
+      }
+    }
+
+    const allowedTypes = new Set(['user', 'assistant', 'topic', 'system'])
+    const sortedInput = [...rawMessages]
+      .filter(m => m && typeof m === 'object' && !Array.isArray(m))
+      .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))
+    if (sortedInput.length !== rawMessages.length) {
+      throw Object.assign(new Error('messages 数组中存在无效的消息条目'), { status: 400, code: 'invalid_import_payload' })
+    }
+
+    const newMessageIds = []
+    let nextSeq = 1
+    let starredCount = 0
+    for (const item of sortedInput) {
+      const type = allowedTypes.has(item.type) ? item.type : 'user'
+      const content = typeof item.content === 'string' ? item.content : String(item.content ?? '')
+      const msgId = `msg-${randomUUID().slice(0, 12)}`
+      const mappedRoleId = type === 'assistant'
+        ? (roleIdMap.get(item.roleId) || roleByName.get(String(item.roleName || '').trim()) || newRoles[0]?.id || null)
+        : null
+      const isStarred = Boolean(item.starred)
+      if (isStarred) starredCount += 1
+      const createdAt = Number.isFinite(Number(item.createdAt)) && Number(item.createdAt) > 0 ? Number(item.createdAt) : now
+      const msgObj = {
+        id: msgId,
+        chatId: newChatId,
+        seq: nextSeq++,
+        type,
+        content,
+        status: 'received',
+        createdAt,
+        ...(mappedRoleId ? { roleId: mappedRoleId } : {}),
+        ...(type === 'assistant' ? { roleName: String(item.roleName || 'AI').slice(0, 40) } : {}),
+        ...(Number.isFinite(Number(item.editedAt)) && Number(item.editedAt) > 0 ? { editedAt: Number(item.editedAt) } : {}),
+        ...(typeof item.provider === 'string' && item.provider ? { provider: item.provider.slice(0, 60) } : {}),
+        ...(typeof item.model === 'string' && item.model ? { model: item.model.slice(0, 80) } : {}),
+        ...(Number.isFinite(Number(item.elapsedMs)) && Number(item.elapsedMs) > 0 ? { elapsedMs: Number(item.elapsedMs) } : {}),
+        ...(Number.isFinite(Number(item.charCount)) && Number(item.charCount) >= 0 ? { charCount: Number(item.charCount) } : {}),
+        ...(isStarred ? { starred: true, starredAt: Number(item.starredAt) || createdAt } : {}),
+      }
+      store.messagesById[msgId] = msgObj
+      newMessageIds.push(msgId)
+    }
+
+    const chatObj = {
+      id: newChatId,
+      name: cleanName,
+      kind,
+      pinned: Boolean(payload.chat?.pinned),
+      autoTitled: true,
+      roleIds: newRoles.map(r => r.id),
+      messageIds: newMessageIds,
+      nextMessageSeq: nextSeq,
+      createdAt: now,
+      updatedAt: now,
+    }
+    store.chatsById[newChatId] = chatObj
+    store.chatOrder.push(newChatId)
+    store.currentChatId = newChatId
+    persist()
+    notify(newChatId)
+    return {
+      ok: true,
+      id: newChatId,
+      name: cleanName,
+      importedMessageCount: newMessageIds.length,
+      importedRoleCount: newRoles.length,
+      starredCount,
+      chat: chatObj,
     }
   }
 
@@ -1657,6 +1807,7 @@ export function createLocalChatStore(options = {}) {
     deleteMessage,
     restoreMessage,
     exportChat,
+    importChat,
     retryRole,
     executeRoleReply,
     searchMessages: (q, opts) => sqlite.searchMessages(q, opts),

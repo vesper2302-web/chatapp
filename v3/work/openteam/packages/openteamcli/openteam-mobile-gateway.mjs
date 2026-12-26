@@ -1002,6 +1002,24 @@ export async function createMobileGateway(options = {}) {
         updateView(created, localStore.getStore())
         return json(response, 201, { id: created.id, name: created.name, kind: created.kind })
       }
+      if (id === 'import' && !action && !itemId && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const raw = await rawBody(request, 20 * 1024 * 1024)
+        let parsed
+        try { parsed = JSON.parse(raw.toString('utf8')) } catch { throw apiError(400, 'invalid_json') }
+        const payload = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed
+        const nameOverride = typeof parsed?.name === 'string' ? parsed.name : ''
+        const result = localStore.importChat(payload, { nameOverride })
+        updateView(result.chat, localStore.getStore())
+        return json(response, 201, {
+          ok: true,
+          id: result.id,
+          name: result.name,
+          importedMessageCount: result.importedMessageCount,
+          importedRoleCount: result.importedRoleCount,
+          starredCount: result.starredCount,
+        })
+      }
       if (!chat) throw apiError(404, 'chat_not_found')
       const view = views.get(id) ?? updateView(chat, store)
       if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })

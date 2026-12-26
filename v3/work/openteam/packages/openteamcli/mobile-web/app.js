@@ -5123,6 +5123,29 @@
       }
     });
 
+    $('btnMobileImportChat')?.addEventListener('click', () => $('mobileImportInput')?.click());
+    $('mobileImportInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const res = await apiFetch('/v1/chats/import', {
+          method: 'POST',
+          body: JSON.stringify(parsed),
+        });
+        await loadChats();
+        closeSheet(el.settingsSheet);
+        if (res?.id) {
+          await selectChat(res.id);
+          el.navRoot?.classList.add('in-chat');
+        }
+        showToast(`📂 已导入「${res?.name || '导入对话'}」（${res?.importedMessageCount ?? 0} 条消息）`);
+      } catch (err) {
+        showToast(`导入失败：${err.message || '请确认 JSON 格式正确'}`);
+      }
+    });
     $('btnMobileBackupNow')?.addEventListener('click', async () => {
       try {
         const res = await apiFetch('/v1/storage/backup', { method: 'POST', body: '{}' });
