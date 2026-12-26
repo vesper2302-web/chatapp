@@ -3630,3 +3630,8 @@ html.ipad-layout .sheet-handle {
 .mobile-search-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); }
 .mobile-search-snippet { font-size: 12.5px; line-height: 1.4; }
 .msg-wrap.search-flash .bubble { box-shadow: 0 0 0 3px var(--accent); }
+.msg-metric-tag {
+  font-size: 10.5px; color: var(--text-muted); padding: 0 5px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-soft);
+  font-variant-numeric: tabular-nums;
+}

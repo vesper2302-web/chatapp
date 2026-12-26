@@ -1439,6 +1439,27 @@ body.platform-darwin .desktop-shell {
 .chat-op-btn:hover { background: var(--accent-soft); color: var(--accent-strong); }
 .chat-op-btn.danger:hover { background: rgba(239, 68, 68, 0.14); color: var(--danger); }
 .msg-edited-tag { font-size: 10.5px; color: var(--text-muted); font-style: italic; }
+.msg-metric-tag {
+  font-size: 10.5px; color: var(--text-muted); padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-soft);
+  font-variant-numeric: tabular-nums;
+}
+.prompt-tpl-wrap { position: relative; display: inline-flex; }
+.prompt-tpl-menu {
+  position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 40;
+  min-width: 196px; padding: 6px; border-radius: 12px;
+  border: 1px solid var(--border-strong); background: var(--surface-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.prompt-tpl-menu.hidden { display: none; }
+.prompt-tpl-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.prompt-tpl-item:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.prompt-tpl-icon { font-size: 14px; flex: none; }
 :root[data-palette="celadon"] .desktop-bg {
   background: radial-gradient(ellipse 70% 50% at 22% 10%, rgba(44, 122, 115, 0.11), transparent 70%),
               radial-gradient(ellipse 60% 45% at 82% 85%, rgba(61, 145, 137, 0.08), transparent 72%),

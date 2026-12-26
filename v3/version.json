@@ -1,6 +1,6 @@
 {
-  "version": "3.4.0",
+  "version": "3.5.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.4 全端协同旗舰版：手机/iPad 端全面补齐与桌面端一致的 v3 能力（>2MB 大文件分块上传至 500MB、随手记模式、点击序号接力、一键停止生成、AI 附件已读回执、IndexedDB 离线缓存与全局搜索高亮）；新增双端实时 WebSocket + 离线 rev 增量同步端到端测试（15 组全量测试套件 100% 通过）与 iPhone 真机无头 Edge 深度交互实测；Windows 原生 v3 托盘程序内置「一键 SQLite 热备」与「管理员重启(UAC)」并附带零依赖 Build-Xingyu-v3-Tray.cmd 编译脚本。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.5 极速增量同步与效率升级版：新增 AI 回复耗时/字数实时遥测胶囊（Desktop/Mobile/iPad 双端显示）；新增基于 SQLite 全局 rev 的零闪烁断线重连与切回增量同步（GET /v1/sync?sinceRev=N）；桌面端新增「⚡ 模板」快捷提问面板与 Shift+点击 / `/export json` 双格式导出。全程与现行 v2（19310）完全隔离。"
 }

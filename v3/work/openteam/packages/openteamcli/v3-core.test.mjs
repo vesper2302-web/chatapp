@@ -242,12 +242,18 @@ describe('Xingyu v3 core upgrades (Qushui-inspired architecture)', () => {
     const msgsAfter = await apiReq(gw.port, gw.token, `/v1/chats/${chatId}/messages?afterSeq=0&limit=50`)
     const u2Msg = msgsAfter.json.messages.find(m => m.id === msg2.json.messageId)
     expect(u2Msg?.attachments?.[0]?.readBy).toContain(gptRole.name)
+    const reply2 = msgsAfter.json.messages.find(m => m.type === 'assistant' && m.sourceMessageId === msg2.json.messageId)
+    expect(reply2?.elapsedMs).toBeGreaterThan(0)
+    expect(reply2?.charCount).toBeGreaterThan(0)
 
     // 8. Incremental delta sync + hot backup + storage stats
     const delta = await apiReq(gw.port, gw.token, '/v1/sync?sinceRev=0')
     expect(delta.status).toBe(200)
     expect(delta.json.rev).toBeGreaterThan(0)
     expect(delta.json.messages.length).toBeGreaterThan(0)
+    const deltaUpToDate = await apiReq(gw.port, gw.token, `/v1/sync?sinceRev=${delta.json.rev}`)
+    expect(deltaUpToDate.status).toBe(200)
+    expect(deltaUpToDate.json.messages.length).toBe(0)
 
     const backup = await apiReq(gw.port, gw.token, '/v1/storage/backup', { method: 'POST', body: '{}' })
     expect(backup.status).toBe(200)

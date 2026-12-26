@@ -1023,6 +1023,7 @@ export function createLocalChatStore(options = {}) {
       replyToMessage,
     })
 
+    const startedAtMs = Date.now()
     const replyMessage = {
       id: replyId,
       chatId,
@@ -1030,7 +1031,7 @@ export function createLocalChatStore(options = {}) {
       type: 'assistant',
       content: '',
       status: 'pending',
-      createdAt: Date.now(),
+      createdAt: startedAtMs,
       roleId: role.id,
       roleName: role.name,
       sourceMessageId: userMessage.id,
@@ -1160,6 +1161,8 @@ export function createLocalChatStore(options = {}) {
       replyMessage.status = 'received'
       replyMessage.provider = result.provider
       replyMessage.model = result.model
+      replyMessage.elapsedMs = Math.max(1, Date.now() - startedAtMs)
+      replyMessage.charCount = String(replyMessage.content || '').length
       // v3: Record AI attachment read receipts (inspired by Qushui)
       if (seenAttIds.size > 0) {
         const readIds = [...seenAttIds]

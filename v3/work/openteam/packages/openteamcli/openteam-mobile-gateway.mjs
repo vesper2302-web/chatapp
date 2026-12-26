@@ -285,6 +285,8 @@ function publicMessage(message) {
     ...(message.backendMode && { backendMode: message.backendMode }),
     ...(message.provider && { provider: message.provider }),
     ...(message.model && { model: message.model }),
+    ...(typeof message.elapsedMs === 'number' && { elapsedMs: message.elapsedMs }),
+    ...(typeof message.charCount === 'number' && { charCount: message.charCount }),
     attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, size, error, readBy }) =>
       ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, ...(size !== undefined && { size }), ...(Array.isArray(readBy) && readBy.length ? { readBy } : {}), error })),
   }

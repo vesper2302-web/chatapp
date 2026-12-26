@@ -29,6 +29,7 @@
     preparingImages: false,
     timelineRevision: 0,
     lastSeq: 0,
+    lastRev: 0,
     eventCursor: 0,
     hasMoreOlder: false,
     oldestSeq: 0,
@@ -1568,9 +1569,17 @@
         ? ''
         : `<div class="avatar ${kind}">${renderAvatarInner(role || authorName, authorName)}</div>`;
 
+      const metricParts = [];
+      if (!isUser && typeof m.elapsedMs === 'number' && m.elapsedMs > 0) {
+        metricParts.push(m.elapsedMs >= 1000 ? `${(m.elapsedMs / 1000).toFixed(1)}s` : `${m.elapsedMs}ms`);
+      }
+      const mChars = typeof m.charCount === 'number' ? m.charCount : (!isUser && m.content ? String(m.content).length : 0);
+      if (!isUser && mChars > 0 && metricParts.length) metricParts.push(`${mChars} 字`);
+      const metricHtml = metricParts.length ? `<span class="msg-metric-tag">${escapeHtml(metricParts.join(' · '))}</span>` : '';
+
       const metaHtml = isUser
         ? ''
-        : `<div class="msg-meta"><span class="msg-author ${kind}">${escapeHtml(authorName)}</span><time>${escapeHtml(formatTime(ts))}</time></div>`;
+        : `<div class="msg-meta"><span class="msg-author ${kind}">${escapeHtml(authorName)}</span><time>${escapeHtml(formatTime(ts))}</time>${metricHtml}</div>`;
 
       const allAttachments = Array.isArray(m.attachments) ? m.attachments : [];
       const stickerAttachments = !isUser ? allAttachments.filter(isLocalStickerAttachment) : [];
@@ -2144,6 +2153,10 @@
       guard += 1;
       const res = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}/messages?afterSeq=${cursorSeq}&limit=${limit}`);
       if (!Array.isArray(res?.messages)) throw Error('invalid_history');
+      if (typeof res.rev === 'number' && res.rev > state.lastRev) {
+        state.lastRev = res.rev;
+        if (window.xingyuIdbCache) void window.xingyuIdbCache.saveRev(res.rev);
+      }
       const list = res.messages;
       history.push(...list);
       if (!res.hasMore || !list.length || typeof res.nextAfterSeq !== 'number' || res.nextAfterSeq <= cursorSeq) {
@@ -2800,6 +2813,46 @@
     const chatId = state.chatId;
     if (!chatId || state.switching) return;
     try {
+      // v3.5 fast path: check incremental rev delta first when history is already hydrated
+      const hasPendingDeliveries = [...state.deliveriesByMsgId.values()].some((list) =>
+        list.some((d) => d.state === 'queued' || d.state === 'submitted' || d.state === 'delivery_unknown')
+      );
+      if (state.historyReady && state.lastRev > 0 && !hasPendingDeliveries) {
+        try {
+          const delta = await apiFetch(`/v1/sync?sinceRev=${state.lastRev}`);
+          if (chatId !== state.chatId) return;
+          if (typeof delta?.rev === 'number') {
+            if (delta.rev === state.lastRev) {
+              if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsAuthed) {
+                state.ws.send(JSON.stringify({ type: 'subscribe', chatId: state.chatId, afterEventId: state.eventCursor }));
+              }
+              return true;
+            }
+            if (Array.isArray(delta.messages)) {
+              let changed = false;
+              for (const row of delta.messages) {
+                if (row.chatId !== chatId) continue;
+                if (row.gone) {
+                  if (state.messagesById.has(row.id)) { removeMessage(row.id); changed = true; }
+                } else {
+                  upsertMessage(row);
+                  changed = true;
+                }
+              }
+              state.lastRev = delta.rev;
+              if (window.xingyuIdbCache) void window.xingyuIdbCache.saveRev(delta.rev);
+              if (changed) renderMessages(false);
+              if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsAuthed) {
+                state.ws.send(JSON.stringify({ type: 'subscribe', chatId: state.chatId, afterEventId: state.eventCursor }));
+              }
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to full resync
+        }
+      }
+
       const detail = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}`);
       if (chatId !== state.chatId) return;
       state.roles = Array.isArray(detail.roles) ? detail.roles : state.roles;

@@ -33,6 +33,7 @@
     detected: null,
     ws: null,
     eventCursor: 0,
+    lastRev: 0,
     status: {},
     build: null,
     buildId: '',
@@ -626,6 +627,13 @@
         const kind = isUser ? 'user' : siteKind(role?.site || m.roleName);
         const time = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
         const providerBadge = !isUser && m.provider ? `<span class="msg-provider-tag">${escapeHtml(m.provider)}</span>` : '';
+        const metricParts = [];
+        if (!isUser && typeof m.elapsedMs === 'number' && m.elapsedMs > 0) {
+          metricParts.push(m.elapsedMs >= 1000 ? `${(m.elapsedMs / 1000).toFixed(1)}s` : `${m.elapsedMs}ms`);
+        }
+        const chars = typeof m.charCount === 'number' ? m.charCount : (!isUser && m.content ? String(m.content).length : 0);
+        if (!isUser && chars > 0 && metricParts.length) metricParts.push(`${chars} 字`);
+        const metricBadge = metricParts.length ? `<span class="msg-metric-tag" title="生成耗时与字数">${escapeHtml(metricParts.join(' · '))}</span>` : '';
         const imgAtts = (m.attachments || []).filter(a => a.type === 'image');
         const fileAtts = (m.attachments || []).filter(a => a.type !== 'image');
         const renderReceipt = (a) => (Array.isArray(a.readBy) && a.readBy.length
@@ -655,6 +663,7 @@
                 <span>${escapeHtml(isUser ? '我' : (m.roleName || '伙伴'))}</span>
                 ${providerBadge}
                 <span>${time}</span>
+                ${metricBadge}
                 ${m.editedAt ? '<span class="msg-edited-tag">已编辑</span>' : ''}
               </div>
               <div class="bubble">${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
@@ -1081,6 +1090,7 @@
           updateStatusUI();
         }
         ws.send(JSON.stringify({ type: 'subscribe', chatId: state.chatId, afterEventId: state.eventCursor }));
+        if (state.lastRev > 0) void syncDeltaSinceLastRev();
         return;
       }
       if (ev.type === 'app.update') {
@@ -1152,6 +1162,7 @@
     renderRoleCards();
     const history = await api(`/v1/chats/${encodeURIComponent(chatId)}/messages?afterSeq=0&limit=200`);
     state.messages = history.messages || [];
+    if (typeof history.rev === 'number' && history.rev > 0) state.lastRev = history.rev;
     if (window.xingyuIdbCache) {
       void window.xingyuIdbCache.saveChatMessages(chatId, state.messages, state.roles);
       if (history.rev) void window.xingyuIdbCache.saveRev(history.rev);
@@ -1357,7 +1368,7 @@
             $('globalSearchInput').dispatchEvent(new Event('input'));
           }
         } else if (lower === '/export') {
-          $('btnExportChat')?.click();
+          void exportCurrentChat(arg.toLowerCase() === 'json' ? 'json' : 'md');
         } else if (lower === '/stop') {
           $('btnStopGen')?.click();
         } else if (lower === '/clear') {
@@ -1918,10 +1929,11 @@
       showToast(`插入失败：${err.message}`);
     }
   });
-  $('btnExportChat')?.addEventListener('click', async () => {
+  async function exportCurrentChat(format = 'md') {
     if (!state.chatId) return;
+    const fmt = format === 'json' ? 'json' : 'md';
     try {
-      const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/export?format=md`, {
+      const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/export?format=${fmt}`, {
         headers: { Authorization: `Bearer ${state.token}` },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1929,16 +1941,128 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${(state.chat?.name || '星语对话').replace(/[\\/:*?"<>|]+/g, '_')}.md`;
+      a.download = `${(state.chat?.name || '星语对话').replace(/[\\/:*?"<>|]+/g, '_')}.${fmt}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      showToast('📥 已导出当前对话为 Markdown');
+      showToast(fmt === 'json' ? '📥 已导出当前对话为 JSON' : '📥 已导出当前对话为 Markdown');
     } catch (err) {
       showToast(`导出失败：${err.message}`);
     }
+  }
+
+  $('btnExportChat')?.addEventListener('click', (e) => {
+    void exportCurrentChat(e.shiftKey ? 'json' : 'md');
   });
+
+  // v3.5 Incremental rev delta sync on reconnect / tab visibility restore
+  let deltaSyncInFlight = false;
+  async function syncDeltaSinceLastRev() {
+    if (!state.token || !state.chatId || deltaSyncInFlight) return;
+    deltaSyncInFlight = true;
+    try {
+      const delta = await api(`/v1/sync?sinceRev=${Number(state.lastRev) || 0}`);
+      if (typeof delta?.rev === 'number' && delta.rev > state.lastRev) {
+        state.lastRev = delta.rev;
+        if (window.xingyuIdbCache) void window.xingyuIdbCache.saveRev(delta.rev);
+      }
+      if (Array.isArray(delta?.chats) && delta.chats.length) {
+        let chatsDirty = false;
+        for (const ch of delta.chats) {
+          const existing = state.chats.find(c => c.id === ch.id);
+          if (existing) {
+            if (existing.name !== ch.name || Boolean(existing.pinned) !== Boolean(ch.pinned)) {
+              existing.name = ch.name;
+              existing.pinned = Boolean(ch.pinned);
+              chatsDirty = true;
+            }
+          }
+        }
+        if (chatsDirty) renderChatList();
+      }
+      if (Array.isArray(delta?.messages) && delta.messages.length) {
+        let msgChanged = false;
+        for (const row of delta.messages) {
+          if (row.chatId !== state.chatId) continue;
+          if (row.gone) {
+            const before = state.messages.length;
+            state.messages = state.messages.filter(m => m.id !== row.id);
+            if (state.messages.length !== before) msgChanged = true;
+          } else {
+            const idx = state.messages.findIndex(m => m.id === row.id);
+            if (idx >= 0) {
+              if (JSON.stringify(state.messages[idx]) !== JSON.stringify(row)) {
+                state.messages[idx] = { ...state.messages[idx], ...row };
+                msgChanged = true;
+              }
+            } else {
+              state.messages.push(row);
+              msgChanged = true;
+            }
+          }
+        }
+        if (msgChanged) {
+          state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+          renderMessages(false);
+          if (window.xingyuIdbCache) void window.xingyuIdbCache.saveChatMessages(state.chatId, state.messages, state.roles);
+        }
+      }
+    } catch {
+      // Quietly ignore transient offline resume errors
+    } finally {
+      deltaSyncInFlight = false;
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.lastRev > 0) void syncDeltaSinceLastRev();
+  });
+  window.addEventListener('online', () => {
+    if (state.lastRev > 0) void syncDeltaSinceLastRev();
+  });
+
+  // v3.5 Prompt Templates Quick-Picker
+  const PROMPT_TEMPLATES = [
+    { icon: '🔍', title: '深度对比分析', text: '请从优缺点、适用场景和落地成本三个维度对比分析以下方案：\n' },
+    { icon: '🛠️', title: '代码审查清单', text: '请审查以下代码，指出潜在 Bug、边界条件、性能瓶颈与改进建议：\n' },
+    { icon: '📝', title: '文档精炼总结', text: '请将以下内容提炼为核心结论、关键行动项和潜在风险：\n' },
+    { icon: '🌐', title: '中英专业润色', text: '请将以下内容润色为更自然、专业、简洁的表达，并简述关键改动：\n' },
+    { icon: '🧠', title: '多模型圆桌辩论', text: '请各位先独立给出不同视角的判断，再互相指出对方方案最容易忽略的风险：\n' },
+  ];
+  const tplMenu = $('promptTemplatesMenu');
+  if (tplMenu) {
+    tplMenu.innerHTML = PROMPT_TEMPLATES.map((t, idx) => `
+      <button type="button" class="prompt-tpl-item" data-tpl-idx="${idx}">
+        <span class="prompt-tpl-icon">${t.icon}</span>
+        <span class="prompt-tpl-title">${escapeHtml(t.title)}</span>
+      </button>
+    `).join('');
+    $('btnPromptTemplates')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      tplMenu.classList.toggle('hidden');
+    });
+    tplMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tpl-idx]');
+      if (!btn) return;
+      const tpl = PROMPT_TEMPLATES[Number(btn.dataset.tplIdx)];
+      if (!tpl) return;
+      const input = $('msgInput');
+      if (input) {
+        input.value = input.value ? `${tpl.text}${input.value}` : tpl.text;
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+        input.focus();
+        updateSendEnabled();
+      }
+      tplMenu.classList.add('hidden');
+      showToast(`⚡ 已填入「${tpl.title}」模板`, 1800);
+    });
+    document.addEventListener('click', (e) => {
+      if (!tplMenu.classList.contains('hidden') && !e.target.closest('.prompt-tpl-wrap')) {
+        tplMenu.classList.add('hidden');
+      }
+    });
+  }
 
   let editingMsgId = null;
   async function submitEditedMessage(rerun = false) {
