@@ -796,6 +796,46 @@ export async function createMobileGateway(options = {}) {
         const limit = Number(url.searchParams.get('limit') ?? 100)
         return json(response, 200, { ok: true, bookmarks: localStore.listBookmarks({ chatId, limit }) })
       }
+      if (method === 'GET' && url.pathname === '/v1/templates') {
+        return json(response, 200, { ok: true, templates: localStore.listPromptTemplates() })
+      }
+      if (method === 'POST' && url.pathname === '/v1/templates') {
+        const body = await jsonBody(request)
+        const title = String(body?.title || '').trim()
+        const text = String(body?.text || '').trim()
+        if (!title || !text) throw apiError(400, 'invalid_template', '模板标题与内容不能为空')
+        const template = localStore.upsertPromptTemplate({
+          icon: body?.icon || '⚡',
+          title,
+          text,
+          pinned: Boolean(body?.pinned),
+          ord: body?.ord !== undefined ? Number(body.ord) : undefined,
+        })
+        return json(response, 201, { ok: true, template, templates: localStore.listPromptTemplates() })
+      }
+      const tplMatch = url.pathname.match(/^\/v1\/templates\/([^/]+)$/)
+      if (tplMatch) {
+        const tplId = decodeURIComponent(tplMatch[1])
+        if (method === 'PATCH') {
+          const body = await jsonBody(request)
+          const updated = localStore.upsertPromptTemplate({
+            id: tplId,
+            requireExisting: true,
+            icon: body?.icon,
+            title: body?.title,
+            text: body?.text,
+            pinned: body?.pinned,
+            ord: body?.ord,
+          })
+          if (!updated) throw apiError(404, 'template_not_found', '模板不存在')
+          return json(response, 200, { ok: true, template: updated, templates: localStore.listPromptTemplates() })
+        }
+        if (method === 'DELETE') {
+          const res = localStore.deletePromptTemplate(tplId)
+          if (!res.deleted) throw apiError(404, 'template_not_found', '模板不存在')
+          return json(response, 200, { ok: true, deleted: true, templates: localStore.listPromptTemplates() })
+        }
+      }
       if (method === 'GET' && url.pathname === '/v1/storage/stats') {
         return json(response, 200, { ok: true, ...localStore.getStorageStats() })
       }

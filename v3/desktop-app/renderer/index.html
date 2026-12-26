@@ -573,6 +573,27 @@
     </div>
   </dialog>
 
+  <!-- Custom Prompt Templates Manager Dialog (v3.14 SQLite Synced) -->
+  <dialog id="templatesDialog" class="modal-dialog search-dialog">
+    <div class="modal-head">
+      <h3>⚡ 自定义提示词模板库（跨端同步）</h3>
+      <button id="btnCloseTemplates" class="mini-close" type="button">×</button>
+    </div>
+    <form id="templateEditForm" class="tpl-editor-form">
+      <div class="tpl-editor-row">
+        <input id="tplIconInput" type="text" value="⚡" maxlength="6" class="tpl-icon-input" aria-label="图标" title="模板图标" />
+        <input id="tplTitleInput" type="text" placeholder="模板名称，例如：架构安全评审" maxlength="60" required />
+        <label class="tpl-pin-check"><input id="tplPinInput" type="checkbox" /> 置顶</label>
+      </div>
+      <textarea id="tplTextInput" rows="3" placeholder="输入提示词正文内容（插入输入框时自动填入）…" required></textarea>
+      <div class="tpl-editor-actions">
+        <button id="btnCancelTplEdit" type="button" class="pill-btn subtle small hidden">取消编辑</button>
+        <button id="btnSaveTpl" type="submit" class="primary-btn small">＋ 保存模板</button>
+      </div>
+    </form>
+    <div id="templatesManagerList" class="search-results-list tpl-manager-list"></div>
+  </dialog>
+
   <!-- Add Role to Current Chat Dialog -->
   <dialog id="addRoleDialog" class="modal-dialog">
     <div class="modal-head">

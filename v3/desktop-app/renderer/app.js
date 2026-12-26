@@ -1380,7 +1380,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1405,6 +1405,8 @@
           await forkCurrentChat('', arg);
         } else if (lower === '/compare') {
           openLatestCompareModal();
+        } else if (lower === '/templates') {
+          await openTemplatesDialog();
         } else if (lower === '/stats' || lower === '/help') {
           await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
         } else if (lower === '/import') {
@@ -2516,41 +2518,121 @@
     }
   });
 
-  // v3.5 Prompt Templates Quick-Picker
-  const PROMPT_TEMPLATES = [
-    { icon: '🔍', title: '深度对比分析', text: '请从优缺点、适用场景和落地成本三个维度对比分析以下方案：\n' },
-    { icon: '🛠️', title: '代码审查清单', text: '请审查以下代码，指出潜在 Bug、边界条件、性能瓶颈与改进建议：\n' },
-    { icon: '📝', title: '文档精炼总结', text: '请将以下内容提炼为核心结论、关键行动项和潜在风险：\n' },
-    { icon: '🌐', title: '中英专业润色', text: '请将以下内容润色为更自然、专业、简洁的表达，并简述关键改动：\n' },
-    { icon: '🧠', title: '多模型圆桌辩论', text: '请各位先独立给出不同视角的判断，再互相指出对方方案最容易忽略的风险：\n' },
+  // v3.14 SQLite-Persisted Prompt Templates Quick-Picker & Manager
+  const DEFAULT_PROMPT_TEMPLATES = [
+    { id: 'tpl-default-compare', icon: '🔍', title: '深度对比分析', text: '请从优缺点、适用场景和落地成本三个维度对比分析以下方案：\n', pinned: true },
+    { id: 'tpl-default-review', icon: '🛠️', title: '代码审查清单', text: '请审查以下代码，指出潜在 Bug、边界条件、性能瓶颈与改进建议：\n', pinned: false },
+    { id: 'tpl-default-summary', icon: '📝', title: '文档精炼总结', text: '请将以下内容提炼为核心结论、关键行动项和潜在风险：\n', pinned: false },
+    { id: 'tpl-default-polish', icon: '🌐', title: '中英专业润色', text: '请将以下内容润色为更自然、专业、简洁的表达，并简述关键改动：\n', pinned: false },
+    { id: 'tpl-default-debate', icon: '🧠', title: '多模型圆桌辩论', text: '请各位先独立给出不同视角的判断，再互相指出对方方案最容易忽略的风险：\n', pinned: false },
   ];
+  let promptTemplates = [...DEFAULT_PROMPT_TEMPLATES];
+  let editingTplId = null;
+
+  function insertPromptTemplate(tpl) {
+    if (!tpl) return;
+    const input = $('msgInput');
+    if (input) {
+      input.value = input.value ? `${tpl.text}${input.value}` : tpl.text;
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+      input.focus();
+      updateSendEnabled();
+    }
+    showToast(`⚡ 已填入「${tpl.title}」模板`, 1800);
+  }
+
+  function renderPromptTemplatesMenu() {
+    const tplMenu = $('promptTemplatesMenu');
+    if (!tplMenu) return;
+    const rows = promptTemplates.length
+      ? promptTemplates.map(t => `
+          <button type="button" class="prompt-tpl-item" data-tpl-id="${escapeHtml(t.id)}">
+            <span class="prompt-tpl-icon">${escapeHtml(t.icon || '⚡')}</span>
+            <span class="prompt-tpl-title">${t.pinned ? '📌 ' : ''}${escapeHtml(t.title)}</span>
+          </button>
+        `).join('')
+      : '<div class="prompt-tpl-empty">暂无模板，点击下方新建</div>';
+    tplMenu.innerHTML = `${rows}<div class="prompt-tpl-divider"></div><button type="button" class="prompt-tpl-item prompt-tpl-manage" id="btnOpenTemplatesMgr">⚙️ 管理 / 新建自定义模板…</button>`;
+  }
+
+  function renderTemplatesManagerList() {
+    const list = $('templatesManagerList');
+    if (!list) return;
+    if (!promptTemplates.length) {
+      list.innerHTML = '<div class="search-empty-hint">暂无提示词模板，请在上方表单新建一条常用提示词。</div>';
+      return;
+    }
+    list.innerHTML = promptTemplates.map(t => `
+      <div class="tpl-mgr-card" data-mgr-tpl="${escapeHtml(t.id)}">
+        <div class="tpl-mgr-head">
+          <div class="tpl-mgr-title">
+            <span>${escapeHtml(t.icon || '⚡')}</span>
+            <strong>${escapeHtml(t.title)}</strong>
+            ${t.pinned ? '<span class="search-badge star">📌 置顶</span>' : ''}
+          </div>
+          <div class="tpl-mgr-btns">
+            <button type="button" class="pill-btn subtle small" data-tpl-act="use">填入</button>
+            <button type="button" class="pill-btn subtle small" data-tpl-act="pin">${t.pinned ? '取消置顶' : '📌 置顶'}</button>
+            <button type="button" class="pill-btn subtle small" data-tpl-act="edit">编辑</button>
+            <button type="button" class="pill-btn subtle small" data-tpl-act="del">删除</button>
+          </div>
+        </div>
+        <div class="tpl-mgr-preview">${escapeHtml(t.text)}</div>
+      </div>
+    `).join('');
+  }
+
+  async function refreshPromptTemplates() {
+    try {
+      const res = await api('/v1/templates');
+      if (Array.isArray(res?.templates)) {
+        promptTemplates = res.templates;
+      }
+    } catch {}
+    renderPromptTemplatesMenu();
+    renderTemplatesManagerList();
+  }
+
+  function resetTplForm() {
+    editingTplId = null;
+    if ($('tplIconInput')) $('tplIconInput').value = '⚡';
+    if ($('tplTitleInput')) $('tplTitleInput').value = '';
+    if ($('tplTextInput')) $('tplTextInput').value = '';
+    if ($('tplPinInput')) $('tplPinInput').checked = false;
+    if ($('btnSaveTpl')) $('btnSaveTpl').textContent = '＋ 保存模板';
+    $('btnCancelTplEdit')?.classList.add('hidden');
+  }
+
+  async function openTemplatesDialog() {
+    const dlg = $('templatesDialog');
+    if (!dlg) return;
+    $('promptTemplatesMenu')?.classList.add('hidden');
+    resetTplForm();
+    await refreshPromptTemplates();
+    if (!dlg.open) dlg.showModal();
+    $('tplTitleInput')?.focus();
+  }
+
   const tplMenu = $('promptTemplatesMenu');
   if (tplMenu) {
-    tplMenu.innerHTML = PROMPT_TEMPLATES.map((t, idx) => `
-      <button type="button" class="prompt-tpl-item" data-tpl-idx="${idx}">
-        <span class="prompt-tpl-icon">${t.icon}</span>
-        <span class="prompt-tpl-title">${escapeHtml(t.title)}</span>
-      </button>
-    `).join('');
-    $('btnPromptTemplates')?.addEventListener('click', (e) => {
+    renderPromptTemplatesMenu();
+    $('btnPromptTemplates')?.addEventListener('click', async (e) => {
       e.stopPropagation();
+      const willOpen = tplMenu.classList.contains('hidden');
       tplMenu.classList.toggle('hidden');
+      if (willOpen) await refreshPromptTemplates();
     });
     tplMenu.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-tpl-idx]');
-      if (!btn) return;
-      const tpl = PROMPT_TEMPLATES[Number(btn.dataset.tplIdx)];
-      if (!tpl) return;
-      const input = $('msgInput');
-      if (input) {
-        input.value = input.value ? `${tpl.text}${input.value}` : tpl.text;
-        input.style.height = 'auto';
-        input.style.height = Math.min(input.scrollHeight, 160) + 'px';
-        input.focus();
-        updateSendEnabled();
+      if (e.target.closest('#btnOpenTemplatesMgr')) {
+        void openTemplatesDialog();
+        return;
       }
+      const btn = e.target.closest('[data-tpl-id]');
+      if (!btn) return;
+      const tpl = promptTemplates.find(t => t.id === btn.dataset.tplId);
+      insertPromptTemplate(tpl);
       tplMenu.classList.add('hidden');
-      showToast(`⚡ 已填入「${tpl.title}」模板`, 1800);
     });
     document.addEventListener('click', (e) => {
       if (!tplMenu.classList.contains('hidden') && !e.target.closest('.prompt-tpl-wrap')) {
@@ -2558,6 +2640,66 @@
       }
     });
   }
+  $('btnCloseTemplates')?.addEventListener('click', () => $('templatesDialog')?.close());
+  $('btnCancelTplEdit')?.addEventListener('click', () => resetTplForm());
+  $('templateEditForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const icon = ($('tplIconInput')?.value || '⚡').trim() || '⚡';
+    const title = ($('tplTitleInput')?.value || '').trim();
+    const text = ($('tplTextInput')?.value || '').trim();
+    const pinned = Boolean($('tplPinInput')?.checked);
+    if (!title || !text) { showToast('请填写模板名称与内容'); return; }
+    try {
+      const res = editingTplId
+        ? await api(`/v1/templates/${encodeURIComponent(editingTplId)}`, { method: 'PATCH', body: JSON.stringify({ icon, title, text, pinned }) })
+        : await api('/v1/templates', { method: 'POST', body: JSON.stringify({ icon, title, text, pinned }) });
+      if (Array.isArray(res?.templates)) promptTemplates = res.templates;
+      renderPromptTemplatesMenu();
+      renderTemplatesManagerList();
+      showToast(editingTplId ? `已更新模板「${title}」` : `已保存新模板「${title}」`);
+      resetTplForm();
+    } catch (err) {
+      showToast(`保存失败：${err.message}`);
+    }
+  });
+  $('templatesManagerList')?.addEventListener('click', async (e) => {
+    const actBtn = e.target.closest('[data-tpl-act]');
+    if (!actBtn) return;
+    const card = actBtn.closest('[data-mgr-tpl]');
+    const tid = card?.dataset?.mgrTpl;
+    const tpl = promptTemplates.find(t => t.id === tid);
+    if (!tpl) return;
+    const act = actBtn.dataset.tplAct;
+    if (act === 'use') {
+      insertPromptTemplate(tpl);
+      $('templatesDialog')?.close();
+    } else if (act === 'pin') {
+      try {
+        const res = await api(`/v1/templates/${encodeURIComponent(tpl.id)}`, { method: 'PATCH', body: JSON.stringify({ pinned: !tpl.pinned }) });
+        if (Array.isArray(res?.templates)) promptTemplates = res.templates;
+        renderPromptTemplatesMenu();
+        renderTemplatesManagerList();
+      } catch (err) { showToast(`操作失败：${err.message}`); }
+    } else if (act === 'edit') {
+      editingTplId = tpl.id;
+      if ($('tplIconInput')) $('tplIconInput').value = tpl.icon || '⚡';
+      if ($('tplTitleInput')) $('tplTitleInput').value = tpl.title || '';
+      if ($('tplTextInput')) $('tplTextInput').value = tpl.text || '';
+      if ($('tplPinInput')) $('tplPinInput').checked = Boolean(tpl.pinned);
+      if ($('btnSaveTpl')) $('btnSaveTpl').textContent = '💾 更新模板';
+      $('btnCancelTplEdit')?.classList.remove('hidden');
+      $('tplTitleInput')?.focus();
+    } else if (act === 'del') {
+      try {
+        const res = await api(`/v1/templates/${encodeURIComponent(tpl.id)}`, { method: 'DELETE' });
+        if (Array.isArray(res?.templates)) promptTemplates = res.templates;
+        if (editingTplId === tpl.id) resetTplForm();
+        renderPromptTemplatesMenu();
+        renderTemplatesManagerList();
+        showToast(`已删除模板「${tpl.title}」`);
+      } catch (err) { showToast(`删除失败：${err.message}`); }
+    }
+  });
 
   let editingMsgId = null;
   async function submitEditedMessage(rerun = false) {

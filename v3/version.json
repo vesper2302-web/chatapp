@@ -1,6 +1,6 @@
 {
-  "version": "3.13.0",
+  "version": "3.14.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.13 高级复合搜索过滤器与高亮上下文预览版：GET /v1/search 与 SQLite WAL/FTS5 引擎全面升级，支持按角色（roleName，含「我」）、仅收藏（starredOnly=1）、仅含附件（hasAttachment=1）、单群聊（chatId）任意组合筛选，支持无关键词纯条件浏览与 Markdown 净化上下文摘要；桌面端（Ctrl+K）与手机/iPad 端全局搜索弹窗同步上线快捷筛选胶囊、角色下拉器、匹配计数与 ★/📎 结果角标。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.14 自定义快捷提示词模板 SQLite 持久化与全端同步版：新增 SQLite prompt_templates 表（首次初始化自动内置 5 套精选模板且支持置顶排序）与 REST CRUD 接口（GET/POST/PATCH/DELETE /v1/templates）；桌面端「⚡ 模板」升级为动态同步列表并新增「⚙️ 管理 / 新建自定义模板」弹窗与 /templates 指令；手机/iPad 端顶栏与附件菜单同步上线「⚡ 快捷提示词模板」抽屉（跨端实时共用与增删置顶）。全程与现行 v2（19310）完全隔离。"
 }

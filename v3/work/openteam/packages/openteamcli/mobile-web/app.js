@@ -5347,6 +5347,102 @@
         }
       }, 220);
     });
+
+    // v3.14 SQLite-Synced Prompt Templates Dialog (Mobile & iPad)
+    const mTplDlg = $('mobileTemplatesDialog');
+    const mTplList = $('mobileTemplatesList');
+    let mobileTemplates = [];
+
+    function renderMobileTemplates() {
+      if (!mTplList) return;
+      if (!mobileTemplates.length) {
+        mTplList.innerHTML = '<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">暂无模板，可在上方添加自定义模板</div>';
+        return;
+      }
+      mTplList.innerHTML = mobileTemplates.map(t => `
+        <div class="mobile-tpl-card" data-mtpl-id="${escapeHtml(t.id)}">
+          <button type="button" class="mobile-tpl-use" data-mtpl-act="use">
+            <div class="mobile-tpl-title">${escapeHtml(t.icon || '⚡')} ${t.pinned ? '📌 ' : ''}${escapeHtml(t.title)}</div>
+            <div class="mobile-tpl-preview">${escapeHtml(t.text)}</div>
+          </button>
+          <div class="mobile-tpl-ops">
+            <button type="button" class="pill-btn subtle small" data-mtpl-act="pin" title="置顶/取消置顶">${t.pinned ? '取消置顶' : '📌'}</button>
+            <button type="button" class="pill-btn subtle small" data-mtpl-act="del" title="删除模板">🗑️</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function openMobileTemplates() {
+      if (!mTplDlg) return;
+      $('photoMenu')?.classList.add('hidden');
+      if (!mTplDlg.open) mTplDlg.showModal();
+      if (mTplList) mTplList.innerHTML = '<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">正在同步模板…</div>';
+      try {
+        const res = await apiFetch('/v1/templates');
+        mobileTemplates = Array.isArray(res?.templates) ? res.templates : [];
+        renderMobileTemplates();
+      } catch (err) {
+        if (mTplList) mTplList.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">加载失败：${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    $('btnMobileTemplatesTop')?.addEventListener('click', () => void openMobileTemplates());
+    $('btnMobileTemplatesMenu')?.addEventListener('click', () => void openMobileTemplates());
+    $('btnCloseMobileTemplates')?.addEventListener('click', () => mTplDlg?.close());
+    $('btnMobileTplAdd')?.addEventListener('click', async () => {
+      const title = ($('mobileTplTitle')?.value || '').trim();
+      const text = ($('mobileTplText')?.value || '').trim();
+      if (!title || !text) { showToast('请填写模板名称和内容'); return; }
+      try {
+        const res = await apiFetch('/v1/templates', {
+          method: 'POST',
+          body: JSON.stringify({ icon: '⚡', title, text, pinned: false }),
+        });
+        mobileTemplates = Array.isArray(res?.templates) ? res.templates : mobileTemplates;
+        if ($('mobileTplTitle')) $('mobileTplTitle').value = '';
+        if ($('mobileTplText')) $('mobileTplText').value = '';
+        renderMobileTemplates();
+        showToast(`已保存模板「${title}」`);
+      } catch (err) {
+        showToast(`保存失败：${err.message || '请稍后重试'}`);
+      }
+    });
+    mTplList?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-mtpl-act]');
+      if (!btn) return;
+      const card = btn.closest('[data-mtpl-id]');
+      const tid = card?.getAttribute('data-mtpl-id');
+      const tpl = mobileTemplates.find(t => t.id === tid);
+      if (!tpl) return;
+      const act = btn.getAttribute('data-mtpl-act');
+      if (act === 'use') {
+        const input = el.msgInput || $('msgInput');
+        if (input) {
+          input.value = input.value ? `${tpl.text}${input.value}` : tpl.text;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.focus();
+        }
+        mTplDlg?.close();
+        showToast(`⚡ 已填入「${tpl.title}」`);
+      } else if (act === 'pin') {
+        try {
+          const res = await apiFetch(`/v1/templates/${encodeURIComponent(tpl.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ pinned: !tpl.pinned }),
+          });
+          mobileTemplates = Array.isArray(res?.templates) ? res.templates : mobileTemplates;
+          renderMobileTemplates();
+        } catch (err) { showToast(`操作失败：${err.message}`); }
+      } else if (act === 'del') {
+        try {
+          const res = await apiFetch(`/v1/templates/${encodeURIComponent(tpl.id)}`, { method: 'DELETE' });
+          mobileTemplates = Array.isArray(res?.templates) ? res.templates : mobileTemplates;
+          renderMobileTemplates();
+          showToast(`已删除「${tpl.title}」`);
+        } catch (err) { showToast(`删除失败：${err.message}`); }
+      }
+    });
   }
 
   function init() {

@@ -93,6 +93,17 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       data_json TEXT NOT NULL,
       rev INTEGER NOT NULL DEFAULT 1
     );
+    CREATE TABLE IF NOT EXISTS prompt_templates (
+      id TEXT PRIMARY KEY,
+      icon TEXT NOT NULL DEFAULT '⚡',
+      title TEXT NOT NULL,
+      text TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      ord INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_prompt_templates_sort ON prompt_templates(pinned DESC, ord ASC, updated_at DESC);
   `)
 
   // Safe schema evolution for existing v3 databases
@@ -856,6 +867,102 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     }
   }
 
+  const DEFAULT_PROMPT_TEMPLATES = [
+    { id: 'tpl-default-compare', icon: '🔍', title: '深度对比分析', text: '请从优缺点、适用场景和落地成本三个维度对比分析以下方案：\n', pinned: 1, ord: 10 },
+    { id: 'tpl-default-review', icon: '🛠️', title: '代码审查清单', text: '请审查以下代码，指出潜在 Bug、边界条件、性能瓶颈与改进建议：\n', pinned: 0, ord: 20 },
+    { id: 'tpl-default-summary', icon: '📝', title: '文档精炼总结', text: '请将以下内容提炼为核心结论、关键行动项和潜在风险：\n', pinned: 0, ord: 30 },
+    { id: 'tpl-default-polish', icon: '🌐', title: '中英专业润色', text: '请将以下内容润色为更自然、专业、简洁的表达，并简述关键改动：\n', pinned: 0, ord: 40 },
+    { id: 'tpl-default-debate', icon: '🧠', title: '多模型圆桌辩论', text: '请各位先独立给出不同视角的判断，再互相指出对方方案最容易忽略的风险：\n', pinned: 0, ord: 50 },
+  ]
+
+  function ensureDefaultPromptTemplates() {
+    if (getMeta('templates_seeded', '') === '1') return
+    const existing = db.prepare('SELECT COUNT(*) AS c FROM prompt_templates').get()?.c || 0
+    if (existing === 0) {
+      const now = Date.now()
+      const ins = db.prepare(`
+        INSERT OR IGNORE INTO prompt_templates(id, icon, title, text, pinned, ord, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      for (const t of DEFAULT_PROMPT_TEMPLATES) {
+        ins.run(t.id, t.icon, t.title, t.text, t.pinned, t.ord, now, now)
+      }
+    }
+    setMeta('templates_seeded', '1')
+  }
+
+  ensureDefaultPromptTemplates()
+
+  function listPromptTemplates() {
+    return db.prepare(`
+      SELECT id, icon, title, text, pinned, ord, created_at, updated_at
+      FROM prompt_templates
+      ORDER BY pinned DESC, ord ASC, updated_at DESC
+    `).all().map(r => ({
+      id: r.id,
+      icon: r.icon || '⚡',
+      title: r.title,
+      text: r.text,
+      pinned: Boolean(r.pinned),
+      ord: Number(r.ord || 0),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    }))
+  }
+
+  function upsertPromptTemplate({ id = '', icon = '⚡', title = '', text = '', pinned = undefined, ord = undefined } = {}) {
+    const cleanId = String(id || '').trim()
+    const existing = cleanId
+      ? db.prepare('SELECT id, icon, title, text, pinned, ord, created_at, updated_at FROM prompt_templates WHERE id = ?').get(cleanId)
+      : null
+    if (cleanId && !existing && arguments[0]?.requireExisting) {
+      return null
+    }
+    const finalTitle = String(title !== undefined && title !== '' ? title : (existing?.title || '')).trim().slice(0, 60)
+    const finalText = String(text !== undefined && text !== '' ? text : (existing?.text || '')).trim().slice(0, 8000)
+    if (!finalTitle || !finalText) {
+      throw Object.assign(new Error('模板标题与内容不能为空'), { status: 400, code: 'invalid_template' })
+    }
+    const finalIcon = String((icon !== undefined && String(icon).trim()) ? icon : (existing?.icon || '⚡')).trim().slice(0, 8) || '⚡'
+    const finalPinned = pinned !== undefined ? (pinned ? 1 : 0) : (existing ? Number(existing.pinned || 0) : 0)
+    const finalOrd = ord !== undefined && Number.isFinite(Number(ord))
+      ? Number(ord)
+      : (existing ? Number(existing.ord || 0) : ((db.prepare('SELECT COALESCE(MAX(ord), 0) AS m FROM prompt_templates').get()?.m || 0) + 10))
+    const now = Date.now()
+    const targetId = existing?.id || cleanId || `tpl-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const createdAt = existing ? Number(existing.created_at) : now
+    db.prepare(`
+      INSERT INTO prompt_templates(id, icon, title, text, pinned, ord, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        icon = excluded.icon,
+        title = excluded.title,
+        text = excluded.text,
+        pinned = excluded.pinned,
+        ord = excluded.ord,
+        updated_at = excluded.updated_at
+    `).run(targetId, finalIcon, finalTitle, finalText, finalPinned, finalOrd, createdAt, now)
+    bumpRev()
+    return {
+      id: targetId,
+      icon: finalIcon,
+      title: finalTitle,
+      text: finalText,
+      pinned: Boolean(finalPinned),
+      ord: finalOrd,
+      createdAt,
+      updatedAt: now,
+    }
+  }
+
+  function deletePromptTemplate(id) {
+    const cleanId = String(id || '').trim()
+    if (!cleanId) return { deleted: false }
+    const info = db.prepare('DELETE FROM prompt_templates WHERE id = ?').run(cleanId)
+    if (info.changes > 0) bumpRev()
+    return { deleted: info.changes > 0 }
+  }
+
   function close() {
     try { db.close() } catch {}
   }
@@ -874,6 +981,9 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     purgeExpiredTombstones,
     searchMessages,
     listBookmarks,
+    listPromptTemplates,
+    upsertPromptTemplate,
+    deletePromptTemplate,
     getDeltaSince,
     registerAttachmentRecord,
     markAttachmentsReadBy,

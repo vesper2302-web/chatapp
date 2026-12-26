@@ -60,8 +60,10 @@
   - **Backend & SQLite**：升级 `sqlite-store.mjs` `searchMessages()` 与 `GET /v1/search`，支持 `roleName`（含 `我` / 用户消息）、`starredOnly=1`、`hasAttachment=1`、`chatId` 任意组合条件过滤及无关键词纯条件浏览，Markdown 净化上下文摘要并透传 `starred` / `hasAttachment` / `attachmentCount` 标记，保持 FTS5 毫秒级检索。
   - **Desktop & Mobile/iPad UI**：桌面端（`Ctrl+K`）与手机/iPad 端全局搜索弹窗同步上线快捷筛选胶囊（仅当前群 / ⭐ 仅收藏 / 📎 仅含附件）、动态角色下拉器、匹配条数提示与 `★` / `📎` 结果角标；新增 `v3-search-filters.test.mjs`，全量 21 组 Vitest 套件 + 无头 Edge CDP 实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 10（`v3.14.0`）— 自定义快捷提示词模板持久化（SQLite CRUD）与跨端同步**
-  - **Backend & UI**：将桌面端预设模板升级为 SQLite 持久化表 `prompt_templates`（支持增删改、置顶排序与 `GET/POST/DELETE /v1/templates`），并同步至手机/iPad 端输入框快捷调用，新增 `v3-templates.test.mjs` 与全端 E2E 回归。
+- [x] **Sprint 10（`v3.14.0`）— 自定义快捷提示词模板持久化（SQLite CRUD）与跨端同步**
+  - **Backend & SQLite**：新增 SQLite 持久化表 `prompt_templates`（首次初始化自动内置 5 套精选模板且支持置顶排序，删除后重启不重复回填）与 REST CRUD 接口 `GET / POST / PATCH / DELETE /v1/templates`。
+  - **Desktop & Mobile/iPad UI**：桌面端「⚡ 模板」升级为动态 SQLite 列表并新增「⚙️ 管理 / 新建自定义模板」弹窗与 `/templates` 斜杠指令；手机/iPad 端顶栏与附件菜单同步上线「⚡ 快捷提示词模板」抽屉实现跨端实时同步与增删置顶。
+  - **验证**：新增 `v3-templates.test.mjs`，全量 22 组 Vitest 套件（60 passed, 0 failed）+ 无头 Edge CDP 桌面创建→手机实时同步实测 + 独立视觉复核通过。
 
 - [ ] **Sprint 11（`v3.15.0`）— 群聊内 AI 角色批量配置、系统人设预设库与置顶群聊排序**
   - **Backend & UI**：为 `chats` 增加置顶（`pinned` / `pinned_at`）持久化排序与接口 `POST /v1/chats/:id/pin`，同时内置精选系统人设模板库（架构师 / 严谨审稿人 / 产品经理 / 代码重构专家等）一键套用，桌面端与手机/iPad 端同步支持置顶群聊与人设快速切换，新增 `v3-pin-presets.test.mjs` 与全端回归。
