@@ -1,0 +1,12 @@
+aiohttp
+pillow
+pillow-heif
+pypdfium2
+openpyxl
+cryptography
+segno
+numpy
+sherpa-onnx
+imageio-ffmpeg
+yt-dlp[default]
+deno
