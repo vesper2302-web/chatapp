@@ -649,6 +649,119 @@ export function createLocalChatStore(options = {}) {
     return { ok: true, starred: msg.starred, starredAt: msg.starredAt, message: msg, rev }
   }
 
+  function escapeHtmlText(str = '') {
+    return String(str ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;')
+  }
+
+  function renderExportHtmlBody(raw = '') {
+    const src = String(raw || '')
+    const codeBlocks = []
+    let text = src.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length
+      const l = escapeHtmlText((lang || 'code').trim())
+      codeBlocks.push(`<div class="code-box"><div class="code-lang">${l}</div><pre><code>${escapeHtmlText(code.replace(/\n$/, ''))}</code></pre></div>`)
+      return `@@CODEBLK${idx}@@`
+    })
+    text = escapeHtmlText(text)
+    text = text.replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    text = text.replace(/\n/g, '<br>')
+    text = text.replace(/@@CODEBLK(\d+)@@/g, (_, i) => codeBlocks[Number(i)] || '')
+    return text
+  }
+
+  function getChatAnalytics(chatId) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    const roles = (chat.roleIds || []).map(rid => store.rolesById[rid]).filter(Boolean)
+    const messages = (chat.messageIds || []).map(mid => store.messagesById[mid]).filter(m => m && !m.gone)
+    const activeMsgs = messages.filter(m => !(m.type === 'assistant' && m.status === 'pending'))
+    const userMessages = activeMsgs.filter(m => m.type === 'user').length
+    const topicCount = activeMsgs.filter(m => m.type === 'topic').length
+    const starredMessages = activeMsgs.filter(m => Boolean(m.starred)).length
+    const attachmentCount = activeMsgs.reduce((acc, m) => acc + (Array.isArray(m.attachments) ? m.attachments.length : 0), 0)
+    const aiMsgs = activeMsgs.filter(m => m.type === 'assistant' && m.status !== 'error')
+
+    const byRole = new Map()
+    for (const r of roles) {
+      byRole.set(r.id, {
+        roleId: r.id,
+        roleName: r.name,
+        site: r.site || 'chatgpt',
+        replies: 0,
+        totalChars: 0,
+        latencies: [],
+        starredReplies: 0,
+      })
+    }
+    for (const m of aiMsgs) {
+      const rid = m.roleId || m.roleName || 'ai'
+      if (!byRole.has(rid)) {
+        byRole.set(rid, {
+          roleId: rid,
+          roleName: m.roleName || 'AI',
+          site: 'chatgpt',
+          replies: 0,
+          totalChars: 0,
+          latencies: [],
+          starredReplies: 0,
+        })
+      }
+      const stat = byRole.get(rid)
+      stat.replies += 1
+      const chars = typeof m.charCount === 'number' ? m.charCount : String(m.content || '').length
+      stat.totalChars += chars
+      if (typeof m.elapsedMs === 'number' && m.elapsedMs > 0) stat.latencies.push(m.elapsedMs)
+      if (m.starred) stat.starredReplies += 1
+    }
+
+    const totalAiReplies = aiMsgs.length
+    const roleStats = [...byRole.values()].map(s => {
+      const avgElapsedMs = s.latencies.length ? Math.round(s.latencies.reduce((a, b) => a + b, 0) / s.latencies.length) : 0
+      const minElapsedMs = s.latencies.length ? Math.min(...s.latencies) : 0
+      return {
+        roleId: s.roleId,
+        roleName: s.roleName,
+        site: s.site,
+        replies: s.replies,
+        totalChars: s.totalChars,
+        avgChars: s.replies ? Math.round(s.totalChars / s.replies) : 0,
+        avgElapsedMs,
+        minElapsedMs,
+        starredReplies: s.starredReplies,
+        sharePct: totalAiReplies > 0 ? Math.round((s.replies / totalAiReplies) * 100) : 0,
+      }
+    }).sort((a, b) => b.replies - a.replies || b.totalChars - a.totalChars)
+
+    const withLatency = roleStats.filter(r => r.avgElapsedMs > 0)
+    const fastestRole = withLatency.length
+      ? [...withLatency].sort((a, b) => a.avgElapsedMs - b.avgElapsedMs)[0]
+      : null
+    const mostVerboseRole = roleStats.find(r => r.totalChars > 0)
+      ? [...roleStats].sort((a, b) => b.totalChars - a.totalChars)[0]
+      : null
+
+    return {
+      chatId: chat.id,
+      chatName: chat.name || chat.id,
+      tag: chat.tag || '',
+      totalMessages: activeMsgs.length,
+      userMessages,
+      assistantMessages: aiMsgs.length,
+      starredMessages,
+      attachmentCount,
+      topicCount,
+      roles: roleStats,
+      fastestRole: fastestRole ? { roleId: fastestRole.roleId, roleName: fastestRole.roleName, avgElapsedMs: fastestRole.avgElapsedMs } : null,
+      mostVerboseRole: mostVerboseRole ? { roleId: mostVerboseRole.roleId, roleName: mostVerboseRole.roleName, totalChars: mostVerboseRole.totalChars } : null,
+    }
+  }
+
   function exportChat(chatId, format = 'md') {
     const chat = store.chatsById[chatId]
     if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
@@ -661,7 +774,7 @@ export function createLocalChatStore(options = {}) {
         body: JSON.stringify({
           exportedAt: new Date().toISOString(),
           version: 3,
-          chat: { id: chat.id, name: chat.name, kind: chat.kind, pinned: Boolean(chat.pinned) },
+          chat: { id: chat.id, name: chat.name, kind: chat.kind, pinned: Boolean(chat.pinned), ...(chat.tag ? { tag: chat.tag } : {}) },
           roles: roles.map(r => ({
             id: r.id,
             name: r.name,
@@ -686,6 +799,98 @@ export function createLocalChatStore(options = {}) {
             attachments: (m.attachments || []).map(a => ({ id: a.id, type: a.type, fileName: a.fileName, size: a.size, readBy: a.readBy || [] })),
           })),
         }, null, 2),
+      }
+    }
+    if (format === 'html') {
+      const analytics = getChatAnalytics(chatId)
+      const topics = []
+      const bodyParts = []
+      let topicIdx = 0
+      for (const m of messages) {
+        if (m.gone) continue
+        if (m.type === 'assistant' && m.status === 'pending') continue
+        if (m.type === 'topic') {
+          topicIdx += 1
+          const anchor = `topic-${topicIdx}`
+          const label = m.content || '新话题'
+          topics.push({ anchor, label })
+          bodyParts.push(`<div class="topic-divider" id="${anchor}"><span>✦ ${escapeHtmlText(label)}</span></div>`)
+          continue
+        }
+        const isUser = m.type === 'user'
+        const who = isUser ? '我' : (m.roleName || 'AI')
+        const ts = m.createdAt ? new Date(m.createdAt).toLocaleString('zh-CN') : ''
+        const metaBadges = []
+        if (!isUser && typeof m.elapsedMs === 'number' && m.elapsedMs > 0) {
+          metaBadges.push(m.elapsedMs >= 1000 ? `${(m.elapsedMs / 1000).toFixed(1)}s` : `${m.elapsedMs}ms`)
+        }
+        const chars = typeof m.charCount === 'number' ? m.charCount : (!isUser && m.content ? String(m.content).length : 0)
+        if (!isUser && chars > 0) metaBadges.push(`${chars} 字`)
+        const attsHtml = (m.attachments || []).length
+          ? `<div class="atts">${m.attachments.map(a => `<span class="att-pill">📎 ${escapeHtmlText(a.fileName || a.id)}</span>`).join('')}</div>`
+          : ''
+        bodyParts.push(`
+          <article class="msg ${isUser ? 'user' : 'ai'}${m.starred ? ' starred' : ''}">
+            <div class="msg-head">
+              <strong>${escapeHtmlText(who)}</strong>
+              ${m.starred ? '<span class="star-pill">★ 已收藏</span>' : ''}
+              ${metaBadges.length ? `<span class="metric-pill">${escapeHtmlText(metaBadges.join(' · '))}</span>` : ''}
+              <time>${escapeHtmlText(ts)}</time>
+            </div>
+            <div class="msg-body">${renderExportHtmlBody(m.content || '')}${attsHtml}</div>
+          </article>`)
+      }
+      const tocHtml = topics.length
+        ? `<nav class="toc"><span>话题索引：</span>${topics.map(t => `<a href="#${t.anchor}">✦ ${escapeHtmlText(t.label)}</a>`).join('')}</nav>`
+        : ''
+      const htmlDoc = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtmlText(chat.name || '星语对话')} · 星语 v3 归档</title>
+<style>
+:root{--bg:#f4f7f6;--card:#ffffff;--soft:#edf3f2;--text:#182423;--muted:#5c706d;--border:#d4e2e0;--accent:#2c7a73;--user:#2c7a73;--user-txt:#fff;}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1616;--card:#162020;--soft:#1c2929;--text:#e6f0ef;--muted:#8fa7a4;--border:#273938;--accent:#4ec4b5;--user:#235c56;--user-txt:#effaf8;}}
+*{box-sizing:border-box}body{margin:0;padding:28px 16px 56px;background:var(--bg);color:var(--text);font:14px/1.68 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:860px;margin:0 auto}header{padding:20px 22px;border-radius:16px;background:var(--card);border:1px solid var(--border);margin-bottom:18px}
+h1{margin:0 0 8px;font-size:21px;color:var(--accent)}.sub{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:12px}
+.toc{margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);display:flex;gap:8px;flex-wrap:wrap;font-size:12px;align-items:center}
+.toc a{color:var(--accent);text-decoration:none;background:var(--soft);padding:2px 9px;border-radius:999px}
+.topic-divider{text-align:center;margin:22px 0;position:relative}.topic-divider span{background:var(--soft);border:1px dashed var(--border);padding:3px 14px;border-radius:999px;font-size:12px;color:var(--muted)}
+.msg{margin:12px 0;padding:14px 16px;border-radius:14px;background:var(--card);border:1px solid var(--border)}
+.msg.user{background:var(--user);color:var(--user-txt);border-color:transparent;margin-left:8%}.msg.ai{margin-right:4%}
+.msg.starred{box-shadow:0 0 0 2px rgba(245,158,11,.35)}
+.msg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:6px;opacity:.92}.msg-head time{margin-left:auto;opacity:.75}
+.star-pill{background:rgba(245,158,11,.18);color:#d97706;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600}
+.metric-pill{background:var(--soft);color:var(--muted);padding:0 7px;border-radius:999px;font-size:11px}
+.code-box{margin:8px 0;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:var(--soft)}
+.code-lang{padding:4px 10px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--border)}
+pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+.atts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.att-pill{font-size:11.5px;padding:2px 8px;border-radius:8px;background:var(--soft);color:var(--text)}
+@media print{body{background:#fff;padding:0}.msg{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>✦ ${escapeHtmlText(chat.name || '星语对话')}</h1>
+    <div class="sub">
+      <span>导出时间：${escapeHtmlText(new Date().toLocaleString('zh-CN'))}</span>
+      <span>消息总数：${analytics.totalMessages} 条（提问 ${analytics.userMessages} / AI 回复 ${analytics.assistantMessages}）</span>
+      <span>收藏：${analytics.starredMessages} 条</span>
+      <span>成员：${escapeHtmlText(roles.map(r => r.name).join('、') || '我')}</span>
+    </div>
+    ${tocHtml}
+  </header>
+  <main>${bodyParts.join('\n')}</main>
+</div>
+</body>
+</html>`
+      return {
+        mimeType: 'text/html; charset=utf-8',
+        fileName: `${chat.name || chat.id}.html`,
+        body: htmlDoc,
       }
     }
     const lines = [
@@ -1814,6 +2019,7 @@ export function createLocalChatStore(options = {}) {
     deleteMessage,
     restoreMessage,
     exportChat,
+    getChatAnalytics,
     importChat,
     retryRole,
     executeRoleReply,

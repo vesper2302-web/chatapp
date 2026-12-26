@@ -1464,7 +1464,8 @@
         } else if (lower === '/import') {
           $('importChatInput')?.click();
         } else if (lower === '/export') {
-          void exportCurrentChat(arg.toLowerCase() === 'json' ? 'json' : 'md');
+          const fmtArg = arg.toLowerCase();
+          void exportCurrentChat(fmtArg === 'json' ? 'json' : (fmtArg === 'html' ? 'html' : 'md'));
         } else if (lower === '/stop') {
           $('btnStopGen')?.click();
         } else if (lower === '/clear') {
@@ -2196,7 +2197,7 @@
   });
   async function exportCurrentChat(format = 'md') {
     if (!state.chatId) return;
-    const fmt = format === 'json' ? 'json' : 'md';
+    const fmt = format === 'json' ? 'json' : (format === 'html' ? 'html' : 'md');
     try {
       const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/export?format=${fmt}`, {
         headers: { Authorization: `Bearer ${state.token}` },
@@ -2211,7 +2212,8 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      showToast(fmt === 'json' ? '📥 已导出当前对话为 JSON' : '📥 已导出当前对话为 Markdown');
+      const label = fmt === 'json' ? 'JSON' : (fmt === 'html' ? '排版 HTML 归档' : 'Markdown');
+      showToast(`📥 已导出当前对话为 ${label}`);
     } catch (err) {
       showToast(`导出失败：${err.message}`);
     }
@@ -2416,9 +2418,10 @@
     }
   });
 
-  // v3.10 Shortcuts & Session Telemetry Dashboard
+  // v3.10 / v3.18 Shortcuts, Multi-AI Efficiency Analytics & Session Telemetry Dashboard
   async function renderSessionAndStorageStats() {
     const sessGrid = $('sessionStatsGrid');
+    const roleBox = $('roleAnalyticsBox');
     const storGrid = $('storageStatsGrid');
     if (sessGrid) {
       const msgs = state.messages || [];
@@ -2438,6 +2441,37 @@
         ['已收藏消息', `${starredCount} 条`],
         ['在线角色数', `${(state.roles || []).length} 位`],
       ].map(([k, v]) => `<div class="stat-card"><div class="stat-value">${escapeHtml(v)}</div><div class="stat-label">${escapeHtml(k)}</div></div>`).join('');
+    }
+    if (roleBox && state.chatId) {
+      roleBox.innerHTML = '<div class="search-empty-hint" style="padding:8px;">正在汇总各模型响应效率…</div>';
+      try {
+        const an = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/analytics`);
+        const list = Array.isArray(an?.roles) ? an.roles : [];
+        if (!list.length) {
+          roleBox.innerHTML = '<div class="search-empty-hint" style="padding:8px;">暂无模型发言数据</div>';
+        } else {
+          const fastestId = an.fastestRole?.roleId || '';
+          roleBox.innerHTML = list.map(r => {
+            const lat = r.avgElapsedMs >= 1000 ? `${(r.avgElapsedMs / 1000).toFixed(1)}s` : (r.avgElapsedMs > 0 ? `${r.avgElapsedMs}ms` : '—');
+            const pct = Math.max(r.replies > 0 ? 8 : 0, Math.min(100, Number(r.sharePct || 0)));
+            return `
+              <div class="analytics-role-row">
+                <div class="analytics-role-top">
+                  <span class="analytics-role-name">
+                    <strong>${escapeHtml(r.roleName)}</strong>
+                    ${r.roleId === fastestId ? '<span class="compare-fast-badge">⚡ 最快</span>' : ''}
+                    ${r.starredReplies > 0 ? `<span class="search-badge star">★ ${r.starredReplies}</span>` : ''}
+                  </span>
+                  <span class="analytics-role-metrics">${r.replies} 回复 · 均耗 ${lat} · ${Number(r.totalChars || 0).toLocaleString()} 字</span>
+                </div>
+                <div class="analytics-bar-track"><div class="analytics-bar-fill" style="width:${pct}%"></div></div>
+              </div>
+            `;
+          }).join('');
+        }
+      } catch {
+        roleBox.innerHTML = '<div class="search-empty-hint" style="padding:8px;">无法获取角色统计</div>';
+      }
     }
     if (storGrid) {
       storGrid.innerHTML = '<div class="stat-card"><div class="stat-value">读取中…</div><div class="stat-label">SQLite WAL</div></div>';
@@ -2478,6 +2512,7 @@
     const b = e.target.closest('[data-hs-tab]');
     if (b) setHelpStatsTab(b.dataset.hsTab);
   });
+  $('btnExportHtmlArchive')?.addEventListener('click', () => void exportCurrentChat('html'));
   $('btnImportChatJson')?.addEventListener('click', () => $('importChatInput')?.click());
   $('importChatInput')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];

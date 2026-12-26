@@ -5286,6 +5286,28 @@
       }
     });
 
+    $('btnMobileExportHtml')?.addEventListener('click', async () => {
+      if (!state.chatId) return;
+      try {
+        const origin = getApiOrigin();
+        const res = await fetch(`${origin}/v1/chats/${encodeURIComponent(state.chatId)}/export?format=html`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${(state.chat?.name || '星语对话').replace(/[\\/:*?"<>|]+/g, '_')}.html`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast('📄 已导出排版 HTML 归档页');
+      } catch (err) {
+        showToast(`导出失败：${err.message || '请稍后重试'}`);
+      }
+    });
     $('btnMobileImportChat')?.addEventListener('click', () => $('mobileImportInput')?.click());
     $('mobileImportInput')?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];

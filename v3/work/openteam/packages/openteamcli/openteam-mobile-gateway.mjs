@@ -1166,7 +1166,8 @@ export async function createMobileGateway(options = {}) {
       }
       if (action === 'export' && !itemId && !tail && method === 'GET') {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
-        const format = url.searchParams.get('format') === 'json' ? 'json' : 'md'
+        const rawFmt = String(url.searchParams.get('format') || 'md').toLowerCase()
+        const format = rawFmt === 'json' ? 'json' : (rawFmt === 'html' ? 'html' : 'md')
         const exported = localStore.exportChat(id, format)
         const encodedName = encodeURIComponent(exported.fileName)
         response.writeHead(200, {
@@ -1175,6 +1176,10 @@ export async function createMobileGateway(options = {}) {
           'Cache-Control': 'no-store',
         })
         return response.end(exported.body)
+      }
+      if (action === 'analytics' && !itemId && !tail && method === 'GET') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        return json(response, 200, { ok: true, ...localStore.getChatAnalytics(id) })
       }
       if (action === 'activate' && !itemId && !tail && method === 'POST') {
         if (usingStandalone) {

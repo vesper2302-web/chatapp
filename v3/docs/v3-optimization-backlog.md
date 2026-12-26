@@ -79,6 +79,11 @@
   - **Desktop & Mobile/iPad UI**：桌面端左侧边栏与手机/iPad 首页会话列表上线「全部 / 💻 开发 / 💼 工作 / 💡 灵感 / 📦 归档」一键过滤胶囊及会话标签徽标；右侧面板与手机群聊设置同步上线一键设标/清标交互。
   - **验证**：新增 `v3-chat-tags.test.mjs`，全量 25 组 Vitest 套件（63 passed, 0 failed）+ 无头 Edge CDP 桌面设标→手机/iPad 实时分类过滤实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 14（`v3.18.0`）— 精美排版独立 HTML 归档导出 + 群聊内多模型对比统计分析面板**
-  - **Backend**：升级 `GET /v1/chats/:id/export?format=html` 生成自包含、高颜值「影青墨韵」暗/亮自适应独立 HTML 归档页（含目录索引、角色徽章、耗时统计与完整 XSS 转义防护），并新增 `GET /v1/chats/:id/analytics` 输出当前群聊各 AI 角色发言数、平均响应耗时、总字数、收藏数与附件数统计。
-  - **Desktop & Mobile/iPad UI**：桌面端仪表盘与 `/export html` 指令支持一键导出排版 HTML 归档并查看各 AI 角色效率对比柱状条，手机/iPad 设置页同步支持导出 HTML 归档，配合 `v3-export-analytics.test.mjs` 与 Edge CDP 实测验证。
+- [x] **Sprint 14（`v3.18.0`）— 精美排版独立 HTML 归档导出 + 群聊内多模型对比统计分析面板**
+  - **Backend**：升级 `GET /v1/chats/:id/export?format=html` 生成自包含、高颜值「影青墨韵」昼夜自适应可打印独立 HTML 归档页（含话题目录索引、角色/收藏徽标、耗时遥测、代码块排版与完整 XSS 转义防护），新增 `GET /v1/chats/:id/analytics` 输出全量会话各 AI 角色回复数、平均耗时、累计字数、占比与最快/最详尽模型。
+  - **Desktop & Mobile/iPad UI**：桌面端统计面板新增「🤖 本群多模型效率对比」进度条看板与「📄 导出排版 HTML」按钮（同步支持 `/export html` 指令），手机/iPad 设置页同步支持一键导出 HTML 归档。
+  - **验证**：新增 `v3-export-analytics.test.mjs`，全量 26 组 Vitest 套件（64 passed, 0 failed）+ 无头 Edge CDP 4 模型统计看板实测 + 独立视觉复核通过。
+
+- [ ] **Sprint 15（`v3.19.0`）— 群聊置顶知识便签/项目背景（Pinned Context Note）持久化与自动注入 AI 上下文**
+  - **Backend & SQLite**：为 `chats` 表热迁移新增 `context_note` 字段（兼容旧库无损升级），`PATCH /v1/chats/:id` 与 `GET /v1/chats/:id` 读写群聊项目背景/置顶便签，并在 `local-store.mjs` 构造 AI 提示词时自动注入该背景说明（让所有 AI 角色共享项目规范与约束）。
+  - **Desktop & Mobile/iPad UI**：桌面端与手机/iPad 端聊天气泡顶部支持一键展开/折叠编辑「📌 项目背景 / 置顶便签」横幅（实时保存同步），配合 `v3-context-note.test.mjs` 与 Edge CDP 实测验证。
