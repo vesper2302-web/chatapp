@@ -1592,6 +1592,14 @@ body.platform-darwin .desktop-shell {
   background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer;
 }
 .tpl-editor-actions .primary-btn:hover { filter: brightness(1.08); }
+.team-preset-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px;
+}
+.persona-preset-select {
+  width: 100%; height: 30px; padding: 0 8px; margin-bottom: 5px;
+  border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); font-size: 12px;
+}
 .tpl-manager-list { max-height: 44vh; }
 .tpl-mgr-card {
   padding: 10px 12px; border-radius: 11px; border: 1px solid var(--border);

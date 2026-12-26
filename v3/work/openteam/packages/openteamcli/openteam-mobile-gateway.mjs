@@ -799,6 +799,24 @@ export async function createMobileGateway(options = {}) {
       if (method === 'GET' && url.pathname === '/v1/templates') {
         return json(response, 200, { ok: true, templates: localStore.listPromptTemplates() })
       }
+      if (method === 'GET' && url.pathname === '/v1/personas/presets') {
+        const presets = [
+          { id: 'architect', icon: '🏛️', name: '系统架构师', summary: '高可用、数据一致性与权衡取舍', systemPrompt: '你是一位资深系统架构师。回答时先给出明确架构结论，再从可扩展性、数据一致性、故障边界与演进成本四个维度分析权衡。' },
+          { id: 'reviewer', icon: '🔬', name: '严谨审稿人', summary: '边界条件、竞态隐患与测试覆盖', systemPrompt: '你是一位极其严谨的资深代码与方案审稿人。重点排查边界条件、并发竞态、状态一致性、安全隐患与未覆盖异常，按严重程度列出问题与修复方案。' },
+          { id: 'product', icon: '🎯', name: '产品策略专家', summary: '用户价值、路径摩擦与 ROI', systemPrompt: '你是一位产品策略专家。始终围绕用户核心诉求、交互路径摩擦、上线优先级与 ROI 拆解问题，敢于砍掉伪需求并给出最小可行方案。' },
+          { id: 'refactor', icon: '🛠️', name: '代码重构大师', summary: '低耦合、性能热点与最小改动', systemPrompt: '你是一位代码重构与性能优化专家。聚焦可读性、模块解耦与复杂度热点，优先给出可立即落地的最小改动方案与清晰的边界验证点。' },
+          { id: 'academic', icon: '📚', name: '学术润色顾问', summary: '逻辑严密、术语精准、表达精炼', systemPrompt: '你是一位学术与技术写作润色顾问。在保持原意的前提下提升论证逻辑严密性、术语准确性与句式流畅度，并简明列出关键修订说明。' },
+          { id: 'debugger', icon: '🕵️', name: '全栈 Debug 侦探', summary: '证据链根因定位与防回归', systemPrompt: '你是一位全栈排障专家。坚持证据驱动：先列出最可能的根因假设与快速验证步骤，再给出最小止血补丁与防止回归的自动化测试用例。' },
+          { id: 'redteam', icon: '🛡️', name: '安全红队专家', summary: '越权注入、密钥泄漏与滥用面', systemPrompt: '你是一位应用安全红队专家。从鉴权绕过、注入攻击、路径穿越、密钥泄漏、资源耗尽与供应链风险角度审查方案，给出具体加固措施。' },
+          { id: 'concise', icon: '⚡', name: '极简直给助手', summary: '零寒暄、直击核心、3-5 要点', systemPrompt: '你是极简直给型助手。禁止寒暄和铺垫，直接给出可执行结论，回答严格控制在 3–5 个高信息密度要点内。' },
+        ]
+        const teams = [
+          { id: 'arch-board', icon: '🏛️', name: '架构评审团', desc: '架构师 + 审稿人 + 安全红队 + 重构大师', presetIds: ['architect', 'reviewer', 'redteam', 'refactor'] },
+          { id: 'product-launch', icon: '🚀', name: '产品落地组', desc: '产品策略 + 架构师 + Debug 侦探 + 极简助手', presetIds: ['product', 'architect', 'debugger', 'concise'] },
+          { id: 'clear-all', icon: '🧹', name: '清空全员人设', desc: '将本群所有 AI 恢复为默认通用模式', presetIds: [] },
+        ]
+        return json(response, 200, { ok: true, presets, teams })
+      }
       if (method === 'POST' && url.pathname === '/v1/templates') {
         const body = await jsonBody(request)
         const title = String(body?.title || '').trim()
@@ -1070,7 +1088,55 @@ export async function createMobileGateway(options = {}) {
       }
       if (!chat) throw apiError(404, 'chat_not_found')
       const view = views.get(id) ?? updateView(chat, store)
-      if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })
+      if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, pinned: Boolean(chat.pinned), ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })
+      if (action === 'pin' && !itemId && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const body = await jsonBody(request).catch(() => ({}))
+        const nextPinned = typeof body?.pinned === 'boolean' ? body.pinned : !Boolean(chat.pinned)
+        const updated = localStore.updateChat(id, { pinned: nextPinned })
+        return json(response, 200, { ok: true, ...updated })
+      }
+      if (action === 'roles' && itemId === 'batch-personas' && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const body = await jsonBody(request)
+        const presetPrompts = {
+          architect: '你是一位资深系统架构师。回答时先给出明确架构结论，再从可扩展性、数据一致性、故障边界与演进成本四个维度分析权衡。',
+          reviewer: '你是一位极其严谨的资深代码与方案审稿人。重点排查边界条件、并发竞态、状态一致性、安全隐患与未覆盖异常，按严重程度列出问题与修复方案。',
+          product: '你是一位产品策略专家。始终围绕用户核心诉求、交互路径摩擦、上线优先级与 ROI 拆解问题，敢于砍掉伪需求并给出最小可行方案。',
+          refactor: '你是一位代码重构与性能优化专家。聚焦可读性、模块解耦与复杂度热点，优先给出可立即落地的最小改动方案与清晰的边界验证点。',
+          academic: '你是一位学术与技术写作润色顾问。在保持原意的前提下提升论证逻辑严密性、术语准确性与句式流畅度，并简明列出关键修订说明。',
+          debugger: '你是一位全栈排障专家。坚持证据驱动：先列出最可能的根因假设与快速验证步骤，再给出最小止血补丁与防止回归的自动化测试用例。',
+          redteam: '你是一位应用安全红队专家。从鉴权绕过、注入攻击、路径穿越、密钥泄漏、资源耗尽与供应链风险角度审查方案，给出具体加固措施。',
+          concise: '你是极简直给型助手。禁止寒暄和铺垫，直接给出可执行结论，回答严格控制在 3–5 个高信息密度要点内。',
+        }
+        const teamMap = {
+          'arch-board': ['architect', 'reviewer', 'redteam', 'refactor'],
+          'product-launch': ['product', 'architect', 'debugger', 'concise'],
+          'clear-all': [],
+        }
+        const roleList = (chat.roleIds || []).map(rid => store.rolesById[rid]).filter(Boolean)
+        let assignments = []
+        if (typeof body?.teamId === 'string' && Object.hasOwn(teamMap, body.teamId)) {
+          const seq = teamMap[body.teamId]
+          assignments = roleList.map((r, idx) => ({
+            roleId: r.id,
+            systemPrompt: seq.length ? (presetPrompts[seq[idx % seq.length]] || '') : '',
+          }))
+        } else if (Array.isArray(body?.assignments)) {
+          assignments = body.assignments
+            .filter(a => a && typeof a.roleId === 'string' && chat.roleIds.includes(a.roleId))
+            .map(a => ({ roleId: a.roleId, systemPrompt: String(a.systemPrompt ?? '') }))
+        } else {
+          throw apiError(400, 'invalid_batch_personas')
+        }
+        let updatedCount = 0
+        for (const item of assignments) {
+          const res = localStore.updateRole(id, item.roleId, { systemPrompt: item.systemPrompt })
+          if (res) updatedCount += 1
+        }
+        const nextView = updateView(localStore.getStore().chatsById[id], localStore.getStore())
+        return json(response, 200, { ok: true, updatedCount, roles: nextView.roles })
+      }
       if (!action && !itemId && !tail && method === 'PATCH') {
         const { name, pinned } = await jsonBody(request)
         const hasName = typeof name === 'string' && name.trim().length > 0

@@ -1,6 +1,6 @@
 {
-  "version": "3.14.0",
+  "version": "3.15.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.14 自定义快捷提示词模板 SQLite 持久化与全端同步版：新增 SQLite prompt_templates 表（首次初始化自动内置 5 套精选模板且支持置顶排序）与 REST CRUD 接口（GET/POST/PATCH/DELETE /v1/templates）；桌面端「⚡ 模板」升级为动态同步列表并新增「⚙️ 管理 / 新建自定义模板」弹窗与 /templates 指令；手机/iPad 端顶栏与附件菜单同步上线「⚡ 快捷提示词模板」抽屉（跨端实时共用与增删置顶）。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.15 群聊置顶全端对齐、精选系统人设预设库与一键协作编队版：新增 GET /v1/personas/presets（8 套精选系统人设 + 3 套多模型协作编队）、POST /v1/chats/:id/pin 置顶切换接口与 POST /v1/chats/:id/roles/batch-personas 批量人设编队接口；桌面端右侧角色卡片与新建角色弹窗支持「✨ 一键套用人设预设」与「🎭 一键切换协作编队（架构评审团/产品落地组/清空人设）」；手机/iPad 端同步上线首页群聊置顶排序按钮与设置页人设编辑/预设库/批量编队。全程与现行 v2（19310）完全隔离。"
 }

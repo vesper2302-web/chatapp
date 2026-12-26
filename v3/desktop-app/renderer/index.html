@@ -340,6 +340,11 @@
             <div class="card-title" style="margin:0">🤖 群聊角色与人设</div>
             <button id="btnAddRoleOpen" class="pill-btn active small" type="button">＋ 添加</button>
           </div>
+          <div class="team-preset-bar" id="desktopTeamPresetBar" title="一键为当前群聊全部 AI 角色分配专业分工">
+            <button type="button" class="pill-btn subtle small" data-team-preset="arch-board">🏛️ 架构评审团</button>
+            <button type="button" class="pill-btn subtle small" data-team-preset="product-launch">🚀 产品落地组</button>
+            <button type="button" class="pill-btn subtle small" data-team-preset="clear-all">🧹 清空人设</button>
+          </div>
         </div>
         <div id="roleCards" class="role-cards"></div>
 
@@ -626,6 +631,9 @@
       </label>
       <label class="field">
         <span>人设 / 系统提示词（可选）</span>
+        <select id="addRolePersonaPreset" class="persona-preset-select" aria-label="一键套用预设人设">
+          <option value="">✨ 一键套用精选人设预设…</option>
+        </select>
         <textarea id="addRolePrompt" rows="3" placeholder="例如：你是严格的代码架构师，擅长指出隐藏边界条件和性能隐患。" style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-size:13px;"></textarea>
       </label>
       <div class="modal-footer">

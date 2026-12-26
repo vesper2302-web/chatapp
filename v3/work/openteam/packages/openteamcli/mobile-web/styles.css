@@ -3695,3 +3695,21 @@ html.ipad-layout .sheet-handle {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .mobile-tpl-ops { display: flex; flex-direction: column; gap: 4px; flex: none; justify-content: center; }
+.home-chat-row { display: flex; align-items: stretch; gap: 4px; }
+.home-chat-row > .home-chat-item { flex: 1; min-width: 0; }
+.home-chat-pin-btn {
+  flex: none; width: 34px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--text-muted); font-size: 13px; cursor: pointer; opacity: 0.45;
+  transition: opacity 0.15s, background 0.15s;
+}
+.home-chat-pin-btn:hover, .home-chat-pin-btn.active { opacity: 1; background: var(--accent-soft); }
+.mobile-team-preset-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 8px 10px; margin-bottom: 8px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface-soft);
+}
+.role-persona-select {
+  width: 100%; height: 32px; padding: 0 8px; margin-bottom: 6px;
+  border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: 12.5px;
+}

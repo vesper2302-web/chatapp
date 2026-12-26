@@ -315,6 +315,18 @@
     }
   }
 
+  const PERSONA_PRESETS = [
+    { id: 'architect', icon: '🏛️', name: '系统架构师', systemPrompt: '你是一位资深系统架构师。回答时先给出明确架构结论，再从可扩展性、数据一致性、故障边界与演进成本四个维度分析权衡。' },
+    { id: 'reviewer', icon: '🔬', name: '严谨审稿人', systemPrompt: '你是一位极其严谨的资深代码与方案审稿人。重点排查边界条件、并发竞态、状态一致性、安全隐患与未覆盖异常，按严重程度列出问题与修复方案。' },
+    { id: 'product', icon: '🎯', name: '产品策略专家', systemPrompt: '你是一位产品策略专家。始终围绕用户核心诉求、交互路径摩擦、上线优先级与 ROI 拆解问题，敢于砍掉伪需求并给出最小可行方案。' },
+    { id: 'refactor', icon: '🛠️', name: '代码重构大师', systemPrompt: '你是一位代码重构与性能优化专家。聚焦可读性、模块解耦与复杂度热点，优先给出可立即落地的最小改动方案与清晰的边界验证点。' },
+    { id: 'academic', icon: '📚', name: '学术润色顾问', systemPrompt: '你是一位学术与技术写作润色顾问。在保持原意的前提下提升论证逻辑严密性、术语准确性与句式流畅度，并简明列出关键修订说明。' },
+    { id: 'debugger', icon: '🕵️', name: '全栈 Debug 侦探', systemPrompt: '你是一位全栈排障专家。坚持证据驱动：先列出最可能的根因假设与快速验证步骤，再给出最小止血补丁与防止回归的自动化测试用例。' },
+    { id: 'redteam', icon: '🛡️', name: '安全红队专家', systemPrompt: '你是一位应用安全红队专家。从鉴权绕过、注入攻击、路径穿越、密钥泄漏、资源耗尽与供应链风险角度审查方案，给出具体加固措施。' },
+    { id: 'concise', icon: '⚡', name: '极简直给助手', systemPrompt: '你是极简直给型助手。禁止寒暄和铺垫，直接给出可执行结论，回答严格控制在 3–5 个高信息密度要点内。' },
+  ];
+  const personaOptionsHtml = '<option value="">✨ 一键套用人设预设…</option>' + PERSONA_PRESETS.map(p => `<option value="${escapeHtml(p.id)}">${p.icon} ${escapeHtml(p.name)}</option>`).join('');
+
   function renderRoleCards() {
     const cliMap = {
       chatgpt: [['codex', 'codex (OpenAI 本地 CLI)'], ['custom', '自定义 CLI']],
@@ -413,6 +425,7 @@
 
           <label class="field">
             <span>人设 / 系统提示词</span>
+            <select class="f-persona-preset persona-preset-select" aria-label="一键套用人设预设">${personaOptionsHtml}</select>
             <textarea class="f-sys-prompt" rows="2" placeholder="可选：自定义该角色的语气、分工或专业背景" style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-size:12px;resize:vertical;">${escapeHtml(r.systemPrompt || '')}</textarea>
           </label>
           <div class="test-msg" data-test-msg="1"></div>
@@ -2735,7 +2748,51 @@
       showToast(`停止失败：${err.message}`);
     }
   });
-  $('btnAddRoleOpen')?.addEventListener('click', () => $('addRoleDialog')?.showModal());
+  $('btnAddRoleOpen')?.addEventListener('click', () => {
+    const sel = $('addRolePersonaPreset');
+    if (sel) sel.innerHTML = personaOptionsHtml;
+    $('addRoleDialog')?.showModal();
+  });
+  $('addRolePersonaPreset')?.addEventListener('change', e => {
+    const preset = PERSONA_PRESETS.find(p => p.id === e.target.value);
+    if (preset && $('addRolePrompt')) {
+      $('addRolePrompt').value = preset.systemPrompt;
+      if ($('addRoleName') && !$('addRoleName').value.trim()) $('addRoleName').value = preset.name;
+    }
+  });
+  $('roleCards')?.addEventListener('change', e => {
+    const sel = e.target.closest('.f-persona-preset');
+    if (!sel) return;
+    const preset = PERSONA_PRESETS.find(p => p.id === sel.value);
+    const card = sel.closest('[data-role-card]');
+    if (preset && card) {
+      const ta = card.querySelector('.f-sys-prompt');
+      if (ta) ta.value = preset.systemPrompt;
+      showToast(`已填入「${preset.icon} ${preset.name}」人设，点「保存切换」生效`, 2400);
+    }
+  });
+  $('desktopTeamPresetBar')?.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-team-preset]');
+    if (!btn || !state.chatId) return;
+    const teamId = btn.dataset.teamPreset;
+    btn.disabled = true;
+    try {
+      const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/roles/batch-personas`, {
+        method: 'POST',
+        body: JSON.stringify({ teamId }),
+      });
+      if (Array.isArray(res?.roles)) {
+        state.roles = res.roles;
+        renderRoles();
+        renderRoleCards();
+      }
+      showToast(`🎭 已一键应用「${btn.textContent.trim()}」（更新 ${res?.updatedCount ?? 0} 位角色）`, 2600);
+    } catch (err) {
+      showToast(`编队应用失败：${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('btnCloseAddRole')?.addEventListener('click', () => $('addRoleDialog')?.close());
   $('btnCancelAddRole')?.addEventListener('click', () => $('addRoleDialog')?.close());
   $('addRoleForm')?.addEventListener('submit', async e => {

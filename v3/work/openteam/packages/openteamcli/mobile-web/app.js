@@ -1093,6 +1093,18 @@
     }).join('');
   }
 
+  const MOBILE_PERSONA_PRESETS = [
+    { id: 'architect', icon: '🏛️', name: '系统架构师', systemPrompt: '你是一位资深系统架构师。回答时先给出明确架构结论，再从可扩展性、数据一致性、故障边界与演进成本四个维度分析权衡。' },
+    { id: 'reviewer', icon: '🔬', name: '严谨审稿人', systemPrompt: '你是一位极其严谨的资深代码与方案审稿人。重点排查边界条件、并发竞态、状态一致性、安全隐患与未覆盖异常，按严重程度列出问题与修复方案。' },
+    { id: 'product', icon: '🎯', name: '产品策略专家', systemPrompt: '你是一位产品策略专家。始终围绕用户核心诉求、交互路径摩擦、上线优先级与 ROI 拆解问题，敢于砍掉伪需求并给出最小可行方案。' },
+    { id: 'refactor', icon: '🛠️', name: '代码重构大师', systemPrompt: '你是一位代码重构与性能优化专家。聚焦可读性、模块解耦与复杂度热点，优先给出可立即落地的最小改动方案与清晰的边界验证点。' },
+    { id: 'academic', icon: '📚', name: '学术润色顾问', systemPrompt: '你是一位学术与技术写作润色顾问。在保持原意的前提下提升论证逻辑严密性、术语准确性与句式流畅度，并简明列出关键修订说明。' },
+    { id: 'debugger', icon: '🕵️', name: '全栈 Debug 侦探', systemPrompt: '你是一位全栈排障专家。坚持证据驱动：先列出最可能的根因假设与快速验证步骤，再给出最小止血补丁与防止回归的自动化测试用例。' },
+    { id: 'redteam', icon: '🛡️', name: '安全红队专家', systemPrompt: '你是一位应用安全红队专家。从鉴权绕过、注入攻击、路径穿越、密钥泄漏、资源耗尽与供应链风险角度审查方案，给出具体加固措施。' },
+    { id: 'concise', icon: '⚡', name: '极简直给助手', systemPrompt: '你是极简直给型助手。禁止寒暄和铺垫，直接给出可执行结论，回答严格控制在 3–5 个高信息密度要点内。' },
+  ];
+  const mobilePersonaOptionsHtml = '<option value="">✨ 一键套用精选人设预设…</option>' + MOBILE_PERSONA_PRESETS.map(p => `<option value="${escapeHtml(p.id)}">${p.icon} ${escapeHtml(p.name)}</option>`).join('');
+
   function renderRoleSettings() {
     const ordered = getOrderedRoles();
     if (!ordered.length) {
@@ -1224,6 +1236,11 @@
             </label>
           </div>
 
+          <label class="field">
+            <span>人设 / 系统提示词</span>
+            <select class="role-persona-select">${mobilePersonaOptionsHtml}</select>
+            <textarea class="role-sys-prompt" rows="2" placeholder="可选：自定义该角色的语气、分工或专业背景" style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text);font-size:12px;resize:vertical;">${escapeHtml(r.systemPrompt || '')}</textarea>
+          </label>
           ${supportsVoice(r) ? '<label class="field"><span>语音回复</span><select class="role-voice-mode">'
             + [['off', '关闭自动语音'], ['sometimes', '偶尔发语音'], ['always', '每条都发语音']].map(([mode, label]) =>
               '<option value="' + mode + '"' + ((r.voiceMode || 'off') === mode ? ' selected' : '') + '>' + label + '</option>').join('')
@@ -1239,6 +1256,14 @@
         </div>
       `;
     }).join('');
+    el.roleSettingsList.insertAdjacentHTML('afterbegin', `
+      <div class="mobile-team-preset-bar">
+        <span style="font-size:12px;color:var(--text-muted);font-weight:600">🎭 群聊编队：</span>
+        <button type="button" class="pill-btn subtle small" data-mteam-preset="arch-board">🏛️ 架构评审团</button>
+        <button type="button" class="pill-btn subtle small" data-mteam-preset="product-launch">🚀 产品落地组</button>
+        <button type="button" class="pill-btn subtle small" data-mteam-preset="clear-all">🧹 清空</button>
+      </div>
+    `);
   }
 
   // Render Messages
@@ -1908,11 +1933,13 @@
       return;
     }
     const q = ($('chatSearchInput')?.value || '').trim().toLowerCase();
-    const filtered = state.chats.filter(c => {
-      if (!q) return true;
-      const hay = `${c.name || ''} ${(c.roles || []).map(r => r.name).join(' ')} ${c.lastPreview || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
+    const filtered = state.chats
+      .filter(c => {
+        if (!q) return true;
+        const hay = `${c.name || ''} ${(c.roles || []).map(r => r.name).join(' ')} ${c.lastPreview || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     if (!filtered.length) {
       el.chatList.innerHTML = '<p class="sheet-hint" style="padding:24px 16px;text-align:center;">没有匹配的聊天对象或群聊。</p>';
       return;
@@ -1925,19 +1952,22 @@
       const timeLabel = formatHomeTime(c.lastAt);
       const isActive = c.id === state.chatId;
       return `
-        <button type="button" class="home-chat-item${isActive ? ' active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
-          ${renderAvatarBadgeHtml(roles)}
-          <span class="home-chat-body">
-            <span class="home-chat-top">
-              <span class="home-chat-name">${escapeHtml(c.name || c.id)}</span>
-              <span class="home-chat-time">${escapeHtml(timeLabel)}</span>
+        <div class="home-chat-row${c.pinned ? ' pinned' : ''}">
+          <button type="button" class="home-chat-item${isActive ? ' active' : ''}" data-pick-chat="${escapeHtml(c.id)}">
+            ${renderAvatarBadgeHtml(roles)}
+            <span class="home-chat-body">
+              <span class="home-chat-top">
+                <span class="home-chat-name">${c.pinned ? '📌 ' : ''}${escapeHtml(c.name || c.id)}</span>
+                <span class="home-chat-time">${escapeHtml(timeLabel)}</span>
+              </span>
+              <span class="home-chat-bottom">
+                <span class="home-chat-preview">${escapeHtml(preview)}</span>
+                ${!isDm ? '<span class="home-chat-badge">群</span>' : ''}
+              </span>
             </span>
-            <span class="home-chat-bottom">
-              <span class="home-chat-preview">${escapeHtml(preview)}</span>
-              ${!isDm ? '<span class="home-chat-badge">群</span>' : ''}
-            </span>
-          </span>
-        </button>
+          </button>
+          <button type="button" class="home-chat-pin-btn${c.pinned ? ' active' : ''}" data-mobile-pin-chat="${escapeHtml(c.id)}" title="${c.pinned ? '取消置顶' : '置顶会话'}" aria-label="${c.pinned ? '取消置顶' : '置顶会话'}">📌</button>
+        </div>
       `;
     }).join('');
   }
@@ -3192,7 +3222,8 @@
     const apiKeyRaw = (cardEl.querySelector('.role-api-key')?.value || '').trim();
     const apiModel = (cardEl.querySelector('.role-api-model')?.value || '').trim();
     const rawUrl = (cardEl.querySelector('.role-url-input')?.value || '').trim();
-    return { name, site, backendMode, cliCommand, cliModel, cliArgs, apiBaseUrl, apiKeyRaw, apiModel, rawUrl };
+    const systemPrompt = (cardEl.querySelector('.role-sys-prompt')?.value || '').trim();
+    return { name, site, backendMode, cliCommand, cliModel, cliArgs, apiBaseUrl, apiKeyRaw, apiModel, rawUrl, systemPrompt };
   }
 
   async function testRoleBackend(cardEl) {
@@ -3262,6 +3293,7 @@
         apiBaseUrl: form.apiBaseUrl,
         apiKey: form.apiKeyRaw || '__UNCHANGED__',
         apiModel: form.apiModel,
+        systemPrompt: form.systemPrompt,
         promptMode,
         siteBinding,
       };
@@ -4048,6 +4080,22 @@
     });
 
     el.chatList.addEventListener('click', async (e) => {
+      const pinBtn = e.target.closest('[data-mobile-pin-chat]');
+      if (pinBtn) {
+        e.stopPropagation();
+        const cid = pinBtn.getAttribute('data-mobile-pin-chat');
+        if (!cid) return;
+        try {
+          const res = await apiFetch(`/v1/chats/${encodeURIComponent(cid)}/pin`, { method: 'POST', body: '{}' });
+          const target = state.chats.find(c => c.id === cid);
+          if (target) target.pinned = Boolean(res?.pinned);
+          renderChatPickerList();
+          showToast(res?.pinned ? `📌 已置顶「${res?.name || ''}」` : `已取消置顶「${res?.name || ''}」`);
+        } catch (err) {
+          showToast(`置顶操作失败：${err.message || '请稍后重试'}`);
+        }
+        return;
+      }
       const btn = e.target.closest('[data-pick-chat]');
       if (!btn) return;
       const cid = btn.getAttribute('data-pick-chat');
@@ -4102,6 +4150,25 @@
         }
         return;
       }
+      const mTeamBtn = e.target.closest('[data-mteam-preset]');
+      if (mTeamBtn && state.chatId) {
+        const teamId = mTeamBtn.getAttribute('data-mteam-preset');
+        mTeamBtn.disabled = true;
+        apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/roles/batch-personas`, {
+          method: 'POST',
+          body: JSON.stringify({ teamId }),
+        }).then(res => {
+          if (Array.isArray(res?.roles)) {
+            state.roles = res.roles;
+            renderRolesUI();
+            renderRoleSettings();
+          }
+          showToast(`🎭 已应用「${mTeamBtn.textContent.trim()}」`);
+        }).catch(err => showToast(`应用失败：${err.message || '请稍后重试'}`)).finally(() => {
+          mTeamBtn.disabled = false;
+        });
+        return;
+      }
       if (e.target.closest('.role-test-btn')) testRoleBackend(card);
       if (e.target.closest('.role-save-btn')) saveRoleSetting(roleId, card);
       if (e.target.closest('.role-new-chat-btn')) showNewChatDialog(state.roles.find(role => role.id === roleId));
@@ -4110,6 +4177,15 @@
     el.roleSettingsList.addEventListener('change', (e) => {
       const card = e.target.closest('[data-role-card]');
       if (!card) return;
+      if (e.target.classList.contains('role-persona-select')) {
+        const preset = MOBILE_PERSONA_PRESETS.find(p => p.id === e.target.value);
+        const ta = card.querySelector('.role-sys-prompt');
+        if (preset && ta) {
+          ta.value = preset.systemPrompt;
+          showToast(`已填入「${preset.icon} ${preset.name}」人设，点「保存」生效`);
+        }
+        return;
+      }
       if (e.target.classList.contains('role-cli-select')) {
         const wrap = card.querySelector('[data-custom-cli-wrap]');
         if (wrap) wrap.classList.toggle('hidden', e.target.value !== 'custom');
