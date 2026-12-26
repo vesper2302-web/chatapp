@@ -1051,6 +1051,31 @@ export async function createMobileGateway(options = {}) {
         const divider = localStore.insertTopicDivider(id, body.label || '新话题')
         return json(response, 201, { ok: true, message: publicMessage(divider) })
       }
+      if (action === 'fork' && !itemId && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const body = await jsonBody(request, true)
+        const result = localStore.forkChat(id, {
+          upToMessageId: typeof body?.upToMessageId === 'string' ? body.upToMessageId.trim() : '',
+          name: typeof body?.name === 'string' ? body.name.trim() : '',
+        })
+        return json(response, 201, {
+          ok: true,
+          id: result.chat.id,
+          name: result.chat.name,
+          copiedMessageCount: result.copiedMessageCount,
+          forkedFromChatId: result.forkedFromChatId,
+          forkedFromMessageId: result.forkedFromMessageId,
+          chat: {
+            id: result.chat.id,
+            name: result.chat.name,
+            kind: result.chat.kind,
+            pinned: Boolean(result.chat.pinned),
+          },
+          roles: result.roles.map(r => ({
+            id: r.id, name: r.name, site: r.site, backendMode: r.backendMode,
+          })),
+        })
+      }
       if (action === 'messages' && !itemId && !tail && method === 'GET') {
         const afterSeq = Number(url.searchParams.get('afterSeq') ?? 0)
         const limit = Number(url.searchParams.get('limit') ?? 50)

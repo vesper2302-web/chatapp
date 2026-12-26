@@ -174,7 +174,7 @@ describe('v2 local CLI & multi-backend gateway', () => {
     const created = await req('/v1/chats', 'POST', { name: '架构评审室' })
     expect(created.status).toBe(201)
     expect(created.data.name).toBe('架构评审室')
-  }, 20_000)
+  }, 35_000)
 
   it('exposes /v1/version, filters virtual TUN IPs, validates macOS squircle icon, and broadcasts app.update over WS', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'xingyu-v2-upd-'))

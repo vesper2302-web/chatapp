@@ -4549,6 +4549,7 @@
     // WeChat-style long-press / right-click bubble popover menu
     const bubbleMenu = $('bubbleMenu');
     const btnBubbleStar = $('btnBubbleStar');
+    const btnBubbleFork = $('btnBubbleFork');
     const btnBubbleCopy = $('btnBubbleCopy');
     const btnBubbleQuote = $('btnBubbleQuote');
     const btnBubbleDelete = $('btnBubbleDelete');
@@ -4710,6 +4711,27 @@
         const target = menuMessage;
         hideBubbleMenu();
         if (target) void toggleMobileStar(target.id);
+      });
+    }
+    if (btnBubbleFork) {
+      btnBubbleFork.addEventListener('click', async () => {
+        const target = menuMessage;
+        hideBubbleMenu();
+        if (!target || !state.chatId) return;
+        try {
+          const res = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/fork`, {
+            method: 'POST',
+            body: JSON.stringify({ upToMessageId: target.id }),
+          });
+          await loadChats();
+          if (res?.id) {
+            await selectChat(res.id);
+            el.navRoot?.classList.add('in-chat');
+          }
+          showToast(`🔀 已分叉「${res?.name || '分支'}」（${res?.copiedMessageCount ?? 0} 条上下文）`);
+        } catch (err) {
+          showToast(`分叉失败：${err.message || '请稍后重试'}`);
+        }
       });
     }
     if (btnBubbleCopy) {

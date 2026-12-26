@@ -671,6 +671,7 @@
               <div class="msg-actions">
                 ${!isUser && m.content ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
                 <button type="button" class="msg-action-btn ${m.starred ? 'starred' : ''}" data-star="${escapeHtml(m.id)}">${m.starred ? '★ 已收藏' : '☆ 收藏'}</button>
+                <button type="button" class="msg-action-btn" data-fork="${escapeHtml(m.id)}" title="从此消息分叉出新会话，保留截至此处的上下文">🔀 分叉</button>
                 <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
                 <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
                 ${isUser ? `<button type="button" class="msg-action-btn" data-edit="${escapeHtml(m.id)}">✏️ 编辑</button>` : ''}
@@ -1350,7 +1351,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/export', '/stop', '/clear'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/export', '/stop', '/clear'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1371,6 +1372,8 @@
           }
         } else if (lower === '/bookmarks' || lower === '/star') {
           await openBookmarks('all');
+        } else if (lower === '/fork') {
+          await forkCurrentChat('', arg);
         } else if (lower === '/export') {
           void exportCurrentChat(arg.toLowerCase() === 'json' ? 'json' : 'md');
         } else if (lower === '/stop') {
@@ -2033,6 +2036,23 @@
     if (state.lastRev > 0) void syncDeltaSinceLastRev();
   });
 
+  async function forkCurrentChat(upToMessageId = '', name = '') {
+    if (!state.chatId) return;
+    try {
+      const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/fork`, {
+        method: 'POST',
+        body: JSON.stringify({ ...(upToMessageId ? { upToMessageId } : {}), ...(name ? { name } : {}) }),
+      });
+      const { chats } = await api('/v1/chats');
+      state.chats = chats || state.chats;
+      renderChatList();
+      if (res?.id) await selectChat(res.id);
+      showToast(`🔀 已分叉新会话「${res?.name || '分支'}」（保留 ${res?.copiedMessageCount ?? 0} 条上下文）`, 3200);
+    } catch (err) {
+      showToast(`分叉失败：${err.message}`);
+    }
+  }
+
   // v3.6 Bookmarks Drawer
   let bookmarkScope = 'all';
   async function loadBookmarksList(scope = bookmarkScope) {
@@ -2329,6 +2349,11 @@
       } catch (err) {
         showToast(`收藏失败：${err.message}`);
       }
+      return;
+    }
+    const forkId = e.target.closest('[data-fork]')?.dataset.fork;
+    if (forkId && state.chatId) {
+      void forkCurrentChat(forkId);
       return;
     }
     const copyId = e.target.closest('[data-copy]')?.dataset.copy;

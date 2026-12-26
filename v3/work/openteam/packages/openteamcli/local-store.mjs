@@ -398,6 +398,127 @@ export function createLocalChatStore(options = {}) {
     return chat
   }
 
+  function forkChat(chatId, { upToMessageId = '', name = '' } = {}) {
+    const sourceChat = store.chatsById[chatId]
+    if (!sourceChat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+
+    const activeMsgs = (sourceChat.messageIds || [])
+      .map(mid => store.messagesById[mid])
+      .filter(m => m && !m.gone && !(m.type === 'assistant' && m.status === 'pending'))
+      .sort((a, b) => (a.seq || 0) - (b.seq || 0))
+
+    let slicedMsgs = activeMsgs
+    let targetMsg = null
+    if (upToMessageId) {
+      targetMsg = activeMsgs.find(m => m.id === upToMessageId)
+      if (!targetMsg) {
+        throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
+      }
+      slicedMsgs = activeMsgs.filter(m => (m.seq || 0) <= (targetMsg.seq || 0))
+    }
+
+    const now = Date.now()
+    const newChatId = `chat-${randomUUID().slice(0, 10)}`
+    const baseName = String(sourceChat.name || '星语对话').replace(/\s*·\s*分支(\s*\d+)?$/, '').trim() || '星语对话'
+    const cleanName = String(name || '').trim() || `${baseName} · 分支`
+
+    const roleIdMap = new Map()
+    const newRoles = []
+    ;(sourceChat.roleIds || []).forEach((oldRid, idx) => {
+      const srcRole = store.rolesById[oldRid]
+      if (!srcRole) return
+      const newRid = `${newChatId}-r${idx + 1}-${randomUUID().slice(0, 4)}`
+      roleIdMap.set(oldRid, newRid)
+      const clonedRole = {
+        ...srcRole,
+        id: newRid,
+        chatId: newChatId,
+        status: 'ready',
+        createdAt: now,
+        updatedAt: now,
+      }
+      delete clonedRole.lastPromptMessageId
+      delete clonedRole.lastError
+      store.rolesById[newRid] = clonedRole
+      newRoles.push(clonedRole)
+    })
+
+    const msgIdMap = new Map()
+    for (const m of slicedMsgs) {
+      msgIdMap.set(m.id, `msg-${randomUUID().slice(0, 12)}`)
+    }
+
+    const newMessageIds = []
+    let nextSeq = 1
+    for (const srcMsg of slicedMsgs) {
+      const newMid = msgIdMap.get(srcMsg.id)
+      const remappedTargets = Array.isArray(srcMsg.targetRoleIds)
+        ? srcMsg.targetRoleIds.map(rid => roleIdMap.get(rid) || rid)
+        : undefined
+      let remappedDelivery = undefined
+      if (srcMsg.deliveryStatus && typeof srcMsg.deliveryStatus === 'object') {
+        remappedDelivery = {}
+        for (const [k, v] of Object.entries(srcMsg.deliveryStatus)) {
+          remappedDelivery[roleIdMap.get(k) || k] = v
+        }
+      }
+      const remappedRefs = Array.isArray(srcMsg.references)
+        ? srcMsg.references.map(ref => ({ ...ref, messageId: msgIdMap.get(ref.messageId) || ref.messageId }))
+        : undefined
+      const clonedMsg = {
+        ...srcMsg,
+        id: newMid,
+        chatId: newChatId,
+        seq: nextSeq++,
+        starred: false,
+        starredAt: 0,
+        ...(srcMsg.roleId ? { roleId: roleIdMap.get(srcMsg.roleId) || srcMsg.roleId } : {}),
+        ...(remappedTargets ? { targetRoleIds: remappedTargets } : {}),
+        ...(remappedDelivery ? { deliveryStatus: remappedDelivery } : {}),
+        ...(srcMsg.sourceMessageId ? { sourceMessageId: msgIdMap.get(srcMsg.sourceMessageId) || srcMsg.sourceMessageId } : {}),
+        ...(Array.isArray(srcMsg.sourceMessageIds)
+          ? { sourceMessageIds: srcMsg.sourceMessageIds.map(id => msgIdMap.get(id) || id) }
+          : {}),
+        ...(remappedRefs ? { references: remappedRefs } : {}),
+        ...(Array.isArray(srcMsg.attachments)
+          ? { attachments: srcMsg.attachments.map(a => ({ ...a, ...(Array.isArray(a.readBy) ? { readBy: [...a.readBy] } : {}) })) }
+          : {}),
+      }
+      store.messagesById[newMid] = clonedMsg
+      newMessageIds.push(newMid)
+    }
+
+    const newChat = {
+      id: newChatId,
+      name: cleanName,
+      kind: sourceChat.kind || 'group',
+      pinned: false,
+      autoTitled: true,
+      forkedFromChatId: sourceChat.id,
+      forkedFromMessageId: targetMsg?.id || '',
+      roleIds: newRoles.map(r => r.id),
+      messageIds: newMessageIds,
+      nextMessageSeq: nextSeq,
+      createdAt: now,
+      updatedAt: now,
+    }
+    store.chatsById[newChatId] = newChat
+    const srcIdx = store.chatOrder.indexOf(sourceChat.id)
+    if (srcIdx >= 0) store.chatOrder.splice(srcIdx + 1, 0, newChatId)
+    else store.chatOrder.push(newChatId)
+    store.currentChatId = newChatId
+    persist()
+    notify(newChatId)
+    return {
+      ok: true,
+      chat: newChat,
+      roles: newRoles,
+      copiedMessageCount: newMessageIds.length,
+      forkedFromChatId: sourceChat.id,
+      forkedFromMessageId: targetMsg?.id || '',
+    }
+  }
+
   function updateChat(chatId, { name, pinned }) {
     const chat = store.chatsById[chatId]
     if (!chat) return null
@@ -1429,6 +1550,7 @@ export function createLocalChatStore(options = {}) {
     getBackendOverride,
     setBackendOverride,
     createChat,
+    forkChat,
     updateChat,
     deleteChat,
     addRole,

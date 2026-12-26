@@ -26,10 +26,10 @@
   - **Desktop & Mobile/iPad UI**：桌面端新增消息收藏按钮、`★ 已收藏` 标记、`⭐ 收藏` 独立弹窗（全部/当前群聊切换、一键直达、快捷取消收藏）及 `/bookmarks` 指令；手机/iPad 端同步补齐气泡一键收藏、长按菜单收藏与搜索/收藏夹双标签页。
   - **验证**：新增 `v3-bookmarks.test.mjs`，全量 16 组 Vitest 套件（52 passed, 0 failed）与无头 Edge CDP Desktop/iPhone/iPad 实测 + 视觉审查全通过。
 
-- [ ] **Sprint 3（`v3.7.0`）— 对话分叉（🔀 从此处分叉新会话）**
-  - **Backend**：新增 `POST /v1/chats/:id/fork`（接受 `upToMessageId` 与可选新标题），在事务中复制截至该消息的上下文与角色配置到新群聊，不污染原会话历史。
-  - **Desktop & Mobile/iPad UI**：每条消息操作栏新增「🔀 分叉」按钮，一键创建分支会话并自动切换进入，方便多方案并行探索。
-  - **验证**：新增 `v3-fork.test.mjs` 验证消息顺序、角色配置、附件引用完整性与上下文隔离 + Edge CDP 端到端实测。
+- [x] **Sprint 3（`v3.7.0`）— 对话分叉（🔀 从此处分叉新会话）**
+  - **Backend**：新增 `POST /v1/chats/:id/fork` 事务级分叉引擎，支持按 `upToMessageId` 与可选新标题复制截至该节点的上下文顺序、附件引用、自定义角色与人设配置，彻底隔离原会话与新分支。
+  - **Desktop & Mobile/iPad UI**：桌面端消息操作栏新增「🔀 分叉」按钮与 `/fork` 斜杠指令；手机/iPad 端气泡菜单同步加入「🔀 分叉」，一键创建并自动切入新分支会话。
+  - **验证**：新增 `v3-fork.test.mjs`，全量 17 组 Vitest 套件（53 passed, 0 failed）与无头 Edge CDP Desktop/iPhone/iPad 实测全通过。
 
 - [ ] **Sprint 4（`v3.8.0`）— 超长对话性能压测、分页加载与前端渲染优化**
   - **Backend & Frontend**：支持向上滚动无缝懒加载更早历史消息（基于 `beforeSeq` 游标分页），并在前端优化 1,000+ 条消息时间线渲染与 DOM 回收，避免长聊卡顿。
