@@ -66,6 +66,9 @@ describe('v2 local CLI & multi-backend gateway', () => {
       token: 'v2-test-token',
       standaloneMode: true,
       storePath: join(dir, 'store.json'),
+      disableDpapi: true,
+      skipMcpCliSync: true,
+      skipMcpAutoDiscover: true,
       runLocalCli: mockRunLocalCli,
       runHttpApi: mockRunHttpApi,
     })

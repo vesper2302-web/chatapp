@@ -94,6 +94,9 @@
   - **Desktop & Mobile/iPad UI**：桌面端顶栏新增「☑️ 多选」按钮与 `/select` 指令、勾选高亮与底部浮层操作栏（全选当前 / 清空 / 📋 合并复制 Markdown / ⭐ 批量收藏 / 🗑️ 批量删除与 30 分钟撤销全部）；手机/iPad 端同步上线多选模式与底部贴靠批量操作条。
   - **验证**：新增 `v3-batch-ops.test.mjs`，全量 28 组 Vitest 套件（66 passed, 0 failed）+ 无头 Edge CDP 桌面批量收藏→手机收藏夹跨端同步及手机端多选操作实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 17（`v3.21.0`）— 存储与数据库自检中心（SQLite `integrity_check` / `VACUUM` 压缩 / 孤儿附件垃圾回收）**
-  - **Backend & SQLite**：新增 `GET /v1/system/storage/audit`（执行 SQLite `PRAGMA quick_check`、`page_count`/`freelist_count` 碎片统计、WAL 文件体积统计、扫描未被引用的孤儿上传附件及已过期软删除墓碑条数）与 `POST /v1/system/storage/cleanup`（安全执行过期墓碑清理、孤儿附件回收、`WAL checkpoint(TRUNCATE)` 与 `VACUUM` 空间压缩，释放磁盘体积并记录操作报告）。
-  - **Desktop & Mobile/iPad UI**：桌面端统计与存储仪表盘及手机/iPad 设置页上线「🧹 存储体检与一键清理」卡片，展示数据库健康度、可回收碎片与孤儿附件体积，一键清理并实时刷新统计；新增 `v3-storage-maintenance.test.mjs` 与无头 Edge CDP 全端验证。
+- [x] **Sprint 17（`v3.21.0`）— 存储与数据库自检中心（SQLite `quick_check` / `VACUUM` 压缩 / 孤儿附件垃圾回收）**
+  - **Backend & SQLite**：新增 `GET /v1/storage/audit`（执行 SQLite `PRAGMA quick_check` 完整性校验、`page_count`/`freelist_count` 碎片与 WAL 体积统计、扫描未引用孤儿附件及过期软删除墓碑）与 `POST /v1/storage/cleanup`（安全清理过期墓碑与孤儿附件、严格保护 30 分钟撤销池内附件、执行 `WAL checkpoint(TRUNCATE)` + `VACUUM` 空间压缩）。
+  - **Desktop & Mobile/iPad UI**：桌面端统计与存储仪表盘（支持 `/cleanup` 指令）及手机/iPad 设置页上线「🩺 存储健康体检与一键清理」卡片与按钮，展示完整性状态、库/WAL/碎片/孤儿体积并支持一键压缩刷新；新增 `v3-storage-maintenance.test.mjs`，全量 29 组 Vitest 套件（67 passed, 0 failed）+ 无头 Edge CDP 全端实测 + 独立视觉复核通过。
+
+- [ ] **Sprint 18（`v3.22.0`）— 智能 `@角色` 提及补全弹层 + 语音朗读倍速调节（0.8×–2.0×）**
+  - **Desktop & Mobile/iPad UX**：在输入框键入 `@` 自动弹出本群 AI 角色（及 `@全体`）快捷补全菜单，支持鼠标点击与键盘 `↑/↓/Enter/Esc` 极速选择，选中后自动锁定或追加该目标 AI 发言人；同时为全端 TTS 语音朗读新增 `0.8× / 1.0× / 1.25× / 1.5× / 2.0×` 倍速切换与持久化存储，配合 E2E 自动化验证与视觉 QA 复核。

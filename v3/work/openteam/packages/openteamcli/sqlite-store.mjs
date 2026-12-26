@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
@@ -876,8 +876,213 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       messages: msgs,
       tombstones,
       lastBackupDate: getMeta('last_backup_date', ''),
+      lastCleanupAt: Number(getMeta('last_cleanup_at', '0')) || 0,
       backups: listBackups(),
       vault: vault?.info?.() || { mode: 'none', encrypted: false },
+    }
+  }
+
+  function safeFileSize(p) {
+    if (!p || !existsSync(p)) return 0
+    try { return Number(statSync(p).size || 0) } catch { return 0 }
+  }
+
+  function collectReferencedAttachmentIds({ includeTombstones = true } = {}) {
+    const referenced = new Set()
+    const sql = includeTombstones
+      ? 'SELECT data_json FROM messages'
+      : 'SELECT data_json FROM messages WHERE gone = 0'
+    const rows = db.prepare(sql).all()
+    for (const r of rows) {
+      if (!r.data_json || !r.data_json.includes('att-')) continue
+      try {
+        const parsed = JSON.parse(r.data_json)
+        for (const a of (parsed.attachments || [])) {
+          if (a?.id) referenced.add(String(a.id))
+        }
+      } catch {}
+    }
+    return referenced
+  }
+
+  function auditStorage({ attachmentsDir = '' } = {}) {
+    let integrityMessages = ['ok']
+    let integrityOk = true
+    try {
+      const qcRows = db.prepare('PRAGMA quick_check').all()
+      integrityMessages = qcRows.map(r => String(Object.values(r)[0] ?? '')).filter(Boolean)
+      integrityOk = integrityMessages.length === 1 && integrityMessages[0].toLowerCase() === 'ok'
+    } catch (err) {
+      integrityOk = false
+      integrityMessages = [String(err?.message || err)]
+    }
+
+    const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size || 4096)
+    const pageCount = Number(db.prepare('PRAGMA page_count').get()?.page_count || 0)
+    const freelistCount = Number(db.prepare('PRAGMA freelist_count').get()?.freelist_count || 0)
+    const reclaimableDbBytes = pageSize * freelistCount
+
+    const dbBytes = isFile ? safeFileSize(effectivePath) : (pageSize * pageCount)
+    const walBytes = isFile ? safeFileSize(`${effectivePath}-wal`) : 0
+    const shmBytes = isFile ? safeFileSize(`${effectivePath}-shm`) : 0
+
+    const cutoff = Date.now() - TOMBSTONE_TTL_MS
+    const tombstones = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE gone = 1').get()?.c || 0
+    const expiredTombstones = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE gone = 1 AND deleted_at > 0 AND deleted_at < ?').get(cutoff)?.c || 0
+
+    const referencedIds = collectReferencedAttachmentIds({ includeTombstones: true })
+    const dbAttRows = db.prepare('SELECT id, size, disk_path FROM attachments').all()
+    const orphanIds = new Set()
+    const seenIds = new Set()
+    let totalAttachmentBytes = 0
+    let orphanAttachmentBytes = 0
+
+    for (const row of dbAttRows) {
+      const aid = String(row.id || '')
+      if (!aid) continue
+      seenIds.add(aid)
+      const diskSize = row.disk_path ? safeFileSize(row.disk_path) + safeFileSize(row.disk_path.replace(/\.bin$/, '.json')) : 0
+      const sz = diskSize > 0 ? diskSize : Number(row.size || 0)
+      totalAttachmentBytes += sz
+      if (!referencedIds.has(aid)) {
+        orphanIds.add(aid)
+        orphanAttachmentBytes += sz
+      }
+    }
+
+    if (attachmentsDir && existsSync(attachmentsDir)) {
+      try {
+        const files = readdirSync(attachmentsDir)
+        for (const f of files) {
+          if (!/\.(bin|json)$/.test(f)) continue
+          const aid = f.replace(/\.(bin|json)$/, '')
+          const full = join(attachmentsDir, f)
+          const sz = safeFileSize(full)
+          if (!seenIds.has(aid)) {
+            totalAttachmentBytes += sz
+            if (!referencedIds.has(aid)) {
+              orphanIds.add(aid)
+              orphanAttachmentBytes += sz
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return {
+      checkedAt: Date.now(),
+      engine: 'sqlite-wal',
+      fts5: ftsEnabled,
+      integrityOk,
+      integrityMessages,
+      dbBytes,
+      walBytes,
+      shmBytes,
+      totalDbBytes: dbBytes + walBytes + shmBytes,
+      pageSize,
+      pageCount,
+      freelistCount,
+      reclaimableDbBytes,
+      tombstones,
+      expiredTombstones,
+      totalAttachmentCount: seenIds.size + [...orphanIds].filter(id => !seenIds.has(id)).length,
+      totalAttachmentBytes,
+      orphanAttachmentCount: orphanIds.size,
+      orphanAttachmentBytes,
+      totalReclaimableBytes: reclaimableDbBytes + walBytes + orphanAttachmentBytes,
+      lastCleanupAt: Number(getMeta('last_cleanup_at', '0')) || 0,
+    }
+  }
+
+  function cleanupStorage({
+    attachmentsDir = '',
+    vacuum = true,
+    purgeTombstones = true,
+    purgeOrphanAttachments = true,
+    purgeAllTombstones = false,
+  } = {}) {
+    const before = auditStorage({ attachmentsDir })
+    let purgedTombstones = 0
+    if (purgeAllTombstones) {
+      const goneRows = db.prepare('SELECT id FROM messages WHERE gone = 1').all()
+      for (const r of goneRows) syncFtsRow(r.id, '', '', 1)
+      purgedTombstones = db.prepare('DELETE FROM messages WHERE gone = 1').run().changes || 0
+    } else if (purgeTombstones) {
+      purgedTombstones = purgeExpiredTombstones()
+    }
+
+    const removedOrphanIds = []
+    let removedOrphanFiles = 0
+    let reclaimedAttachmentBytes = 0
+
+    if (purgeOrphanAttachments) {
+      const referencedIds = collectReferencedAttachmentIds({ includeTombstones: true })
+      const dbAttRows = db.prepare('SELECT id, disk_path FROM attachments').all()
+      for (const row of dbAttRows) {
+        const aid = String(row.id || '')
+        if (!aid || referencedIds.has(aid)) continue
+        removedOrphanIds.push(aid)
+        if (row.disk_path) {
+          const binSz = safeFileSize(row.disk_path)
+          const metaPath = row.disk_path.replace(/\.bin$/, '.json')
+          const metaSz = safeFileSize(metaPath)
+          if (existsSync(row.disk_path)) {
+            try { rmSync(row.disk_path, { force: true }); removedOrphanFiles++; reclaimedAttachmentBytes += binSz } catch {}
+          }
+          if (metaPath !== row.disk_path && existsSync(metaPath)) {
+            try { rmSync(metaPath, { force: true }); removedOrphanFiles++; reclaimedAttachmentBytes += metaSz } catch {}
+          }
+        }
+        db.prepare('DELETE FROM attachments WHERE id = ?').run(aid)
+      }
+
+      if (attachmentsDir && existsSync(attachmentsDir)) {
+        try {
+          for (const f of readdirSync(attachmentsDir)) {
+            if (!/\.(bin|json)$/.test(f)) continue
+            const aid = f.replace(/\.(bin|json)$/, '')
+            if (referencedIds.has(aid)) continue
+            const full = join(attachmentsDir, f)
+            const sz = safeFileSize(full)
+            try {
+              rmSync(full, { force: true })
+              removedOrphanFiles++
+              reclaimedAttachmentBytes += sz
+              if (!removedOrphanIds.includes(aid)) removedOrphanIds.push(aid)
+            } catch {}
+          }
+        } catch {}
+      }
+    }
+
+    let vacuumed = false
+    if (vacuum) {
+      try {
+        if (isFile) db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+        db.exec('VACUUM;')
+        if (isFile) db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+        vacuumed = true
+      } catch (err) {
+        console.warn(`[v3-sqlite] vacuum warning: ${err?.message || err}`)
+      }
+    }
+
+    const cleanedAt = Date.now()
+    setMeta('last_cleanup_at', String(cleanedAt))
+    const after = auditStorage({ attachmentsDir })
+    const reclaimedDbBytes = Math.max(0, before.totalDbBytes - after.totalDbBytes)
+    return {
+      ok: true,
+      cleanedAt,
+      vacuumed,
+      purgedTombstones,
+      removedOrphanIds,
+      removedOrphanFiles,
+      reclaimedAttachmentBytes,
+      reclaimedDbBytes,
+      totalFreedBytes: reclaimedDbBytes + reclaimedAttachmentBytes,
+      before,
+      after,
     }
   }
 
@@ -1006,6 +1211,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     ensureDailyBackup,
     listBackups,
     stats,
+    auditStorage,
+    cleanupStorage,
     close,
     TOMBSTONE_TTL_MS,
   }

@@ -857,6 +857,19 @@ export async function createMobileGateway(options = {}) {
       if (method === 'GET' && url.pathname === '/v1/storage/stats') {
         return json(response, 200, { ok: true, ...localStore.getStorageStats() })
       }
+      if (method === 'GET' && url.pathname === '/v1/storage/audit') {
+        return json(response, 200, { ok: true, ...localStore.auditStorage() })
+      }
+      if (method === 'POST' && url.pathname === '/v1/storage/cleanup') {
+        const body = await jsonBody(request)
+        const res = localStore.cleanupStorage({
+          vacuum: body?.vacuum !== false,
+          purgeTombstones: body?.purgeTombstones !== false,
+          purgeOrphanAttachments: body?.purgeOrphanAttachments !== false,
+          purgeAllTombstones: Boolean(body?.purgeAllTombstones),
+        })
+        return json(response, 200, { ...res, stats: localStore.getStorageStats() })
+      }
       if (method === 'POST' && url.pathname === '/v1/storage/backup') {
         const res = localStore.createBackup('manual')
         return json(response, res.ok ? 200 : 400, { ...res, stats: localStore.getStorageStats() })

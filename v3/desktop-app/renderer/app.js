@@ -1433,7 +1433,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/select', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/select', '/export', '/import', '/stop', '/clear', '/stats', '/cleanup', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1468,8 +1468,9 @@
           }
         } else if (lower === '/select') {
           setBatchMode(!batchMode);
-        } else if (lower === '/stats' || lower === '/help') {
-          await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
+        } else if (lower === '/stats' || lower === '/cleanup' || lower === '/help') {
+          await openHelpStats((lower === '/stats' || lower === '/cleanup') ? 'stats' : 'shortcuts');
+          if (lower === '/cleanup') $('btnCleanupStorage')?.click();
         } else if (lower === '/import') {
           $('importChatInput')?.click();
         } else if (lower === '/export') {
@@ -2548,9 +2549,20 @@
       }
     }
     if (storGrid) {
+      const fmtSize = (n) => {
+        const b = Number(n || 0);
+        if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+        if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+        return `${b} B`;
+      };
       storGrid.innerHTML = '<div class="stat-card"><div class="stat-value">读取中…</div><div class="stat-label">SQLite WAL</div></div>';
+      const auditBox = $('storageAuditBanner');
+      if (auditBox) auditBox.innerHTML = '<span class="audit-badge ok">🩺 检测中…</span><span class="audit-meta">正在运行 PRAGMA quick_check 与孤儿附件扫描…</span>';
       try {
-        const st = await api('/v1/storage/stats');
+        const [st, au] = await Promise.all([
+          api('/v1/storage/stats'),
+          api('/v1/storage/audit').catch(() => null),
+        ]);
         const vaultLabel = st.vault?.mode === 'dpapi' ? 'DPAPI 加密' : 'AES-256-GCM';
         const bkCount = Array.isArray(st.backups) ? st.backups.length : 0;
         storGrid.innerHTML = [
@@ -2561,6 +2573,13 @@
           ['30分撤销池', `${st.tombstones || 0} 条`],
           ['热备快照', `${bkCount} 份 (${st.lastBackupDate || '今日'})`],
         ].map(([k, v]) => `<div class="stat-card"><div class="stat-value">${escapeHtml(v)}</div><div class="stat-label">${escapeHtml(k)}</div></div>`).join('');
+        if (auditBox && au) {
+          const badge = au.integrityOk
+            ? '<span class="audit-badge ok">✅ 数据库完整正常</span>'
+            : '<span class="audit-badge warn">⚠️ 完整性告警</span>';
+          const details = `库文件 ${fmtSize(au.totalDbBytes)}（WAL ${fmtSize(au.walBytes)} · 碎片 ${fmtSize(au.reclaimableDbBytes)}） · 附件 ${au.totalAttachmentCount || 0} 份（孤儿 ${au.orphanAttachmentCount || 0} 份 / ${fmtSize(au.orphanAttachmentBytes)}） · 过期墓碑 ${au.expiredTombstones || 0} 条`;
+          auditBox.innerHTML = `${badge}<span class="audit-meta">${escapeHtml(details)}</span>`;
+        }
       } catch {
         storGrid.innerHTML = '<div class="stat-card"><div class="stat-value">离线</div><div class="stat-label">无法读取存储状态</div></div>';
       }
@@ -2607,6 +2626,22 @@
       showToast(`📂 已导入会话「${res?.name || '导入对话'}」（${res?.importedMessageCount ?? 0} 条消息）`, 3200);
     } catch (err) {
       showToast(`导入失败：${err.message || '请确认是星语 v3 导出的 JSON 文件'}`, 4000);
+    }
+  });
+  $('btnCleanupStorage')?.addEventListener('click', async () => {
+    const btn = $('btnCleanupStorage');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/v1/storage/cleanup', { method: 'POST', body: JSON.stringify({ vacuum: true, purgeTombstones: true, purgeOrphanAttachments: true }) });
+      const freed = Number(res?.totalFreedBytes || 0);
+      const freedLabel = freed >= 1024 * 1024 ? `${(freed / (1024 * 1024)).toFixed(2)} MB` : (freed >= 1024 ? `${(freed / 1024).toFixed(1)} KB` : `${freed} B`);
+      showToast(`🧹 体检与 VACUUM 压缩完成：清理 ${res?.removedOrphanFiles || 0} 个孤儿附件、${res?.purgedTombstones || 0} 条过期墓碑，释放 ${freedLabel}`, 3800);
+      await renderSessionAndStorageStats();
+      void loadStorageStats();
+    } catch (err) {
+      showToast(`存储清理失败：${err.message || '请稍后重试'}`);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
   $('btnQuickHotBackup')?.addEventListener('click', async () => {

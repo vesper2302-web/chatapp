@@ -5414,12 +5414,38 @@
         showToast(`导入失败：${err.message || '请确认 JSON 格式正确'}`);
       }
     });
+    const formatStorageSummary = (st, au) => {
+      const fmtSz = (n) => {
+        const b = Number(n || 0);
+        if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+        if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+        return `${b} B`;
+      };
+      if (au) {
+        const okTag = au.integrityOk ? '✅ 完整' : '⚠️ 异常';
+        return `${okTag} · ${fmtSz(au.totalDbBytes)} · ${st?.chats || 0} 群聊 · ${st?.messages || 0} 消息 · 孤儿附件 ${au.orphanAttachmentCount || 0}`;
+      }
+      return `SQLite WAL · ${st?.chats || 0} 群聊 · ${st?.messages || 0} 消息 · ${st?.backups?.length || 0} 份热备`;
+    };
+    $('btnMobileCleanupStorage')?.addEventListener('click', async () => {
+      try {
+        const res = await apiFetch('/v1/storage/cleanup', { method: 'POST', body: JSON.stringify({ vacuum: true, purgeTombstones: true, purgeOrphanAttachments: true }) });
+        if ($('mobileStorageSummary')) {
+          $('mobileStorageSummary').textContent = formatStorageSummary(res?.stats, res?.after);
+        }
+        const freed = Number(res?.totalFreedBytes || 0);
+        const label = freed >= 1024 ? `${(freed / 1024).toFixed(1)} KB` : `${freed} B`;
+        showToast(`🧹 存储压缩完成（清理 ${res?.removedOrphanFiles || 0} 孤儿文件 · 释放 ${label}）`);
+      } catch (err) {
+        showToast(`存储清理失败：${err.message || '请稍后重试'}`);
+      }
+    });
     $('btnMobileBackupNow')?.addEventListener('click', async () => {
       try {
         const res = await apiFetch('/v1/storage/backup', { method: 'POST', body: '{}' });
         const st = res?.stats;
         if ($('mobileStorageSummary') && st) {
-          $('mobileStorageSummary').textContent = `SQLite WAL · ${st.messages || 0} 条消息 · ${st.backups?.length || 0} 份热备`;
+          $('mobileStorageSummary').textContent = formatStorageSummary(st, null);
         }
         showToast('💾 SQLite 热备快照已生成');
       } catch (err) {
@@ -5428,9 +5454,12 @@
     });
     el.btnSettings?.addEventListener('click', async () => {
       try {
-        const st = await apiFetch('/v1/storage/stats');
+        const [st, au] = await Promise.all([
+          apiFetch('/v1/storage/stats'),
+          apiFetch('/v1/storage/audit').catch(() => null),
+        ]);
         if ($('mobileStorageSummary') && st) {
-          $('mobileStorageSummary').textContent = `SQLite WAL · ${st.chats || 0} 群聊 · ${st.messages || 0} 消息 · ${st.backups?.length || 0} 份热备`;
+          $('mobileStorageSummary').textContent = formatStorageSummary(st, au);
         }
       } catch {}
     });

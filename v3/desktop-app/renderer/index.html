@@ -581,9 +581,14 @@
       <div id="roleAnalyticsBox" class="role-analytics-box"></div>
       <div class="shortcut-section-title" style="margin-top:12px;">SQLite WAL 本地引擎与保险箱</div>
       <div id="storageStatsGrid" class="stats-grid"></div>
+      <div id="storageAuditBanner" class="storage-audit-banner">
+        <span class="audit-badge ok">🩺 体检就绪</span>
+        <span class="audit-meta">正在检测 SQLite 完整性、页碎片与孤儿附件…</span>
+      </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap;">
         <button id="btnExportHtmlArchive" type="button" class="pill-btn subtle small">📄 导出排版 HTML</button>
         <button id="btnImportChatJson" type="button" class="pill-btn subtle small">📂 导入会话 JSON</button>
+        <button id="btnCleanupStorage" type="button" class="pill-btn subtle small">🧹 体检清理与压缩</button>
         <button id="btnQuickHotBackup" type="button" class="pill-btn active small">💾 立即执行 SQLite 热备</button>
       </div>
       <input id="importChatInput" type="file" accept=".json,application/json" hidden />

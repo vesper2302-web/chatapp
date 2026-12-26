@@ -2146,6 +2146,14 @@ pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFM
     getRev: () => sqlite.getRev(),
     createBackup: (tag) => sqlite.createHotBackup(tag),
     getStorageStats: () => sqlite.stats(),
+    auditStorage: () => sqlite.auditStorage({ attachmentsDir }),
+    cleanupStorage: (opts = {}) => {
+      const res = sqlite.cleanupStorage({ ...opts, attachmentsDir })
+      for (const aid of (res.removedOrphanIds || [])) {
+        memoryAttachments.delete(aid)
+      }
+      return res
+    },
     close,
   }
 }
