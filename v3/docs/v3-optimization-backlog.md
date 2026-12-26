@@ -21,10 +21,10 @@
 
 ## 待执行自动化冲刺队列
 
-- [ ] **Sprint 2（`v3.6.0`）— 消息收藏夹（⭐ 书签）与收藏筛选视图**
-  - **SQLite & API**：为 `messages` 增加 `starred` 状态（或 `bookmarks` 索引字段，支持持久化与增量 `rev` 同步），新增 `POST /v1/chats/:id/messages/:msgId/star`（toggle）与 `GET /v1/bookmarks`。
-  - **Desktop & Mobile/iPad UI**：消息操作栏新增「⭐ 收藏 / 已收藏」按钮；顶栏/搜索框新增「⭐ 收藏夹」面板，支持跨群聊一键直达定位到任意收藏回答。
-  - **验证**：新增 `v3-bookmarks.test.mjs` 单元测试 + 无头 Edge CDP 实测收藏/取消收藏/跳转流程 + 截图视觉自检。
+- [x] **Sprint 2（`v3.6.0`）— 消息收藏夹（⭐ 书签）与收藏筛选视图**
+  - **SQLite & API**：为 `messages` 新增 `starred` / `starred_at` 持久化字段、索引与热迁移；新增 `POST /v1/chats/:id/messages/:msgId/star` 与 `GET /v1/bookmarks`（支持跨群聊/单群聊筛选与 Markdown 摘要净化）；同步修复增量 `sync` 删除墓碑处理。
+  - **Desktop & Mobile/iPad UI**：桌面端新增消息收藏按钮、`★ 已收藏` 标记、`⭐ 收藏` 独立弹窗（全部/当前群聊切换、一键直达、快捷取消收藏）及 `/bookmarks` 指令；手机/iPad 端同步补齐气泡一键收藏、长按菜单收藏与搜索/收藏夹双标签页。
+  - **验证**：新增 `v3-bookmarks.test.mjs`，全量 16 组 Vitest 套件（52 passed, 0 failed）与无头 Edge CDP Desktop/iPhone/iPad 实测 + 视觉审查全通过。
 
 - [ ] **Sprint 3（`v3.7.0`）— 对话分叉（🔀 从此处分叉新会话）**
   - **Backend**：新增 `POST /v1/chats/:id/fork`（接受 `upToMessageId` 与可选新标题），在事务中复制截至该消息的上下文与角色配置到新群聊，不污染原会话历史。

@@ -1460,6 +1460,24 @@ body.platform-darwin .desktop-shell {
 }
 .prompt-tpl-item:hover { background: var(--accent-soft); color: var(--accent-strong); }
 .prompt-tpl-icon { font-size: 14px; flex: none; }
+.msg-star-badge {
+  font-size: 10.5px; color: #d97706; background: rgba(245, 158, 11, 0.14);
+  padding: 0 6px; border-radius: 999px; font-weight: 600;
+}
+[data-theme="dark"] .msg-star-badge { color: #fbbf24; background: rgba(251, 191, 36, 0.16); }
+.msg-action-btn.starred {
+  color: #d97706; border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.12);
+}
+[data-theme="dark"] .msg-action-btn.starred { color: #fbbf24; }
+.msg-row.starred .bubble { box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.35); }
+.bookmark-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.bookmark-row { display: flex; align-items: stretch; gap: 6px; }
+.bookmark-jump-btn { flex: 1; min-width: 0; }
+.bookmark-unstar-btn {
+  flex: none; width: 32px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-soft); color: var(--text-secondary); cursor: pointer; font-size: 16px; font-weight: 600;
+}
+.bookmark-unstar-btn:hover { border-color: var(--danger); color: var(--danger); background: rgba(239, 68, 68, 0.1); }
 :root[data-palette="celadon"] .desktop-bg {
   background: radial-gradient(ellipse 70% 50% at 22% 10%, rgba(44, 122, 115, 0.11), transparent 70%),
               radial-gradient(ellipse 60% 45% at 82% 85%, rgba(61, 145, 137, 0.08), transparent 72%),

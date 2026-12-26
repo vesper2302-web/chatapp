@@ -1,6 +1,6 @@
 {
-  "version": "3.5.0",
+  "version": "3.6.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.5 极速增量同步与效率升级版：新增 AI 回复耗时/字数实时遥测胶囊（Desktop/Mobile/iPad 双端显示）；新增基于 SQLite 全局 rev 的零闪烁断线重连与切回增量同步（GET /v1/sync?sinceRev=N）；桌面端新增「⚡ 模板」快捷提问面板与 Shift+点击 / `/export json` 双格式导出。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.6 消息收藏夹与书签直达版：SQLite 新增 messages.starred/starred_at 持久化索引与增量同步透传；新增 POST /v1/chats/:id/messages/:msgId/star 与 GET /v1/bookmarks 跨群聊筛选接口；桌面端新增「⭐ 收藏」独立收藏夹弹窗（全部/当前群聊切换、一键定位、快速取消收藏与 /bookmarks 指令）；手机/iPad 端同步补齐气泡一键收藏、长按菜单收藏与搜索/收藏夹双标签页；同步修复增量 sync 删除墓碑处理。全程与现行 v2（19310）完全隔离。"
 }

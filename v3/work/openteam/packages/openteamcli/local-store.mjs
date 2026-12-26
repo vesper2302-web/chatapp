@@ -448,6 +448,22 @@ export function createLocalChatStore(options = {}) {
     return { ok: true, message: msg }
   }
 
+  function toggleStarMessage(chatId, messageId, starred) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    const msg = store.messagesById[messageId]
+    if (!msg || msg.chatId !== chatId || msg.gone) {
+      throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
+    }
+    const nextStarred = typeof starred === 'boolean' ? starred : !Boolean(msg.starred)
+    msg.starred = nextStarred
+    msg.starredAt = nextStarred ? Date.now() : 0
+    chat.updatedAt = Date.now()
+    const rev = sqlite.upsertMessageRow(chat, msg)
+    notify(chatId)
+    return { ok: true, starred: msg.starred, starredAt: msg.starredAt, message: msg, rev }
+  }
+
   function exportChat(chatId, format = 'md') {
     const chat = store.chatsById[chatId]
     if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
@@ -465,6 +481,7 @@ export function createLocalChatStore(options = {}) {
           messages: messages.map(m => ({
             id: m.id, seq: m.seq, type: m.type, roleName: m.roleName || (m.type === 'user' ? '我' : '系统'),
             content: m.content, createdAt: m.createdAt, editedAt: m.editedAt,
+            ...(m.starred && { starred: true, starredAt: m.starredAt || 0 }),
             attachments: (m.attachments || []).map(a => ({ id: a.id, type: a.type, fileName: a.fileName, size: a.size, readBy: a.readBy || [] })),
           })),
         }, null, 2),
@@ -485,7 +502,8 @@ export function createLocalChatStore(options = {}) {
       const who = m.type === 'user' ? '我' : (m.roleName || 'AI')
       const ts = m.createdAt ? new Date(m.createdAt).toLocaleString('zh-CN') : ''
       const atts = (m.attachments || []).map(a => `[附件: ${a.fileName || a.id}]`).join(' ')
-      lines.push(`**${who}** _(${ts})_`, '', String(m.content || '').trim() || atts)
+      const starMark = m.starred ? ' ⭐' : ''
+      lines.push(`**${who}**${starMark} _(${ts})_`, '', String(m.content || '').trim() || atts)
       if (atts && String(m.content || '').trim()) lines.push('', `_${atts}_`)
       lines.push('')
     }
@@ -1424,12 +1442,14 @@ export function createLocalChatStore(options = {}) {
     insertTopicDivider,
     postMessage,
     editMessage,
+    toggleStarMessage,
     deleteMessage,
     restoreMessage,
     exportChat,
     retryRole,
     executeRoleReply,
     searchMessages: (q, opts) => sqlite.searchMessages(q, opts),
+    listBookmarks: (opts) => sqlite.listBookmarks(opts),
     getSyncDelta: (sinceRev) => sqlite.getDeltaSince(sinceRev),
     getRev: () => sqlite.getRev(),
     createBackup: (tag) => sqlite.createHotBackup(tag),

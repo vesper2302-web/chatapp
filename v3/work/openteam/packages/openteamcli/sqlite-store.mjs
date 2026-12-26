@@ -65,11 +65,14 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       created_at INTEGER NOT NULL,
       gone INTEGER NOT NULL DEFAULT 0,
       deleted_at INTEGER NOT NULL DEFAULT 0,
+      starred INTEGER NOT NULL DEFAULT 0,
+      starred_at INTEGER NOT NULL DEFAULT 0,
       data_json TEXT NOT NULL,
       rev INTEGER NOT NULL DEFAULT 1
     );
     CREATE INDEX IF NOT EXISTS idx_messages_chat_seq ON messages(chat_id, seq);
     CREATE INDEX IF NOT EXISTS idx_messages_rev ON messages(rev);
+    CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(starred, starred_at DESC);
     CREATE TABLE IF NOT EXISTS attachments (
       id TEXT PRIMARY KEY,
       chat_id TEXT NOT NULL DEFAULT '',
@@ -94,6 +97,9 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
 
   // Safe schema evolution for existing v3 databases
   try { db.exec('ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0') } catch {}
+  try { db.exec('ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0') } catch {}
+  try { db.exec('ALTER TABLE messages ADD COLUMN starred_at INTEGER NOT NULL DEFAULT 0') } catch {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(starred, starred_at DESC)') } catch {}
 
   let ftsEnabled = false
   try {
@@ -210,8 +216,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
           rev = excluded.rev
       `)
       const upsertMsg = db.prepare(`
-        INSERT INTO messages(id, chat_id, seq, type, content, status, role_id, role_name, created_at, gone, deleted_at, data_json, rev)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages(id, chat_id, seq, type, content, status, role_id, role_name, created_at, gone, deleted_at, starred, starred_at, data_json, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           seq = excluded.seq,
           type = excluded.type,
@@ -221,6 +227,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
           role_name = excluded.role_name,
           gone = excluded.gone,
           deleted_at = excluded.deleted_at,
+          starred = excluded.starred,
+          starred_at = excluded.starred_at,
           data_json = excluded.data_json,
           rev = excluded.rev
       `)
@@ -276,6 +284,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
             Number(m.createdAt) || Date.now(),
             m.gone ? 1 : 0,
             Number(m.deletedAt) || 0,
+            m.starred ? 1 : 0,
+            Number(m.starredAt) || 0,
             JSON.stringify(m),
             rev,
           )
@@ -421,8 +431,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       db.prepare('UPDATE chats SET next_seq = ?, updated_at = ?, rev = ? WHERE id = ?')
         .run(Number(chat.nextMessageSeq) || 1, Number(chat.updatedAt) || Date.now(), rev, chat.id)
       db.prepare(`
-        INSERT INTO messages(id, chat_id, seq, type, content, status, role_id, role_name, created_at, gone, deleted_at, data_json, rev)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages(id, chat_id, seq, type, content, status, role_id, role_name, created_at, gone, deleted_at, starred, starred_at, data_json, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           seq = excluded.seq,
           type = excluded.type,
@@ -432,6 +442,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
           role_name = excluded.role_name,
           gone = excluded.gone,
           deleted_at = excluded.deleted_at,
+          starred = excluded.starred,
+          starred_at = excluded.starred_at,
           data_json = excluded.data_json,
           rev = excluded.rev
       `).run(
@@ -446,6 +458,8 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
         Number(msg.createdAt) || Date.now(),
         msg.gone ? 1 : 0,
         Number(msg.deletedAt) || 0,
+        msg.starred ? 1 : 0,
+        Number(msg.starredAt) || 0,
         JSON.stringify(msg),
         rev,
       )
@@ -627,6 +641,53 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     })
   }
 
+  function listBookmarks({ chatId = '', limit = 100 } = {}) {
+    const cap = Math.max(1, Math.min(200, Number(limit) || 100))
+    const rows = chatId
+      ? db.prepare(`
+          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_id, m.role_name,
+                 m.content, m.created_at, m.starred_at, m.data_json
+          FROM messages m JOIN chats c ON c.id = m.chat_id
+          WHERE m.gone = 0 AND m.starred = 1 AND m.chat_id = ?
+          ORDER BY m.starred_at DESC, m.created_at DESC LIMIT ?
+        `).all(chatId, cap)
+      : db.prepare(`
+          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_id, m.role_name,
+                 m.content, m.created_at, m.starred_at, m.data_json
+          FROM messages m JOIN chats c ON c.id = m.chat_id
+          WHERE m.gone = 0 AND m.starred = 1
+          ORDER BY m.starred_at DESC, m.created_at DESC LIMIT ?
+        `).all(cap)
+    return rows.map(r => {
+      let parsed = null
+      try { parsed = JSON.parse(r.data_json) } catch {}
+      const content = String(r.content || '')
+      const clean = content
+        .replace(/```[\s\S]*?```/g, ' [代码] ')
+        .replace(/\$\$[\s\S]*?\$\$/g, ' [公式] ')
+        .replace(/\$[^$\n]+\$/g, m => m.slice(1, -1))
+        .replace(/[*_~`#>]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      const snippet = clean.length > 120 ? `${clean.slice(0, 120)}…` : clean
+      return {
+        messageId: r.id,
+        chatId: r.chat_id,
+        chatName: r.chat_name,
+        seq: Number(r.seq),
+        type: r.type,
+        roleId: r.role_id || null,
+        roleName: r.role_name || (r.type === 'user' ? '我' : '系统'),
+        content,
+        snippet,
+        createdAt: Number(r.created_at),
+        starredAt: Number(r.starred_at) || Number(r.created_at),
+        ...(typeof parsed?.elapsedMs === 'number' && { elapsedMs: parsed.elapsedMs }),
+        ...(typeof parsed?.charCount === 'number' && { charCount: parsed.charCount }),
+      }
+    })
+  }
+
   function getDeltaSince(sinceRev = 0) {
     const floor = Math.max(0, Number(sinceRev) || 0)
     const currentRev = getRev()
@@ -765,6 +826,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     restoreTombstone,
     purgeExpiredTombstones,
     searchMessages,
+    listBookmarks,
     getDeltaSince,
     registerAttachmentRecord,
     markAttachmentsReadBy,

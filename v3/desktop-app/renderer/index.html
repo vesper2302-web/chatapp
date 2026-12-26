@@ -191,6 +191,7 @@
           <h1 id="chatTitle">星语群聊</h1>
           <div class="stage-actions">
             <button id="btnGlobalSearch" class="pill-btn subtle" type="button" title="全文搜索历史消息 (Ctrl+K)">🔍 搜索</button>
+            <button id="btnBookmarks" class="pill-btn subtle" type="button" title="打开跨群聊消息收藏夹">⭐ 收藏</button>
             <button id="btnTopicDivider" class="pill-btn subtle" type="button" title="插入「新话题」分隔线（截断 AI 上下文，保留界面记录）">✂ 新话题</button>
             <button id="btnExportChat" class="pill-btn subtle" type="button" title="导出当前会话为 Markdown（按住 Shift 点击导出 JSON）">📥 导出</button>
             <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
@@ -472,6 +473,21 @@
         <button type="submit" class="pill-btn active">保存并同步所有 AI</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Global Bookmarks Dialog (v3.6) -->
+  <dialog id="bookmarksDialog" class="modal-dialog search-dialog">
+    <div class="modal-head">
+      <h3>⭐ 消息收藏夹</h3>
+      <button id="btnCloseBookmarks" class="mini-close" type="button">×</button>
+    </div>
+    <div class="bookmark-tabs" id="bookmarkTabs">
+      <button type="button" class="pill-btn subtle small active" data-bm-scope="all">全部群聊</button>
+      <button type="button" class="pill-btn subtle small" data-bm-scope="current">当前群聊</button>
+    </div>
+    <div id="bookmarksResults" class="search-results-list">
+      <div class="search-empty-hint">暂无收藏消息，点击任意消息下方的「☆ 收藏」即可收入此处。</div>
+    </div>
   </dialog>
 
   <!-- Global Full-Text Search Dialog (Ctrl/Cmd + K) -->

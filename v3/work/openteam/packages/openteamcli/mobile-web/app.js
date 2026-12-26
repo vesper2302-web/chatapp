@@ -1577,9 +1577,10 @@
       if (!isUser && mChars > 0 && metricParts.length) metricParts.push(`${mChars} 字`);
       const metricHtml = metricParts.length ? `<span class="msg-metric-tag">${escapeHtml(metricParts.join(' · '))}</span>` : '';
 
+      const starBtnHtml = `<button type="button" class="msg-star-btn ${m.starred ? 'starred' : ''}" data-mobile-star="${escapeHtml(m.id)}" title="${m.starred ? '取消收藏' : '收藏此消息'}" aria-label="${m.starred ? '取消收藏' : '收藏'}">${m.starred ? '★' : '☆'}</button>`;
       const metaHtml = isUser
-        ? ''
-        : `<div class="msg-meta"><span class="msg-author ${kind}">${escapeHtml(authorName)}</span><time>${escapeHtml(formatTime(ts))}</time>${metricHtml}</div>`;
+        ? (m.starred ? `<div class="msg-meta user-star-meta"><span class="msg-star-badge">★ 已收藏</span></div>` : '')
+        : `<div class="msg-meta"><span class="msg-author ${kind}">${escapeHtml(authorName)}</span><time>${escapeHtml(formatTime(ts))}</time>${metricHtml}${starBtnHtml}</div>`;
 
       const allAttachments = Array.isArray(m.attachments) ? m.attachments : [];
       const stickerAttachments = !isUser ? allAttachments.filter(isLocalStickerAttachment) : [];
@@ -2828,8 +2829,16 @@
               }
               return true;
             }
+            let changed = false;
+            if (Array.isArray(delta.deletedMessageIds)) {
+              for (const d of delta.deletedMessageIds) {
+                if (d.chatId === chatId && state.messagesById.has(d.id)) {
+                  removeMessage(d.id);
+                  changed = true;
+                }
+              }
+            }
             if (Array.isArray(delta.messages)) {
-              let changed = false;
               for (const row of delta.messages) {
                 if (row.chatId !== chatId) continue;
                 if (row.gone) {
@@ -4539,6 +4548,7 @@
 
     // WeChat-style long-press / right-click bubble popover menu
     const bubbleMenu = $('bubbleMenu');
+    const btnBubbleStar = $('btnBubbleStar');
     const btnBubbleCopy = $('btnBubbleCopy');
     const btnBubbleQuote = $('btnBubbleQuote');
     const btnBubbleDelete = $('btnBubbleDelete');
@@ -4568,6 +4578,7 @@
       activeBubbleEl.classList.add('menu-active');
 
       const hasText = Boolean(message.content && message.content.trim());
+      if (btnBubbleStar) btnBubbleStar.textContent = message.starred ? '★ 取消收藏' : '☆ 收藏';
       btnBubbleCopy.classList.toggle('hidden', !hasText);
       bubbleMenuSep.classList.toggle('hidden', !hasText);
       if (btnBubbleDelete) {
@@ -4671,6 +4682,36 @@
       openBubbleMenu(bubble, message, e.clientY);
     });
 
+    async function toggleMobileStar(msgId) {
+      if (!msgId || !state.chatId) return;
+      try {
+        const res = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(msgId)}/star`, {
+          method: 'POST', body: '{}',
+        });
+        if (res?.message) {
+          upsertMessage(res.message);
+          renderMessages(false);
+        }
+        if (typeof res?.rev === 'number' && res.rev > state.lastRev) state.lastRev = res.rev;
+        showToast(res?.starred ? '⭐ 已加入收藏夹' : '已取消收藏');
+      } catch (err) {
+        showToast(`收藏失败：${err.message || '请稍后重试'}`);
+      }
+    }
+    el.messageList.addEventListener('click', (e) => {
+      const starBtn = e.target.closest('[data-mobile-star]');
+      if (starBtn) {
+        e.stopPropagation();
+        void toggleMobileStar(starBtn.getAttribute('data-mobile-star'));
+      }
+    });
+    if (btnBubbleStar) {
+      btnBubbleStar.addEventListener('click', () => {
+        const target = menuMessage;
+        hideBubbleMenu();
+        if (target) void toggleMobileStar(target.id);
+      });
+    }
     if (btnBubbleCopy) {
       btnBubbleCopy.addEventListener('click', async () => {
         const target = menuMessage;
@@ -4917,14 +4958,57 @@
       }
     });
 
-    // Global full-text search dialog
+    // Global full-text search & bookmarks dialog (v3.6)
     const searchDlg = $('mobileSearchDialog');
     const searchInput = $('mobileSearchInput');
     const searchResults = $('mobileSearchResults');
+    const searchTabs = $('mobileSearchTabs');
+    let mobileSearchTab = 'search';
     let searchTimer = null;
+
+    async function renderMobileBookmarks() {
+      if (!searchResults) return;
+      searchResults.innerHTML = '<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">正在加载收藏夹…</div>';
+      try {
+        const res = await apiFetch('/v1/bookmarks?limit=100');
+        const items = res?.bookmarks || [];
+        if (!items.length) {
+          searchResults.innerHTML = '<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">暂无收藏消息，点击气泡旁「☆」或长按气泡即可收藏</div>';
+          return;
+        }
+        searchResults.innerHTML = items.map(it => `
+          <button type="button" class="mobile-search-result" data-jump-chat="${escapeHtml(it.chatId)}" data-jump-msg="${escapeHtml(it.messageId)}">
+            <div class="mobile-search-meta"><span>★ ${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}</span></div>
+            <div class="mobile-search-snippet">${escapeHtml(it.snippet || '（附件消息）')}</div>
+          </button>
+        `).join('');
+      } catch (err) {
+        searchResults.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">加载失败：${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function setMobileSearchTab(tab) {
+      mobileSearchTab = tab === 'bookmarks' ? 'bookmarks' : 'search';
+      searchTabs?.querySelectorAll('[data-ms-tab]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-ms-tab') === mobileSearchTab);
+      });
+      if (searchInput) searchInput.style.display = mobileSearchTab === 'search' ? '' : 'none';
+      if (mobileSearchTab === 'bookmarks') {
+        void renderMobileBookmarks();
+      } else {
+        searchResults.innerHTML = '';
+        searchInput?.focus();
+      }
+    }
+
+    searchTabs?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ms-tab]');
+      if (btn) setMobileSearchTab(btn.getAttribute('data-ms-tab'));
+    });
+
     $('btnMobileSearch')?.addEventListener('click', () => {
       if (searchDlg && !searchDlg.open) searchDlg.showModal();
-      searchInput?.focus();
+      setMobileSearchTab('search');
     });
     $('btnCloseMobileSearch')?.addEventListener('click', () => searchDlg?.close());
     searchInput?.addEventListener('input', () => {

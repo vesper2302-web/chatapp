@@ -516,6 +516,8 @@
   </div>
 
   <div id="bubbleMenu" class="bubble-menu hidden" role="menu" aria-label="消息操作">
+    <button type="button" id="btnBubbleStar" class="bubble-menu-item" role="menuitem">☆ 收藏</button>
+    <span class="bubble-menu-sep" aria-hidden="true"></span>
     <button type="button" id="btnBubbleCopy" class="bubble-menu-item" role="menuitem">复制</button>
     <span id="bubbleMenuSep" class="bubble-menu-sep" aria-hidden="true"></span>
     <button type="button" id="btnBubbleQuote" class="bubble-menu-item" role="menuitem">引用</button>
@@ -544,9 +546,12 @@
     <a id="lightboxSave" class="pill-btn subtle" download>保存图片</a>
   </dialog>
 
-  <dialog id="mobileSearchDialog" class="action-dialog mobile-search-dialog" aria-label="全局搜索历史">
+  <dialog id="mobileSearchDialog" class="action-dialog mobile-search-dialog" aria-label="全局搜索与收藏夹">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-      <h3 style="margin:0">🔍 全文搜索历史消息</h3>
+      <div class="mobile-search-tabs" id="mobileSearchTabs">
+        <button type="button" class="pill-btn subtle small active" data-ms-tab="search">🔍 全文搜索</button>
+        <button type="button" class="pill-btn subtle small" data-ms-tab="bookmarks">⭐ 收藏夹</button>
+      </div>
       <button id="btnCloseMobileSearch" class="mini-close" type="button">×</button>
     </div>
     <input id="mobileSearchInput" type="search" placeholder="输入关键词搜索所有群聊…" autocomplete="off" style="width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text);font-size:14px;" />

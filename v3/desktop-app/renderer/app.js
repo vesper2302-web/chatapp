@@ -656,7 +656,7 @@
             : '');
         const isSpeaking = state.speakingMsgId === m.id;
         html = `
-          <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''}" data-msg-id="${escapeHtml(m.id)}">
+          <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''} ${m.starred ? 'starred' : ''}" data-msg-id="${escapeHtml(m.id)}">
             ${isUser ? '' : `<img class="msg-avatar" src="${avatarFor(role || m.roleName)}" alt="" />`}
             <div class="msg-body">
               <div class="msg-meta">
@@ -664,11 +664,13 @@
                 ${providerBadge}
                 <span>${time}</span>
                 ${metricBadge}
+                ${m.starred ? '<span class="msg-star-badge">★ 已收藏</span>' : ''}
                 ${m.editedAt ? '<span class="msg-edited-tag">已编辑</span>' : ''}
               </div>
               <div class="bubble">${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
               <div class="msg-actions">
                 ${!isUser && m.content ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
+                <button type="button" class="msg-action-btn ${m.starred ? 'starred' : ''}" data-star="${escapeHtml(m.id)}">${m.starred ? '★ 已收藏' : '☆ 收藏'}</button>
                 <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
                 <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
                 ${isUser ? `<button type="button" class="msg-action-btn" data-edit="${escapeHtml(m.id)}">✏️ 编辑</button>` : ''}
@@ -1348,7 +1350,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/export', '/stop', '/clear'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/export', '/stop', '/clear'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1367,6 +1369,8 @@
             $('globalSearchInput').value = arg;
             $('globalSearchInput').dispatchEvent(new Event('input'));
           }
+        } else if (lower === '/bookmarks' || lower === '/star') {
+          await openBookmarks('all');
         } else if (lower === '/export') {
           void exportCurrentChat(arg.toLowerCase() === 'json' ? 'json' : 'md');
         } else if (lower === '/stop') {
@@ -1981,8 +1985,16 @@
         }
         if (chatsDirty) renderChatList();
       }
+      let msgChanged = false;
+      if (Array.isArray(delta?.deletedMessageIds) && delta.deletedMessageIds.length) {
+        for (const d of delta.deletedMessageIds) {
+          if (d.chatId !== state.chatId) continue;
+          const before = state.messages.length;
+          state.messages = state.messages.filter(m => m.id !== d.id);
+          if (state.messages.length !== before) msgChanged = true;
+        }
+      }
       if (Array.isArray(delta?.messages) && delta.messages.length) {
-        let msgChanged = false;
         for (const row of delta.messages) {
           if (row.chatId !== state.chatId) continue;
           if (row.gone) {
@@ -2002,11 +2014,11 @@
             }
           }
         }
-        if (msgChanged) {
-          state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-          renderMessages(false);
-          if (window.xingyuIdbCache) void window.xingyuIdbCache.saveChatMessages(state.chatId, state.messages, state.roles);
-        }
+      }
+      if (msgChanged) {
+        state.messages.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+        renderMessages(false);
+        if (window.xingyuIdbCache) void window.xingyuIdbCache.saveChatMessages(state.chatId, state.messages, state.roles);
       }
     } catch {
       // Quietly ignore transient offline resume errors
@@ -2019,6 +2031,85 @@
   });
   window.addEventListener('online', () => {
     if (state.lastRev > 0) void syncDeltaSinceLastRev();
+  });
+
+  // v3.6 Bookmarks Drawer
+  let bookmarkScope = 'all';
+  async function loadBookmarksList(scope = bookmarkScope) {
+    bookmarkScope = scope;
+    document.querySelectorAll('#bookmarkTabs [data-bm-scope]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.bmScope === scope);
+    });
+    const listEl = $('bookmarksResults');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="search-empty-hint">正在加载收藏消息…</div>';
+    try {
+      const qs = scope === 'current' && state.chatId ? `?chatId=${encodeURIComponent(state.chatId)}&limit=100` : '?limit=100';
+      const res = await api(`/v1/bookmarks${qs}`);
+      const items = res?.bookmarks || [];
+      if (!items.length) {
+        listEl.innerHTML = `<div class="search-empty-hint">${scope === 'current' ? '当前群聊暂无收藏消息。' : '暂无收藏消息，点击任意消息下方的「☆ 收藏」即可收入此处。'}</div>`;
+        return;
+      }
+      listEl.innerHTML = items.map(it => {
+        const dt = it.starredAt ? new Date(it.starredAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        return `
+          <div class="bookmark-row">
+            <button type="button" class="search-result-item bookmark-jump-btn" data-bm-chat="${escapeHtml(it.chatId)}" data-bm-msg="${escapeHtml(it.messageId)}">
+              <div class="search-result-meta">
+                <span>★ ${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}</span>
+                <span>${escapeHtml(dt)}</span>
+              </div>
+              <div class="search-result-snippet">${escapeHtml(it.snippet || '（附件消息）')}</div>
+            </button>
+            <button type="button" class="bookmark-unstar-btn" data-unstar-chat="${escapeHtml(it.chatId)}" data-unstar-msg="${escapeHtml(it.messageId)}" title="取消收藏">×</button>
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      listEl.innerHTML = `<div class="search-empty-hint">加载收藏失败：${escapeHtml(err.message)}</div>`;
+    }
+  }
+  async function openBookmarks(scope = 'all') {
+    const dlg = $('bookmarksDialog');
+    if (dlg && !dlg.open) dlg.showModal();
+    await loadBookmarksList(scope);
+  }
+  $('btnBookmarks')?.addEventListener('click', () => void openBookmarks('all'));
+  $('btnCloseBookmarks')?.addEventListener('click', () => $('bookmarksDialog')?.close());
+  $('bookmarkTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-bm-scope]');
+    if (btn) void loadBookmarksList(btn.dataset.bmScope);
+  });
+  $('bookmarksResults')?.addEventListener('click', async (e) => {
+    const unstar = e.target.closest('[data-unstar-msg]');
+    if (unstar) {
+      const cid = unstar.dataset.unstarChat;
+      const mid = unstar.dataset.unstarMsg;
+      try {
+        const res = await api(`/v1/chats/${encodeURIComponent(cid)}/messages/${encodeURIComponent(mid)}/star`, {
+          method: 'POST', body: JSON.stringify({ starred: false }),
+        });
+        if (cid === state.chatId && res?.message) upsertMessage(res.message);
+        await loadBookmarksList(bookmarkScope);
+        showToast('已取消收藏');
+      } catch (err) {
+        showToast(`操作失败：${err.message}`);
+      }
+      return;
+    }
+    const jump = e.target.closest('[data-bm-msg]');
+    if (!jump) return;
+    const chatId = jump.dataset.bmChat;
+    const msgId = jump.dataset.bmMsg;
+    $('bookmarksDialog')?.close();
+    if (chatId && chatId !== state.chatId) await selectChat(chatId);
+    const target = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(msgId)}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('search-flash');
+      setTimeout(() => target.classList.remove('search-flash'), 2000);
+    }
   });
 
   // v3.5 Prompt Templates Quick-Picker
@@ -2224,6 +2315,20 @@
     const speakId = e.target.closest('[data-speak]')?.dataset.speak;
     if (speakId) {
       void speakMessage(speakId, false);
+      return;
+    }
+    const starId = e.target.closest('[data-star]')?.dataset.star;
+    if (starId && state.chatId) {
+      try {
+        const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(starId)}/star`, {
+          method: 'POST', body: '{}',
+        });
+        if (res?.message) upsertMessage(res.message);
+        if (typeof res?.rev === 'number' && res.rev > state.lastRev) state.lastRev = res.rev;
+        showToast(res?.starred ? '⭐ 已加入收藏夹' : '已取消收藏', 2000);
+      } catch (err) {
+        showToast(`收藏失败：${err.message}`);
+      }
       return;
     }
     const copyId = e.target.closest('[data-copy]')?.dataset.copy;

@@ -3635,3 +3635,15 @@ html.ipad-layout .sheet-handle {
   border: 1px solid var(--border); background: var(--surface-soft);
   font-variant-numeric: tabular-nums;
 }
+.msg-star-btn {
+  margin-left: auto; border: 0; background: transparent; color: var(--text-muted);
+  font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 6px; cursor: pointer;
+}
+.msg-star-btn.starred { color: #d97706; }
+[data-theme="dark"] .msg-star-btn.starred { color: #fbbf24; }
+.msg-star-badge {
+  font-size: 10px; color: #d97706; background: rgba(245, 158, 11, 0.14);
+  padding: 0 6px; border-radius: 999px; font-weight: 600;
+}
+.user-star-meta { justify-content: flex-end; }
+.mobile-search-tabs { display: flex; gap: 6px; }

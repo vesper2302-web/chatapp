@@ -287,6 +287,7 @@ function publicMessage(message) {
     ...(message.model && { model: message.model }),
     ...(typeof message.elapsedMs === 'number' && { elapsedMs: message.elapsedMs }),
     ...(typeof message.charCount === 'number' && { charCount: message.charCount }),
+    ...(message.starred && { starred: true, starredAt: message.starredAt || 0 }),
     attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, size, error, readBy }) =>
       ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, ...(size !== undefined && { size }), ...(Array.isArray(readBy) && readBy.length ? { readBy } : {}), error })),
   }
@@ -763,6 +764,11 @@ export async function createMobileGateway(options = {}) {
         const limit = Number(url.searchParams.get('limit') ?? 40)
         return json(response, 200, { ok: true, query: q, results: localStore.searchMessages(q, { chatId, limit }) })
       }
+      if (method === 'GET' && url.pathname === '/v1/bookmarks') {
+        const chatId = url.searchParams.get('chatId') || ''
+        const limit = Number(url.searchParams.get('limit') ?? 100)
+        return json(response, 200, { ok: true, bookmarks: localStore.listBookmarks({ chatId, limit }) })
+      }
       if (method === 'GET' && url.pathname === '/v1/storage/stats') {
         return json(response, 200, { ok: true, ...localStore.getStorageStats() })
       }
@@ -1126,6 +1132,12 @@ export async function createMobileGateway(options = {}) {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
         const result = localStore.restoreMessage(id, itemId)
         return json(response, 200, { ok: true, message: publicMessage(result.message), rev: result.rev })
+      }
+      if (action === 'messages' && itemId && tail === 'star' && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const body = await jsonBody(request).catch(() => ({}))
+        const result = localStore.toggleStarMessage(id, itemId, typeof body?.starred === 'boolean' ? body.starred : undefined)
+        return json(response, 200, { ok: true, starred: result.starred, starredAt: result.starredAt, message: publicMessage(result.message), rev: result.rev })
       }
       if (action === 'messages' && itemId && tail === 'tts' && method === 'POST') {
         const item = view.messages.get(itemId)
