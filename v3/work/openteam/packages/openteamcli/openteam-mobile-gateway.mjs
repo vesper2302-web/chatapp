@@ -1366,6 +1366,19 @@ export async function createMobileGateway(options = {}) {
         const result = localStore.restoreMessage(id, itemId)
         return json(response, 200, { ok: true, message: publicMessage(result.message), rev: result.rev })
       }
+      if (action === 'messages' && itemId === 'batch' && !tail && method === 'POST') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const body = await jsonBody(request)
+        const result = localStore.batchOperateMessages(id, {
+          action: body?.action,
+          messageIds: body?.messageIds,
+        })
+        return json(response, 200, {
+          ...result,
+          ...(result.updatedMessages ? { updatedMessages: result.updatedMessages.map(publicMessage) } : {}),
+          ...(result.restoredMessages ? { restoredMessages: result.restoredMessages.map(publicMessage) } : {}),
+        })
+      }
       if (action === 'messages' && itemId && tail === 'star' && method === 'POST') {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
         const body = await jsonBody(request).catch(() => ({}))

@@ -1,6 +1,6 @@
 {
-  "version": "3.19.0",
+  "version": "3.20.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.19 群聊置顶知识便签/项目背景持久化与自动注入 AI 上下文版：SQLite chats 表热迁移新增 context_note 字段（兼容历史数据库零损失升级，分叉会话自动继承，HTML/JSON 导出同步包含）；local-store 构造 AI 提示词时自动将本群项目背景注入全部 CLI 与 HTTP API 角色；桌面端顶栏新增「📌 背景」与可折叠横幅编辑器（支持 /note 指令），手机/iPad 端聊天气泡顶部与设置页同步展示与编辑。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.20 消息批量多选操作模式版：新增 POST /v1/chats/:id/messages/batch 原子级批量操作引擎（支持 star / unstar / delete / restore 30 分钟批量撤销与实时同步广播）；桌面端顶栏新增「☑️ 多选」开关（支持 /select 指令）及底部浮动批量操作条（全选/清空/一键合并复制 Markdown/批量收藏/批量软删除+撤销全部）；手机/iPad 端附件菜单同步上线「☑️ 多选批量操作」与底部快捷工具栏。全程与现行 v2（19310）完全隔离。"
 }

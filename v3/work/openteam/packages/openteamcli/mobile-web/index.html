@@ -296,6 +296,15 @@
     <!-- Composer Dock -->
     <footer class="composer-dock">
       <!-- Reply preview -->
+      <div id="mobileBatchBar" class="mobile-batch-bar hidden" role="toolbar" aria-label="批量消息操作">
+        <span id="mobileBatchCount" class="mobile-batch-count">已选 0 条</span>
+        <div class="mobile-batch-ops">
+          <button id="btnMobileBatchCopy" type="button" class="pill-btn subtle small">📋 复制</button>
+          <button id="btnMobileBatchStar" type="button" class="pill-btn subtle small">⭐ 收藏</button>
+          <button id="btnMobileBatchDel" type="button" class="pill-btn subtle small" style="color:var(--danger,#e11d48)">🗑️ 删除</button>
+          <button id="btnMobileBatchCancel" type="button" class="pill-btn active small">完成</button>
+        </div>
+      </div>
       <div id="replyBar" class="reply-bar hidden">
         <div class="reply-bar-content">
           <span id="replyBarAuthor" class="reply-bar-author"></span>
@@ -355,6 +364,7 @@
             <button id="btnTakePhoto" type="button">拍照</button>
             <button id="btnChooseFiles" type="button">选择文件（.md / 文档）</button>
             <button id="btnMobileTemplatesMenu" type="button">⚡ 快捷提问模板</button>
+            <button id="btnMobileBatchMenu" type="button">☑️ 多选批量操作</button>
           </div>
           <input id="imageInput" type="file" accept="image/*" multiple hidden />
           <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden />

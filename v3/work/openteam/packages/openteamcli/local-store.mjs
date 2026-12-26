@@ -1915,6 +1915,97 @@ pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFM
     return { ok: true, message: msg, rev: restored.rev }
   }
 
+  function batchOperateMessages(chatId, { action, messageIds = [] } = {}) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    const validActions = new Set(['star', 'unstar', 'delete', 'restore'])
+    if (!validActions.has(action)) {
+      throw Object.assign(new Error('invalid_batch_action'), { status: 400, code: 'invalid_batch_action' })
+    }
+    const ids = [...new Set((Array.isArray(messageIds) ? messageIds : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))].slice(0, 200)
+    if (!ids.length) {
+      throw Object.assign(new Error('empty_message_ids'), { status: 400, code: 'empty_message_ids' })
+    }
+    const now = Date.now()
+    if (action === 'star' || action === 'unstar') {
+      const nextStarred = action === 'star'
+      const affectedIds = []
+      const updatedMessages = []
+      let rev = sqlite.getRev()
+      for (const mid of ids) {
+        const msg = store.messagesById[mid]
+        if (!msg || msg.chatId !== chatId || msg.gone) continue
+        msg.starred = nextStarred
+        msg.starredAt = nextStarred ? now : 0
+        rev = sqlite.upsertMessageRow(chat, msg)
+        affectedIds.push(mid)
+        updatedMessages.push(msg)
+      }
+      if (affectedIds.length) {
+        chat.updatedAt = now
+        notify(chatId)
+      }
+      return { ok: true, action, affectedIds, updatedMessages, rev }
+    }
+    if (action === 'delete') {
+      const idSet = new Set(ids)
+      const existingIds = ids.filter(mid => store.messagesById[mid] && store.messagesById[mid].chatId === chatId)
+      if (!existingIds.length) {
+        return { ok: true, action: 'delete', affectedIds: [], removedIds: [], undoUntil: now + sqlite.TOMBSTONE_TTL_MS, rev: sqlite.getRev() }
+      }
+      const removedIds = [...existingIds]
+      for (const roleId of chat.roleIds) {
+        const runKey = `${chatId}:${roleId}`
+        const active = activeRuns.get(runKey)
+        if (!active || active.superseded) continue
+        const hitUser = Array.isArray(active.messageIds) && active.messageIds.some(mid => idSet.has(mid))
+        const hitReply = active.replyId && idSet.has(active.replyId)
+        if (hitUser || hitReply) {
+          active.superseded = true
+          if (active.replyId && store.messagesById[active.replyId]?.status !== 'received' && !removedIds.includes(active.replyId)) {
+            removedIds.push(active.replyId)
+          }
+          const role = store.rolesById[roleId]
+          if (role) {
+            role.status = 'ready'
+            delete role.lastPromptMessageId
+            role.updatedAt = now
+          }
+          try { active.controller.abort() } catch {}
+        }
+      }
+      const removeSet = new Set(removedIds)
+      chat.messageIds = chat.messageIds.filter(mid => !removeSet.has(mid))
+      for (const rid of removedIds) delete store.messagesById[rid]
+      chat.updatedAt = now
+      persist()
+      const rev = sqlite.markTombstones(removedIds, now)
+      notify(chatId)
+      return { ok: true, action: 'delete', affectedIds: existingIds, removedIds, undoUntil: now + sqlite.TOMBSTONE_TTL_MS, rev }
+    }
+    // action === 'restore'
+    const affectedIds = []
+    const restoredMessages = []
+    let rev = sqlite.getRev()
+    for (const mid of ids) {
+      const res = sqlite.restoreTombstone(chatId, mid)
+      if (!res?.message) continue
+      const msg = res.message
+      store.messagesById[msg.id] = msg
+      if (!chat.messageIds.includes(msg.id)) chat.messageIds.push(msg.id)
+      affectedIds.push(msg.id)
+      restoredMessages.push(msg)
+      rev = res.rev
+    }
+    if (affectedIds.length) {
+      chat.messageIds.sort((a, b) => (store.messagesById[a]?.seq ?? 0) - (store.messagesById[b]?.seq ?? 0))
+      chat.updatedAt = now
+      persist()
+      notify(chatId)
+    }
+    return { ok: true, action: 'restore', affectedIds, restoredMessages, rev }
+  }
+
   function retryRole(chatId, roleId, messageId) {
     const chat = store.chatsById[chatId]
     if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
@@ -2040,6 +2131,7 @@ pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFM
     toggleStarMessage,
     deleteMessage,
     restoreMessage,
+    batchOperateMessages,
     exportChat,
     getChatAnalytics,
     importChat,

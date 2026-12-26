@@ -89,6 +89,11 @@
   - **Desktop & Mobile/iPad UI**：桌面端顶栏新增「📌 背景」按钮与可折叠编辑横幅（含 4000 字计数与 `/note` 斜杠指令），手机/iPad 端聊天气泡顶部与群聊设置页同步展示与编辑，跨端实时同步。
   - **验证**：新增 `v3-context-note.test.mjs`，全量 27 组 Vitest 套件（65 passed, 0 failed）+ 无头 Edge CDP 桌面保存→iPhone/iPad 横幅同步展示实测 + 独立视觉复核通过。
 
-- [ ] **Sprint 16（`v3.20.0`）— 消息批量多选操作模式（批量合并复制 / 批量收藏 / 批量删除与撤销）**
-  - **Backend**：新增 `POST /v1/chats/:id/messages/batch` 支持原子级批量收藏（`star`）、取消收藏（`unstar`）与软删除（`delete`，同步支持撤销恢复），确保批量操作单事务高吞吐并实时广播增量同步事件。
-  - **Desktop & Mobile/iPad UI**：桌面端与手机/iPad 端新增「☑️ 多选」批量操作模式，勾选多条消息后在底部浮现快捷操作栏（一键合并复制为 Markdown、批量加入收藏夹、批量软删除），配合 `v3-batch-ops.test.mjs` 与 Edge CDP 实测验证。
+- [x] **Sprint 16（`v3.20.0`）— 消息批量多选操作模式（批量合并复制 / 批量收藏 / 批量删除与撤销）**
+  - **Backend**：`local-store.mjs` 新增原子级 `batchOperateMessages()`（支持 `star` / `unstar` / `delete` / `restore`，删除时自动中止进行中生成并保留 30 分钟 SQLite 软删除墓碑），新增 `POST /v1/chats/:id/messages/batch` 接口并实时广播增量同步事件。
+  - **Desktop & Mobile/iPad UI**：桌面端顶栏新增「☑️ 多选」按钮与 `/select` 指令、勾选高亮与底部浮层操作栏（全选当前 / 清空 / 📋 合并复制 Markdown / ⭐ 批量收藏 / 🗑️ 批量删除与 30 分钟撤销全部）；手机/iPad 端同步上线多选模式与底部贴靠批量操作条。
+  - **验证**：新增 `v3-batch-ops.test.mjs`，全量 28 组 Vitest 套件（66 passed, 0 failed）+ 无头 Edge CDP 桌面批量收藏→手机收藏夹跨端同步及手机端多选操作实测 + 独立视觉复核通过。
+
+- [ ] **Sprint 17（`v3.21.0`）— 存储与数据库自检中心（SQLite `integrity_check` / `VACUUM` 压缩 / 孤儿附件垃圾回收）**
+  - **Backend & SQLite**：新增 `GET /v1/system/storage/audit`（执行 SQLite `PRAGMA quick_check`、`page_count`/`freelist_count` 碎片统计、WAL 文件体积统计、扫描未被引用的孤儿上传附件及已过期软删除墓碑条数）与 `POST /v1/system/storage/cleanup`（安全执行过期墓碑清理、孤儿附件回收、`WAL checkpoint(TRUNCATE)` 与 `VACUUM` 空间压缩，释放磁盘体积并记录操作报告）。
+  - **Desktop & Mobile/iPad UI**：桌面端统计与存储仪表盘及手机/iPad 设置页上线「🧹 存储体检与一键清理」卡片，展示数据库健康度、可回收碎片与孤儿附件体积，一键清理并实时刷新统计；新增 `v3-storage-maintenance.test.mjs` 与无头 Edge CDP 全端验证。

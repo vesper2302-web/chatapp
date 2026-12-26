@@ -5247,8 +5247,80 @@
       }
     });
 
+    // v3.20 Mobile Multi-Select Batch Operations
+    let mobileBatchMode = false;
+    const mobileBatchIds = new Set();
+    function syncMobileBatchUI() {
+      $('mobileBatchBar')?.classList.toggle('hidden', !mobileBatchMode);
+      el.messageList?.classList.toggle('mobile-batch-mode', mobileBatchMode);
+      if ($('mobileBatchCount')) $('mobileBatchCount').textContent = `已选 ${mobileBatchIds.size} 条`;
+      el.messageList?.querySelectorAll('[data-msg-id]').forEach(row => {
+        row.classList.toggle('mobile-batch-selected', mobileBatchMode && mobileBatchIds.has(row.getAttribute('data-msg-id')));
+      });
+    }
+    function setMobileBatchMode(next) {
+      mobileBatchMode = Boolean(next);
+      if (!mobileBatchMode) mobileBatchIds.clear();
+      syncMobileBatchUI();
+    }
+    $('btnMobileBatchMenu')?.addEventListener('click', () => {
+      $('photoMenu')?.classList.add('hidden');
+      setMobileBatchMode(!mobileBatchMode);
+    });
+    $('btnMobileBatchCancel')?.addEventListener('click', () => setMobileBatchMode(false));
+    $('btnMobileBatchCopy')?.addEventListener('click', async () => {
+      const picked = [...state.messagesById.values()]
+        .filter(m => mobileBatchIds.has(m.id))
+        .sort((a, b) => (a.seq || 0) - (b.seq || 0));
+      if (!picked.length) { showToast('请先点击消息勾选'); return; }
+      const txt = picked.map(m => `**${m.type === 'user' ? '我' : (m.roleName || 'AI')}**\n${String(m.content || '').trim()}`).join('\n\n---\n\n');
+      try { await navigator.clipboard?.writeText(txt); } catch {}
+      showToast(`📋 已合并复制 ${picked.length} 条消息`);
+      setMobileBatchMode(false);
+    });
+    $('btnMobileBatchStar')?.addEventListener('click', async () => {
+      const ids = [...mobileBatchIds];
+      if (!ids.length || !state.chatId) { showToast('请先点击消息勾选'); return; }
+      try {
+        const res = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/batch`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'star', messageIds: ids }),
+        });
+        for (const m of (res?.updatedMessages || [])) state.messagesById.set(m.id, m);
+        renderMessages();
+        showToast(`⭐ 已批量收藏 ${res?.affectedIds?.length || 0} 条`);
+        setMobileBatchMode(false);
+      } catch (err) { showToast(`批量收藏失败：${err.message || '请稍后重试'}`); }
+    });
+    $('btnMobileBatchDel')?.addEventListener('click', async () => {
+      const ids = [...mobileBatchIds];
+      if (!ids.length || !state.chatId) { showToast('请先点击消息勾选'); return; }
+      try {
+        const res = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/batch`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete', messageIds: ids }),
+        });
+        for (const rid of (res?.removedIds || ids)) state.messagesById.delete(rid);
+        setMobileBatchMode(false);
+        renderMessages();
+        showToast(`🗑️ 已删除 ${res?.removedIds?.length || ids.length} 条消息`);
+      } catch (err) { showToast(`删除失败：${err.message || '请稍后重试'}`); }
+    });
+
     // Code copy, code fold/expand & clickable reply-quote jump handlers (v3.16)
     el.messageList?.addEventListener('click', async (e) => {
+      if (mobileBatchMode) {
+        const msgRow = e.target.closest('[data-msg-id]');
+        if (msgRow) {
+          e.preventDefault();
+          e.stopPropagation();
+          const mid = msgRow.getAttribute('data-msg-id');
+          if (mobileBatchIds.has(mid)) mobileBatchIds.delete(mid);
+          else mobileBatchIds.add(mid);
+          syncMobileBatchUI();
+          return;
+        }
+      }
       const toggleBtn = e.target.closest('[data-toggle-code]');
       if (toggleBtn) {
         const wrap = toggleBtn.closest('.xy-code-wrap');

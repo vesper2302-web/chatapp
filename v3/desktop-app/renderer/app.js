@@ -1433,7 +1433,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/templates', '/note', '/select', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1466,6 +1466,8 @@
           } else {
             renderContextNoteBanner(true);
           }
+        } else if (lower === '/select') {
+          setBatchMode(!batchMode);
         } else if (lower === '/stats' || lower === '/help') {
           await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
         } else if (lower === '/import') {
@@ -3080,7 +3082,115 @@
     }
   });
   $('btnCancelReply').addEventListener('click', () => { state.replyTo = null; $('replyBar').classList.add('hidden'); });
+  // v3.20 Multi-Select Batch Operations (Merge Copy / Batch Star / Batch Soft-Delete + Undo)
+  let batchMode = false;
+  const batchSelectedIds = new Set();
+
+  function syncBatchUI() {
+    $('btnBatchSelect')?.classList.toggle('active', batchMode);
+    $('messageList')?.classList.toggle('batch-mode', batchMode);
+    $('batchActionBar')?.classList.toggle('hidden', !batchMode);
+    if ($('batchSelectCount')) $('batchSelectCount').textContent = `已选 ${batchSelectedIds.size} 条`;
+    document.querySelectorAll('#messageList .msg-row[data-msg-id]').forEach(row => {
+      row.classList.toggle('batch-selected', batchMode && batchSelectedIds.has(row.dataset.msgId));
+    });
+  }
+
+  function setBatchMode(next) {
+    batchMode = Boolean(next);
+    if (!batchMode) batchSelectedIds.clear();
+    syncBatchUI();
+  }
+
+  $('btnBatchSelect')?.addEventListener('click', () => setBatchMode(!batchMode));
+  $('btnBatchDone')?.addEventListener('click', () => setBatchMode(false));
+  $('btnBatchClear')?.addEventListener('click', () => { batchSelectedIds.clear(); syncBatchUI(); });
+  $('btnBatchSelectAll')?.addEventListener('click', () => {
+    for (const m of state.messages) {
+      if (m && m.type !== 'topic' && !(m.type === 'assistant' && m.status === 'pending')) {
+        batchSelectedIds.add(m.id);
+      }
+    }
+    syncBatchUI();
+  });
+  $('btnBatchCopy')?.addEventListener('click', async () => {
+    const picked = state.messages.filter(m => batchSelectedIds.has(m.id));
+    if (!picked.length) { showToast('请先勾选至少 1 条消息'); return; }
+    const text = picked.map(m => {
+      const who = m.type === 'user' ? '我' : (m.roleName || 'AI');
+      return `**${who}**\n${String(m.content || '').trim()}`;
+    }).join('\n\n---\n\n');
+    try {
+      await navigator.clipboard?.writeText(text);
+      showToast(`📋 已合并复制 ${picked.length} 条消息为 Markdown`, 2200);
+      setBatchMode(false);
+    } catch {
+      showToast('剪贴板写入失败');
+    }
+  });
+  $('btnBatchStar')?.addEventListener('click', async () => {
+    const ids = [...batchSelectedIds];
+    if (!ids.length || !state.chatId) { showToast('请先勾选至少 1 条消息'); return; }
+    try {
+      const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/batch`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'star', messageIds: ids }),
+      });
+      for (const m of (res?.updatedMessages || [])) upsertMessage(m);
+      showToast(`⭐ 已批量收藏 ${res?.affectedIds?.length || 0} 条消息`, 2200);
+      setBatchMode(false);
+    } catch (err) {
+      showToast(`批量收藏失败：${err.message}`);
+    }
+  });
+  $('btnBatchDelete')?.addEventListener('click', async () => {
+    const ids = [...batchSelectedIds];
+    if (!ids.length || !state.chatId) { showToast('请先勾选至少 1 条消息'); return; }
+    const targetChatId = state.chatId;
+    try {
+      const res = await api(`/v1/chats/${encodeURIComponent(targetChatId)}/messages/batch`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'delete', messageIds: ids }),
+      });
+      const removed = new Set(res?.removedIds || ids);
+      state.messages = state.messages.filter(m => !removed.has(m.id));
+      setBatchMode(false);
+      renderMessages(false);
+      showToast(`🗑️ 已批量删除 ${removed.size} 条消息（30 分钟内可撤销）`, 6500, {
+        label: '撤销全部',
+        onClick: async () => {
+          try {
+            const restored = await api(`/v1/chats/${encodeURIComponent(targetChatId)}/messages/batch`, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'restore', messageIds: [...removed] }),
+            });
+            if (state.chatId === targetChatId) {
+              for (const m of (restored?.restoredMessages || [])) upsertMessage(m);
+            }
+            showToast(`已恢复 ${restored?.affectedIds?.length || 0} 条消息`);
+          } catch (err) {
+            showToast(`撤销失败：${err.message}`);
+          }
+        },
+      });
+    } catch (err) {
+      showToast(`批量删除失败：${err.message}`);
+    }
+  });
+
   $('messageList').addEventListener('click', async e => {
+    if (batchMode) {
+      const row = e.target.closest('.msg-row[data-msg-id]');
+      if (row && !row.classList.contains('topic-divider')) {
+        e.preventDefault();
+        e.stopPropagation();
+        const mid = row.dataset.msgId;
+        if (batchSelectedIds.has(mid)) batchSelectedIds.delete(mid);
+        else batchSelectedIds.add(mid);
+        syncBatchUI();
+        return;
+      }
+    }
     const codeToggleBtn = e.target.closest('[data-toggle-code]');
     if (codeToggleBtn) {
       const wrap = codeToggleBtn.closest('.xy-code-wrap');
