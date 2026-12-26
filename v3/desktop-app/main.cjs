@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, Menu, Tray, shell, nativeImage, nativeTheme, ipcMain, dialog, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, Tray, shell, nativeImage, nativeTheme, ipcMain, dialog, session, systemPreferences, powerMonitor } = require('electron')
 const { spawn } = require('node:child_process')
 const { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
@@ -441,8 +441,21 @@ try {
 app.whenReady().then(async () => {
   try {
     const allowedPerms = new Set(['media', 'microphone', 'audioCapture'])
-    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-      if (!allowedPerms.has(permission)) {
+    const isTrustedOrigin = (originUrl) => {
+      if (!originUrl) return false
+      try {
+        const u = new URL(originUrl)
+        if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return true
+        const cfg = readHostConfig()
+        if (cfg.mode === 'remote' && cfg.remoteUrl) {
+          return u.origin === new URL(cfg.remoteUrl).origin
+        }
+      } catch {}
+      return false
+    }
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const originUrl = details?.requestingUrl || webContents?.getURL?.() || ''
+      if (!allowedPerms.has(permission) || !isTrustedOrigin(originUrl)) {
         callback(false)
         return
       }
@@ -452,8 +465,18 @@ app.whenReady().then(async () => {
       }
       callback(true)
     })
-    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-      return allowedPerms.has(permission)
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+      const originUrl = requestingOrigin || webContents?.getURL?.() || ''
+      return allowedPerms.has(permission) && isTrustedOrigin(originUrl)
+    })
+  } catch {}
+  try {
+    powerMonitor?.on('resume', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      const cur = mainWindow.webContents.getURL() || ''
+      if (cur.startsWith('file://')) {
+        void loadConfiguredDestination()
+      }
     })
   } catch {}
   const dockIconPath = existsSync(ICON_MACOS) ? ICON_MACOS : ICON_512

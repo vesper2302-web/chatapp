@@ -144,6 +144,7 @@
           </div>
         </div>
         <div class="brand-actions">
+          <button id="btnHelpStats" class="icon-btn" type="button" title="快捷键与会话统计 (? / Ctrl+/)">?</button>
           <button id="btnTheme" class="icon-btn" type="button" title="切换昼夜主题">◐</button>
           <button id="btnNewGroup" class="icon-btn primary-circle" type="button" title="新建群聊">＋</button>
         </div>
@@ -476,6 +477,48 @@
         <button type="submit" class="pill-btn active">保存并同步所有 AI</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Shortcuts & Session Telemetry Dialog (v3.10) -->
+  <dialog id="helpStatsDialog" class="modal-dialog search-dialog">
+    <div class="modal-head">
+      <h3>✦ 快捷键与会话统计</h3>
+      <button id="btnCloseHelpStats" class="mini-close" type="button">×</button>
+    </div>
+    <div class="bookmark-tabs" id="helpStatsTabs">
+      <button type="button" class="pill-btn subtle small active" data-hs-tab="shortcuts">⌨️ 快捷键与指令</button>
+      <button type="button" class="pill-btn subtle small" data-hs-tab="stats">📊 会话与存储统计</button>
+    </div>
+    <div id="helpShortcutsPane" class="shortcut-pane">
+      <div class="shortcut-section-title">键盘快捷键</div>
+      <div class="shortcut-grid">
+        <div class="shortcut-row"><span>全局历史全文搜索</span><kbd class="kbd-chip">Ctrl / ⌘ + K</kbd></div>
+        <div class="shortcut-row"><span>打开快捷键与统计面板</span><kbd class="kbd-chip">? / Ctrl + /</kbd></div>
+        <div class="shortcut-row"><span>语音输入开始 / 结束</span><kbd class="kbd-chip">Alt + V</kbd></div>
+        <div class="shortcut-row"><span>折叠 / 展开左侧群聊栏</span><kbd class="kbd-chip">Ctrl / ⌘ + B</kbd></div>
+        <div class="shortcut-row"><span>折叠 / 展开右侧设置栏</span><kbd class="kbd-chip">Ctrl / ⌘ + ,</kbd></div>
+        <div class="shortcut-row"><span>新建群聊</span><kbd class="kbd-chip">Ctrl / ⌘ + N</kbd></div>
+        <div class="shortcut-row"><span>导出结构化 JSON</span><kbd class="kbd-chip">Shift + 📥 导出</kbd></div>
+        <div class="shortcut-row"><span>发送消息 / 换行</span><kbd class="kbd-chip">Enter / Shift+Enter</kbd></div>
+      </div>
+      <div class="shortcut-section-title" style="margin-top:12px;">斜杠快捷指令</div>
+      <div class="shortcut-grid">
+        <div class="shortcut-row"><span>开启「新话题」截断上下文</span><code class="kbd-chip">/topic [标题]</code></div>
+        <div class="shortcut-row"><span>从当前节点分叉新会话</span><code class="kbd-chip">/fork [分支名]</code></div>
+        <div class="shortcut-row"><span>切换「随手记」无 AI 模式</span><code class="kbd-chip">/memo</code></div>
+        <div class="shortcut-row"><span>跨群聊全文检索 / 收藏夹</span><code class="kbd-chip">/search · /bookmarks</code></div>
+        <div class="shortcut-row"><span>导出 Markdown / JSON</span><code class="kbd-chip">/export [json]</code></div>
+        <div class="shortcut-row"><span>停止生成 / 会话统计</span><code class="kbd-chip">/stop · /stats</code></div>
+      </div>
+    </div>
+    <div id="helpStatsPane" class="shortcut-pane hidden">
+      <div id="sessionStatsGrid" class="stats-grid"></div>
+      <div class="shortcut-section-title" style="margin-top:12px;">SQLite WAL 本地引擎与保险箱</div>
+      <div id="storageStatsGrid" class="stats-grid"></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+        <button id="btnQuickHotBackup" type="button" class="pill-btn active small">💾 立即执行 SQLite 热备</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- Global Bookmarks Dialog (v3.6) -->

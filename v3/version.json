@@ -1,6 +1,6 @@
 {
-  "version": "3.9.0",
+  "version": "3.10.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.9 全端编辑重生对齐与崩溃自愈加固版：手机/iPad 端全面补齐「✏️ 编辑已发消息（仅保存/保存并重问 AI）」与「🔄 一键重新生成 AI 回复」交互并透传 editedAt 标记；后端加固冷启动中断恢复（未完成 pending 占位实时落盘、孤儿 pending/sent 自动转为可恢复错误气泡、支持 autoResumeInterrupted 自动续跑、优雅关闭清理防 SQLite finalized 异常）；新增 v3-recovery.test.mjs 崩溃重启与语音降级专项测试。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.10 全端深度审计与效率仪表盘旗舰版：桌面端新增「? / Ctrl+/」全局快捷键与斜杠指令一览 + 实时会话/SQLite 存储统计仪表盘（含一键热备）；手机/iPad 端设置页同步新增 SQLite 实时状态与一键热备；Electron main.cjs 加固来源白名单麦克风权限校验与休眠唤醒 powerMonitor 自动重连；iOS EndpointTests 全面对齐 19330 端口；Windows v3 托盘 Program.cs 通过 .NET csc.exe 零告警编译复核。全程与现行 v2（19310）完全隔离。"
 }

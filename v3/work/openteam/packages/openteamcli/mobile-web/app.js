@@ -5123,6 +5123,27 @@
       }
     });
 
+    $('btnMobileBackupNow')?.addEventListener('click', async () => {
+      try {
+        const res = await apiFetch('/v1/storage/backup', { method: 'POST', body: '{}' });
+        const st = res?.stats;
+        if ($('mobileStorageSummary') && st) {
+          $('mobileStorageSummary').textContent = `SQLite WAL · ${st.messages || 0} 条消息 · ${st.backups?.length || 0} 份热备`;
+        }
+        showToast('💾 SQLite 热备快照已生成');
+      } catch (err) {
+        showToast(`热备失败：${err.message || '请稍后重试'}`);
+      }
+    });
+    el.btnSettings?.addEventListener('click', async () => {
+      try {
+        const st = await apiFetch('/v1/storage/stats');
+        if ($('mobileStorageSummary') && st) {
+          $('mobileStorageSummary').textContent = `SQLite WAL · ${st.chats || 0} 群聊 · ${st.messages || 0} 消息 · ${st.backups?.length || 0} 份热备`;
+        }
+      } catch {}
+    });
+
     // Global full-text search & bookmarks dialog (v3.6)
     const searchDlg = $('mobileSearchDialog');
     const searchInput = $('mobileSearchInput');

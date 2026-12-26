@@ -39,7 +39,26 @@
   - **Mobile/iPad Parity**：手机/iPad 端全面补齐「✏️ 编辑已发消息（仅保存 / 保存并重问 AI）」弹窗与「🔄 一键重新生成 AI 回复」气泡按钮/菜单项，同步透传并展示 `已编辑` 标记。
   - **Backend Resilience**：加固未完成 `pending` 占位实时单行落盘、重启后孤儿 `pending/sent` 自动恢复为可重试错误气泡、可选 `autoResumeInterrupted` 自动续跑、优雅关闭清理，并新增 `v3-recovery.test.mjs`（含崩溃重启、并发重试去重与语音降级测试），全量 19 组 Vitest 套件 + Edge CDP 多端实测全通过。
 
-- [ ] **Sprint 6（`v3.10.0`）— 全端代码深度审计、快捷键面板（`?`）与终极 A11y/视觉验收**
-  - **Desktop & Mobile UX**：新增全局快捷键一览弹窗（按 `?` 或 `Ctrl+/` 呼出）、消息字数/会话统计微面板（总消息数、AI 回复均耗时、SQLite 体积与备份状态一目了然）。
-  - **Cross-Platform Audit**：全面审查 `v3/ios-client/` Swift 源码、`v3/android-client/` Java 源码（跑通 `EndpointTest.java`）、`v3/desktop-app/main.cjs` Electron 断网重连与安全配置、以及 `v3/tray-app/Program.cs` 重新编译验证。
-  - **Final E2E**：全量 Vitest 套件 + Desktop（1440×900 昼/夜）/ iPhone（390×844）/ iPad（1024×768）真机无头 Edge CDP 全回归 + 对比度与控制台零报错验收。
+- [x] **Sprint 6（`v3.10.0`）— 全端代码深度审计、快捷键面板（`?`）与终极 A11y/视觉验收**
+  - **Desktop & Mobile UX**：桌面端新增 `?` / `Ctrl+/` / `/stats` 全局快捷键与斜杠指令一览 + 实时会话/SQLite 存储统计仪表盘（含一键热备）；手机/iPad 端设置页同步补齐 SQLite 实时状态与一键热备。
+  - **Cross-Platform Audit**：审查并加固 `desktop-app/main.cjs`（来源白名单麦克风权限校验 + `powerMonitor` 休眠唤醒自动重连）、对齐 `ios-client/XingyuTests/EndpointTests.swift` 至 `19330`、完成 `tray-app/Program.cs` `.NET csc.exe` 零告警编译验证。
+  - **Final E2E**：全量 19 组 Vitest 套件 + Desktop（1440×900 昼/夜）/ iPhone（390×844）/ iPad（1024×768）无头 Edge CDP 全回归 + 仪表盘截图视觉复核通过。
+
+---
+
+## 第二阶段深度进化冲刺队列（Phase 2）
+
+- [ ] **Sprint 7（`v3.11.0`）— 会话级导入/恢复（Import JSON）与一键整库迁移校验**
+  - **Backend**：新增 `POST /v1/chats/import`（支持导入星语 `v3` 导出的结构化 JSON 会话文件，严格校验 schema、清洗字段并原子落盘 SQLite，返回新会话 ID）。
+  - **Desktop & Mobile/iPad UI**：支持导入 `.json` 会话备份并自动切入预览；新增 `v3-import-export.test.mjs` 验证导出→导入无损往返（含话题分隔线、收藏标记、人设与耗时字段）及畸形 JSON 400 防护。
+
+- [ ] **Sprint 8（`v3.12.0`）— 多模型回复横向对比视图（⚖️ 同题并排对照）**
+  - **Desktop UI**：当同一条用户提问收到 >=2 位 AI 角色（如 GPT / Gemini / DeepSeek）回复时，在气泡操作栏提供「⚖️ 对比同轮回复」弹窗，将同一 `sourceMessageId` 下的多位 AI 回答以多列并排卡片展示（含耗时/字数/一键复制/一键收藏），方便高密度横向决策。
+  - **验证**：无头 Edge CDP 多角色回复并排对比实测 + 只读子代理视觉审查。
+
+- [ ] **Sprint 9（`v3.13.0`）— 高级搜索过滤器（按角色 / 仅收藏 / 仅含附件）与高亮上下文预览**
+  - **Backend & SQLite**：增强 `GET /v1/search` 支持 `roleName`、`starredOnly=1`、`hasAttachment=1` 复合条件过滤，保持 FTS5 毫秒级检索速度。
+  - **Desktop & Mobile UI**：全局搜索弹窗新增快捷筛选胶囊，配合 `v3-search-filters.test.mjs` 与 Edge CDP 实测验证。
+
+- [ ] **Sprint 10（`v3.14.0`）— 自定义快捷提示词模板持久化（SQLite CRUD）与跨端同步**
+  - **Backend & UI**：将桌面端预设模板升级为 SQLite 持久化表 `prompt_templates`（支持增删改、置顶排序与 `GET/POST/DELETE /v1/templates`），并同步至手机/iPad 端输入框快捷调用，新增 `v3-templates.test.mjs` 与全端 E2E 回归。

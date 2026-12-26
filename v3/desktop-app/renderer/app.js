@@ -1360,7 +1360,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/export', '/stop', '/clear'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/export', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1383,6 +1383,8 @@
           await openBookmarks('all');
         } else if (lower === '/fork') {
           await forkCurrentChat('', arg);
+        } else if (lower === '/stats' || lower === '/help') {
+          await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
         } else if (lower === '/export') {
           void exportCurrentChat(arg.toLowerCase() === 'json' ? 'json' : 'md');
         } else if (lower === '/stop') {
@@ -2128,6 +2130,79 @@
     }
   }
 
+  // v3.10 Shortcuts & Session Telemetry Dashboard
+  async function renderSessionAndStorageStats() {
+    const sessGrid = $('sessionStatsGrid');
+    const storGrid = $('storageStatsGrid');
+    if (sessGrid) {
+      const msgs = state.messages || [];
+      const userCount = msgs.filter(m => m.type === 'user').length;
+      const aiMsgs = msgs.filter(m => m.type === 'assistant' && m.status === 'received');
+      const latencies = aiMsgs.map(m => m.elapsedMs).filter(v => typeof v === 'number' && v > 0);
+      const avgMs = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0;
+      const avgLabel = avgMs >= 1000 ? `${(avgMs / 1000).toFixed(1)}s` : (avgMs > 0 ? `${avgMs}ms` : '—');
+      const totalChars = aiMsgs.reduce((acc, m) => acc + (typeof m.charCount === 'number' ? m.charCount : String(m.content || '').length), 0);
+      const starredCount = msgs.filter(m => m.starred).length;
+      const totalInRoom = Math.max(msgs.length, state.totalMessageCount || 0);
+      sessGrid.innerHTML = [
+        ['当前会话消息', `${totalInRoom} 条`],
+        ['提问 / AI 回复', `${userCount} / ${aiMsgs.length}`],
+        ['AI 平均响应耗时', avgLabel],
+        ['AI 累计输出字数', `${totalChars.toLocaleString()} 字`],
+        ['已收藏消息', `${starredCount} 条`],
+        ['在线角色数', `${(state.roles || []).length} 位`],
+      ].map(([k, v]) => `<div class="stat-card"><div class="stat-value">${escapeHtml(v)}</div><div class="stat-label">${escapeHtml(k)}</div></div>`).join('');
+    }
+    if (storGrid) {
+      storGrid.innerHTML = '<div class="stat-card"><div class="stat-value">读取中…</div><div class="stat-label">SQLite WAL</div></div>';
+      try {
+        const st = await api('/v1/storage/stats');
+        const vaultLabel = st.vault?.mode === 'dpapi' ? 'DPAPI 加密' : 'AES-256-GCM';
+        const bkCount = Array.isArray(st.backups) ? st.backups.length : 0;
+        storGrid.innerHTML = [
+          ['存储引擎', st.fts5 ? 'SQLite WAL + FTS5' : 'SQLite WAL'],
+          ['密钥保护', vaultLabel],
+          ['全库群聊 / 消息', `${st.chats || 0} / ${st.messages || 0}`],
+          ['同步版本号', `rev #${st.rev || 0}`],
+          ['30分撤销池', `${st.tombstones || 0} 条`],
+          ['热备快照', `${bkCount} 份 (${st.lastBackupDate || '今日'})`],
+        ].map(([k, v]) => `<div class="stat-card"><div class="stat-value">${escapeHtml(v)}</div><div class="stat-label">${escapeHtml(k)}</div></div>`).join('');
+      } catch {
+        storGrid.innerHTML = '<div class="stat-card"><div class="stat-value">离线</div><div class="stat-label">无法读取存储状态</div></div>';
+      }
+    }
+  }
+  function setHelpStatsTab(tab = 'shortcuts') {
+    const isStats = tab === 'stats';
+    document.querySelectorAll('#helpStatsTabs [data-hs-tab]').forEach(b => {
+      b.classList.toggle('active', b.dataset.hsTab === (isStats ? 'stats' : 'shortcuts'));
+    });
+    $('helpShortcutsPane')?.classList.toggle('hidden', isStats);
+    $('helpStatsPane')?.classList.toggle('hidden', !isStats);
+    if (isStats) void renderSessionAndStorageStats();
+  }
+  async function openHelpStats(tab = 'shortcuts') {
+    const dlg = $('helpStatsDialog');
+    if (dlg && !dlg.open) dlg.showModal();
+    setHelpStatsTab(tab);
+  }
+  $('btnHelpStats')?.addEventListener('click', () => void openHelpStats('shortcuts'));
+  $('btnCloseHelpStats')?.addEventListener('click', () => $('helpStatsDialog')?.close());
+  $('helpStatsTabs')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-hs-tab]');
+    if (b) setHelpStatsTab(b.dataset.hsTab);
+  });
+  $('btnQuickHotBackup')?.addEventListener('click', async () => {
+    try {
+      await api('/v1/storage/backup', { method: 'POST', body: '{}' });
+      showToast('💾 SQLite 热备快照已生成');
+      await renderSessionAndStorageStats();
+      void loadStorageStats();
+    } catch (err) {
+      showToast(`备份失败：${err.message}`);
+    }
+  });
+
   // v3.6 Bookmarks Drawer
   let bookmarkScope = 'all';
   async function loadBookmarksList(scope = bookmarkScope) {
@@ -2339,6 +2414,19 @@
 
   document.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key === '/') {
+      e.preventDefault();
+      void openHelpStats('shortcuts');
+      return;
+    }
+    if (!mod && !e.altKey && e.key === '?') {
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag !== 'input' && tag !== 'textarea' && !document.activeElement?.isContentEditable) {
+        e.preventDefault();
+        void openHelpStats('shortcuts');
+        return;
+      }
+    }
     if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       void openGlobalSearch();

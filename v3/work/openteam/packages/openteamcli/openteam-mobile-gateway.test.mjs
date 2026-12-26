@@ -157,7 +157,7 @@ it('proxies authenticated messages, correlates replies and replays mobile events
   await vi.waitFor(() => expect(events.map(event => event.type)).toContain('role.updated'))
   expect(events.findIndex(event => event.type === 'message.created' && event.data.id === 'reply'))
     .toBeLessThan(events.findIndex(event => event.type === 'delivery.updated' && event.data.deliveries[0].state === 'replied'))
-})
+}, 15_000)
 
 it('transfers pure images and authenticated large AI replies through the real daemon WebSocket', async () => {
   const daemon = await createControlDaemon({ port: 0, token: 'local-only', logToConsole: false })

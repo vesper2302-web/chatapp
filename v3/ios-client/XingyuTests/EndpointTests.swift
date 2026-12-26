@@ -5,12 +5,12 @@ import XCTest
 
 final class EndpointTests: XCTestCase {
     func testValidLanTailscaleAndHttpsEndpoints() throws {
-        let lan = try Endpoint.parse("http://192.168.1.8:19310/#token=fixture")
-        XCTAssertEqual(lan.home, "http://192.168.1.8:19310/")
+        let lan = try Endpoint.parse("http://192.168.1.8:19330/#token=fixture")
+        XCTAssertEqual(lan.home, "http://192.168.1.8:19330/")
         XCTAssertTrue(lan.launch.hasSuffix("#token=fixture"))
-        XCTAssertTrue(lan.owns("http://192.168.1.8:19310/a"))
+        XCTAssertTrue(lan.owns("http://192.168.1.8:19330/a"))
         XCTAssertFalse(lan.owns("http://192.168.1.8:19311/"))
-        XCTAssertFalse(lan.owns("https://192.168.1.8:19310/"))
+        XCTAssertFalse(lan.owns("https://192.168.1.8:19330/"))
 
         let lanDefaultPort = try Endpoint.parse("HTTP://192.168.1.8:80/")
         XCTAssertEqual(lanDefaultPort.origin, "http://192.168.1.8")
@@ -28,7 +28,7 @@ final class EndpointTests: XCTestCase {
         let invalid = [
             "",
             "http://192.168.1.1:/",
-            "http://192.168.01.1:19310/",
+            "http://192.168.01.1:19330/",
             "http://192.168.1.1.example",
             "http://10.0.0.1@evil.example",
             "http://100.128.0.1",
