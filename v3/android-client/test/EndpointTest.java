@@ -2,12 +2,12 @@ package local.xingyu.mobile;
 public class EndpointTest {
     static void check(boolean pass) { if (!pass) throw new AssertionError(); }
     public static void main(String[] args) {
-        Endpoint e = Endpoint.parse("http://192.168.1.8:19310/#token=fixture");
-        check(e.home.equals("http://192.168.1.8:19310/"));
+        Endpoint e = Endpoint.parse("http://192.168.1.8:19330/#token=fixture");
+        check(e.home.equals("http://192.168.1.8:19330/"));
         check(e.launch.endsWith("#token=fixture"));
-        check(e.owns("http://192.168.1.8:19310/a"));
+        check(e.owns("http://192.168.1.8:19330/a"));
         check(!e.owns("http://192.168.1.8:19311/"));
-        check(!e.owns("https://192.168.1.8:19310/"));
+        check(!e.owns("https://192.168.1.8:19330/"));
         check(Endpoint.parse("http://100.64.2.1:6088/app?key=x").home.equals("http://100.64.2.1:6088/app"));
         check(Endpoint.parse("https://chat.example:443/group/").owns("https://chat.example/x"));
         for (String s : new String[]{"http://192.168.1.1.example","http://10.0.0.1@evil.example",

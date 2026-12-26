@@ -101,17 +101,19 @@ namespace Xingyu
             services = new ServiceHost(AppDomain.CurrentDomain.BaseDirectory, DaemonPort, GatewayPort);
             icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? StarIcon.Create();
             menu = new ContextMenuStrip();
-            menu.Items.Add("打开电脑群聊", null, OpenComputerChat);
-            menu.Items.Add("手机连接（查看链接）", null, ShowConnection);
+            menu.Items.Add("打开星语 v3 桌面端", null, OpenComputerChat);
+            menu.Items.Add("手机 / iPad 连接（查看链接）", null, ShowConnection);
             copyRemoteItem = new ToolStripMenuItem("复制异地链接（Tailscale）", null, CopyRemoteLink) { Enabled = false };
             menu.Items.Add(copyRemoteItem);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("💾 立即热备数据库 (SQLite)", null, TriggerHotBackup);
+            menu.Items.Add("🛡️ 以管理员权限重启 (UAC)", null, LaunchElevatedV3);
             restartItem = new ToolStripMenuItem("重启后台服务", null, RestartServices);
             autoStartItem = new ToolStripMenuItem("开机自启", null, ToggleAutoStart);
             menu.Items.Add(restartItem);
             menu.Items.Add(autoStartItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出星语群聊", null, ExitTray);
+            menu.Items.Add("退出星语 v3", null, ExitTray);
             menu.Opening += delegate { ReadAutoStart(); RefreshStatus(true); };
 
             tray = new NotifyIcon { Icon = icon, Text = Program.Title, ContextMenuStrip = menu, Visible = true };
@@ -145,6 +147,69 @@ namespace Xingyu
         private void RestartServices(object sender, EventArgs args)
         {
             StartServices(true);
+        }
+
+        private async void TriggerHotBackup(object sender, EventArgs args)
+        {
+            if (exiting) return;
+            try
+            {
+                string token = MobileLinks.ReadToken();
+                if (token.Length == 0)
+                {
+                    tray.ShowBalloonTip(2500, Program.Title, "尚未读取到 v3 网关令牌，请先启动服务。", ToolTipIcon.Warning);
+                    return;
+                }
+                string msg = await Task.Run(delegate
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:19330/v1/storage/backup");
+                    req.Method = "POST";
+                    req.Timeout = 8000;
+                    req.Headers["Authorization"] = "Bearer " + token;
+                    req.ContentType = "application/json";
+                    byte[] payload = Encoding.UTF8.GetBytes("{}");
+                    req.ContentLength = payload.Length;
+                    using (var s = req.GetRequestStream()) s.Write(payload, 0, payload.Length);
+                    using (var res = (HttpWebResponse)req.GetResponse())
+                    using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+                        return r.ReadToEnd();
+                });
+                tray.ShowBalloonTip(3000, Program.Title,
+                    msg.IndexOf("\"ok\":true", StringComparison.OrdinalIgnoreCase) >= 0 ? "SQLite 数据库热备成功！" : "热备完成。",
+                    ToolTipIcon.Info);
+            }
+            catch (Exception error)
+            {
+                tray.ShowBalloonTip(3500, Program.Title, "热备失败：" + error.Message, ToolTipIcon.Warning);
+            }
+        }
+
+        private void LaunchElevatedV3(object sender, EventArgs args)
+        {
+            if (exiting) return;
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string ps1 = Path.Combine(baseDir, "Start-Xingyu-v3-Admin.ps1");
+                if (!File.Exists(ps1))
+                {
+                    ShowMessage("未找到 Start-Xingyu-v3-Admin.ps1，请确认放在 v3 根目录运行。", MessageBoxIcon.Warning);
+                    return;
+                }
+                Process.Start(new ProcessStartInfo("powershell.exe",
+                    "-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\" -Silent")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas"
+                });
+            }
+            catch (Win32Exception)
+            {
+            }
+            catch (Exception error)
+            {
+                ShowMessage("管理员重启失败：" + error.Message, MessageBoxIcon.Warning);
+            }
         }
 
         private async void StartServices(bool restart)

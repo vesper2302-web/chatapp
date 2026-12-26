@@ -537,6 +537,7 @@
   function getSelectedTargetRoleIds() {
     const ordered = getOrderedRoles();
     if (!ordered.length) return [];
+    if (state.targetMode === 'memo') return [];
     if (state.targetMode === 'both') {
       return ordered.map((r) => r.id);
     }
@@ -821,26 +822,33 @@
 
     const selected = getSelectedTargetRoleIds();
     const both = state.targetMode === 'both';
-    el.targetPills.innerHTML = ordered.map(r => {
+    const isMemo = state.targetMode === 'memo';
+    el.targetPills.innerHTML = ordered.map((r, idx) => {
       const active = selected.includes(r.id);
+      const numBadge = both && state.sequential && ordered.length > 1 ? `<span style="font-size:10px;opacity:.85;margin-right:2px">${idx + 1}.</span>` : '';
       return '<button type="button" class="pill-btn' + (active ? ' active' : '') +
         '" aria-pressed="' + active + '" data-target="' + escapeHtml(r.id) + '">' +
-        renderAvatarInner(r) + '<span>' + escapeHtml(r.name) + '</span></button>';
-    }).join('');
+        numBadge + renderAvatarInner(r) + '<span>' + escapeHtml(r.name) + '</span></button>';
+    }).join('') + `<button type="button" class="pill-btn${isMemo ? ' active' : ''}" aria-pressed="${isMemo}" data-target="memo">📝 随手记</button>`;
     el.targetPills.firstElementChild?.after(el.btnSwapOrder);
-    el.btnSwapOrder.classList.toggle('hidden', ordered.length < 2 || (both && !state.sequential));
+    el.btnSwapOrder.classList.toggle('hidden', ordered.length < 2 || isMemo || (both && !state.sequential));
     el.btnSwapOrder.title = both ? '换先后' : '两位都回';
     el.btnSwapOrder.setAttribute('aria-label', el.btnSwapOrder.title);
     el.btnSwapOrder.textContent = both ? '⇄' : '＋';
     renderNextVoice();
 
     // Update placeholder (keep concise single-line so composer stays compact)
-    if (state.targetMode === 'both' && ordered.length >= 2) {
+    if (isMemo) {
+      el.msgInput.placeholder = '随手记（仅保存，不唤醒 AI）…';
+    } else if (state.targetMode === 'both' && ordered.length >= 2) {
       el.msgInput.placeholder = '说点什么…';
     } else {
       const target = ordered.find((r) => r.id === state.targetMode);
       el.msgInput.placeholder = target ? `问 ${target.name}…` : '说点什么…';
     }
+
+    const anyThinking = state.roles.some(isRoleTyping);
+    $('btnMobileStopGen')?.classList.toggle('hidden', !anyThinking);
 
     updateSendButton();
     renderTypingIndicator();
@@ -1337,6 +1345,9 @@
           </button>`;
         }).join('')}</div>`
       : '';
+    const renderReceipt = (att) => (Array.isArray(att?.readBy) && att.readBy.length
+      ? `<span class="att-read-receipt">✓ ${escapeHtml(att.readBy.join('、'))} 已读</span>`
+      : '');
     const fileHtml = files.length
       ? `<div class="message-files">${files.map((file) => `
           <button type="button" class="message-file" data-download-file="${escapeHtml(file.id)}" data-file-name="${escapeHtml(file.fileName || 'file')}" aria-label="下载文件 ${escapeHtml(file.fileName || '文件')}">
@@ -1344,6 +1355,7 @@
             <span class="message-file-meta">
               <span class="message-file-name">${escapeHtml(file.fileName || '未命名文件')}</span>
               <span class="message-file-size">${escapeHtml(formatFileSize(file.size))}</span>
+              ${renderReceipt(file)}
             </span>
           </button>
         `).join('')}</div>`
@@ -2448,7 +2460,8 @@
     if (!text && !imageFiles.length && !generalFiles.length) return;
 
     const targetRoleIds = getSelectedTargetRoleIds();
-    if (!targetRoleIds.length) {
+    const isMemo = state.targetMode === 'memo';
+    if (!targetRoleIds.length && !isMemo) {
       showToast('请先在 Edge 里为群聊添加 ChatGPT 或 Gemini');
       return;
     }
@@ -2477,12 +2490,41 @@
     autoResizeInput();
 
     try {
+      const CHUNK_THRESHOLD = 2 * 1024 * 1024;
+      const uploadChunkedMobile = async (file) => {
+        const init = await apiFetch('/v1/uploads/init', {
+          method: 'POST',
+          body: JSON.stringify({ chatId, fileName: file.name || 'file.bin', mimeType: file.type || 'application/octet-stream', size: file.size || 0 }),
+        });
+        const chunkSize = init.chunkSize || (4 * 1024 * 1024);
+        const origin = getApiOrigin();
+        for (let offset = 0; offset < file.size; offset += chunkSize) {
+          const slice = file.slice(offset, Math.min(file.size, offset + chunkSize));
+          const r = await fetch(`${origin}/v1/uploads/${encodeURIComponent(init.uploadId)}/chunk?offset=${offset}`, {
+            method: 'PUT',
+            headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/octet-stream' },
+            body: slice,
+          });
+          if (!r.ok) throw new Error(`分块上传失败 (${r.status})`);
+        }
+        const done = await apiFetch(`/v1/uploads/${encodeURIComponent(init.uploadId)}/complete`, { method: 'POST', body: '{}' });
+        return done.attachment.id;
+      };
       const images = imageFiles.length ? await Promise.all(imageFiles.map(readImagePayload)) : undefined;
-      const files = generalFiles.length ? await Promise.all(generalFiles.map(readImagePayload)) : undefined;
+      const inlineGeneral = generalFiles.filter(f => (f.size || 0) <= CHUNK_THRESHOLD);
+      const bigGeneral = generalFiles.filter(f => (f.size || 0) > CHUNK_THRESHOLD);
+      const files = inlineGeneral.length ? await Promise.all(inlineGeneral.map(readImagePayload)) : undefined;
+      const attachmentIds = bigGeneral.length ? await Promise.all(bigGeneral.map(uploadChunkedMobile)) : undefined;
       const res = await apiFetch(`/v1/chats/${encodeURIComponent(chatId)}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ ...payload, ...(images ? { images } : {}), ...(files ? { files } : {}) }),
+        body: JSON.stringify({
+          ...payload,
+          ...(images ? { images } : {}),
+          ...(files ? { files } : {}),
+          ...(attachmentIds?.length ? { attachmentIds } : {}),
+        }),
       });
+      if (isMemo) showToast('📝 已记入随手记（未唤醒 AI）', 1800);
       if (chatId !== state.chatId || timelineRevision !== state.timelineRevision) return;
 
       state.retry = null;
@@ -3145,8 +3187,18 @@
         return;
       }
       if (chatsRes.status === 'rejected') {
-        if (!state.historyReady) $('historyProblem').classList.remove('hidden');
-        else showToast('群聊列表暂时没加载出来');
+        const cachedChats = await window.xingyuIdbCache?.loadChats?.().catch(() => null);
+        if (cachedChats?.length) {
+          state.chats = cachedChats;
+          renderChatList();
+          showToast('主机离线，已载入本地离线缓存记录', 3600);
+        } else if (!state.historyReady) {
+          $('historyProblem').classList.remove('hidden');
+        } else {
+          showToast('群聊列表暂时没加载出来');
+        }
+      } else if (state.chats?.length) {
+        void window.xingyuIdbCache?.saveChats?.(state.chats);
       }
     } finally {
       window.__xingyuDismissSplash?.();
@@ -4764,6 +4816,18 @@
       }
     });
 
+    $('btnMobileStopGen')?.addEventListener('click', async () => {
+      if (!state.chatId) return;
+      try {
+        await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/stop`, { method: 'POST', body: '{}' });
+        for (const r of state.roles) { if (isRoleTyping(r)) r.state = 'ready'; }
+        renderRolesUI();
+        showToast('⏹ 已停止生成');
+      } catch (err) {
+        showToast(`停止失败：${err.message}`);
+      }
+    });
+
     $('btnMobileExportChat')?.addEventListener('click', async () => {
       if (!state.chatId) return;
       try {
@@ -4822,10 +4886,15 @@
             searchResults.innerHTML = `<div style="padding:14px;text-align:center;font-size:12px;color:var(--text-muted)">未找到「${escapeHtml(q)}」</div>`;
             return;
           }
+          const hiSnip = (s) => {
+            const esc = escapeHtml(s || '');
+            const eq = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return eq ? esc.replace(new RegExp(eq, 'gi'), m => `<mark class="xy-search-hit">${m}</mark>`) : esc;
+          };
           searchResults.innerHTML = items.map(it => `
             <button type="button" class="mobile-search-result" data-jump-chat="${escapeHtml(it.chatId)}" data-jump-msg="${escapeHtml(it.messageId)}">
               <div class="mobile-search-meta"><span>${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}</span></div>
-              <div class="mobile-search-snippet">${escapeHtml(it.snippet)}</div>
+              <div class="mobile-search-snippet">${hiSnip(it.snippet)}</div>
             </button>
           `).join('');
         } catch (err) {
@@ -4839,7 +4908,10 @@
       const cid = btn.getAttribute('data-jump-chat');
       const mid = btn.getAttribute('data-jump-msg');
       searchDlg?.close();
-      if (cid) await openChat(cid);
+      if (cid) {
+        if (cid !== state.chatId) await selectChat(cid);
+        el.navRoot?.classList.add('in-chat');
+      }
       setTimeout(() => {
         const node = el.messageList?.querySelector(`[data-msg-id="${CSS.escape(mid)}"]`);
         if (node) {

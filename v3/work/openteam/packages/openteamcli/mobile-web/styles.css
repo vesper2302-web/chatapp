@@ -3545,6 +3545,18 @@ html.ipad-layout .sheet-handle {
   background: var(--brand-soft) !important;
   color: var(--brand) !important;
 }
+.mobile-stop-btn {
+  color: var(--danger) !important;
+  border: 1px solid rgba(224, 86, 102, 0.35) !important;
+  background: rgba(224, 86, 102, 0.10) !important;
+  border-radius: 999px;
+  font-size: 13px;
+}
+.att-read-receipt {
+  display: inline-block; margin-top: 2px; padding: 1px 6px; border-radius: 999px;
+  font-size: 10px; color: var(--ok); background: rgba(34, 168, 118, 0.12);
+}
+.xy-search-hit { background: var(--brand-soft); color: var(--brand); padding: 0 2px; border-radius: 3px; font-weight: 600; }
 :root[data-palette="celadon"] .home-chat-item.active {
   background: rgba(44, 122, 115, 0.12) !important;
 }
@@ -3558,7 +3570,9 @@ html.ipad-layout .sheet-handle {
 :root[data-palette="celadon"] .msg-author.gpt {
   color: var(--brand) !important;
 }
-:root[data-palette="celadon"] .pill-btn.active {
+:root[data-palette="celadon"] .pill-btn.active,
+:root[data-palette="celadon"] .mode-tab.active,
+:root[data-palette="celadon"] .backend-mode-btn.active {
   background: var(--user-bg) !important;
   color: #fff !important;
   border-color: transparent !important;
