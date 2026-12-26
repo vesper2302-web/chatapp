@@ -1466,11 +1466,18 @@
           pending === action ? (action === 'resync' ? '正在拉取…' : '正在发送…') : label
         }</button>`).join('')}</div>`;
     }
-    if (message.canSpeak && !message.voice && message.type === 'assistant') {
+    if (message.type === 'assistant' && message.status === 'received') {
       const id = escapeHtml(message.id);
-      const isPlaying = playingId === message.id;
-      const isLoading = requestingVoiceId === message.id;
-      return `<div class="message-actions"><button type="button" class="message-action" data-voice-play="${id}"${isLoading ? ' disabled' : ''}>${isPlaying ? '⏹ 停止' : (isLoading ? '语音准备中…' : '🔊 朗读')}</button></div>`;
+      const btns = [];
+      if (message.canSpeak && !message.voice) {
+        const isPlaying = playingId === message.id;
+        const isLoading = requestingVoiceId === message.id;
+        btns.push(`<button type="button" class="message-action" data-voice-play="${id}"${isLoading ? ' disabled' : ''}>${isPlaying ? '⏹ 停止' : (isLoading ? '语音准备中…' : '🔊 朗读')}</button>`);
+      }
+      if (message.roleId) {
+        btns.push(`<button type="button" class="message-action" data-mobile-retry="${id}" title="让该角色重新生成回复">🔄 重生</button>`);
+      }
+      if (btns.length) return `<div class="message-actions">${btns.join('')}</div>`;
     }
     return '';
   }
@@ -1578,10 +1585,11 @@
       if (!isUser && mChars > 0 && metricParts.length) metricParts.push(`${mChars} 字`);
       const metricHtml = metricParts.length ? `<span class="msg-metric-tag">${escapeHtml(metricParts.join(' · '))}</span>` : '';
 
+      const editedTag = m.editedAt ? '<span class="msg-edited-tag">已编辑</span>' : '';
       const starBtnHtml = `<button type="button" class="msg-star-btn ${m.starred ? 'starred' : ''}" data-mobile-star="${escapeHtml(m.id)}" title="${m.starred ? '取消收藏' : '收藏此消息'}" aria-label="${m.starred ? '取消收藏' : '收藏'}">${m.starred ? '★' : '☆'}</button>`;
       const metaHtml = isUser
-        ? (m.starred ? `<div class="msg-meta user-star-meta"><span class="msg-star-badge">★ 已收藏</span></div>` : '')
-        : `<div class="msg-meta"><span class="msg-author ${kind}">${escapeHtml(authorName)}</span><time>${escapeHtml(formatTime(ts))}</time>${metricHtml}${starBtnHtml}</div>`;
+        ? ((m.starred || m.editedAt) ? `<div class="msg-meta user-star-meta">${m.starred ? '<span class="msg-star-badge">★ 已收藏</span>' : ''}${editedTag}</div>` : '')
+        : `<div class="msg-meta"><span class="msg-author ${kind}">${escapeHtml(authorName)}</span><time>${escapeHtml(formatTime(ts))}</time>${metricHtml}${editedTag}${starBtnHtml}</div>`;
 
       const allAttachments = Array.isArray(m.attachments) ? m.attachments : [];
       const stickerAttachments = !isUser ? allAttachments.filter(isLocalStickerAttachment) : [];
@@ -4601,6 +4609,10 @@
     const bubbleMenu = $('bubbleMenu');
     const btnBubbleStar = $('btnBubbleStar');
     const btnBubbleFork = $('btnBubbleFork');
+    const btnBubbleEdit = $('btnBubbleEdit');
+    const bubbleMenuEditSep = $('bubbleMenuEditSep');
+    const btnBubbleRetry = $('btnBubbleRetry');
+    const bubbleMenuRetrySep = $('bubbleMenuRetrySep');
     const btnBubbleCopy = $('btnBubbleCopy');
     const btnBubbleQuote = $('btnBubbleQuote');
     const btnBubbleDelete = $('btnBubbleDelete');
@@ -4631,6 +4643,12 @@
 
       const hasText = Boolean(message.content && message.content.trim());
       if (btnBubbleStar) btnBubbleStar.textContent = message.starred ? '★ 取消收藏' : '☆ 收藏';
+      const canEdit = message.type === 'user' && hasText;
+      if (btnBubbleEdit) btnBubbleEdit.classList.toggle('hidden', !canEdit);
+      if (bubbleMenuEditSep) bubbleMenuEditSep.classList.toggle('hidden', !canEdit);
+      const canRetry = message.type === 'assistant' && Boolean(message.roleId);
+      if (btnBubbleRetry) btnBubbleRetry.classList.toggle('hidden', !canRetry);
+      if (bubbleMenuRetrySep) bubbleMenuRetrySep.classList.toggle('hidden', !canRetry);
       btnBubbleCopy.classList.toggle('hidden', !hasText);
       bubbleMenuSep.classList.toggle('hidden', !hasText);
       if (btnBubbleDelete) {
@@ -4750,13 +4768,83 @@
         showToast(`收藏失败：${err.message || '请稍后重试'}`);
       }
     }
+    async function regenerateMobileReply(msg) {
+      if (!msg?.id || !msg?.roleId || !state.chatId) return;
+      try {
+        await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/roles/${encodeURIComponent(msg.roleId)}/retry`, {
+          method: 'POST',
+          body: JSON.stringify({ messageId: msg.id }),
+        });
+        showToast('🔄 已重新发起生成');
+      } catch (err) {
+        showToast(`重生失败：${err.message || '请稍后重试'}`);
+      }
+    }
+
+    let mobileEditingMsgId = null;
+    const mobileEditDlg = $('mobileEditDialog');
+    const mobileEditTa = $('mobileEditTextarea');
+    function openMobileEditDialog(msg) {
+      if (!msg?.id || !mobileEditDlg || !mobileEditTa) return;
+      mobileEditingMsgId = msg.id;
+      mobileEditTa.value = msg.content || '';
+      if (!mobileEditDlg.open) mobileEditDlg.showModal();
+      mobileEditTa.focus();
+    }
+    async function submitMobileEdit(rerun = false) {
+      if (!mobileEditingMsgId || !state.chatId) return;
+      const content = mobileEditTa?.value?.trim() || '';
+      if (!content) { showToast('消息内容不能为空'); return; }
+      try {
+        const res = await apiFetch(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(mobileEditingMsgId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ content, rerun }),
+        });
+        if (res?.message) {
+          upsertMessage(res.message);
+          renderMessages(false);
+        }
+        mobileEditDlg?.close();
+        mobileEditingMsgId = null;
+        showToast(rerun ? '已保存并重新提问 AI' : '已保存修改');
+      } catch (err) {
+        showToast(`编辑失败：${err.message || '请稍后重试'}`);
+      }
+    }
+    $('btnCloseMobileEdit')?.addEventListener('click', () => mobileEditDlg?.close());
+    $('btnCancelMobileEdit')?.addEventListener('click', () => mobileEditDlg?.close());
+    $('btnSaveMobileEditOnly')?.addEventListener('click', () => void submitMobileEdit(false));
+    $('btnSaveMobileEditRerun')?.addEventListener('click', () => void submitMobileEdit(true));
+
     el.messageList.addEventListener('click', (e) => {
       const starBtn = e.target.closest('[data-mobile-star]');
       if (starBtn) {
         e.stopPropagation();
         void toggleMobileStar(starBtn.getAttribute('data-mobile-star'));
+        return;
+      }
+      const retryBtn = e.target.closest('[data-mobile-retry]');
+      if (retryBtn) {
+        e.stopPropagation();
+        const mid = retryBtn.getAttribute('data-mobile-retry');
+        const msg = mid ? state.messagesById.get(mid) : null;
+        if (msg) void regenerateMobileReply(msg);
       }
     });
+    if (btnBubbleEdit) {
+      btnBubbleEdit.addEventListener('click', () => {
+        const target = menuMessage;
+        hideBubbleMenu();
+        if (target) openMobileEditDialog(target);
+      });
+    }
+    if (btnBubbleRetry) {
+      btnBubbleRetry.addEventListener('click', () => {
+        const target = menuMessage;
+        hideBubbleMenu();
+        if (target) void regenerateMobileReply(target);
+      });
+    }
     if (btnBubbleStar) {
       btnBubbleStar.addEventListener('click', () => {
         const target = menuMessage;

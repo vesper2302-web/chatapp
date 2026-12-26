@@ -287,6 +287,7 @@ function publicMessage(message) {
     ...(message.model && { model: message.model }),
     ...(typeof message.elapsedMs === 'number' && { elapsedMs: message.elapsedMs }),
     ...(typeof message.charCount === 'number' && { charCount: message.charCount }),
+    ...(message.editedAt && { editedAt: message.editedAt }),
     ...(message.starred && { starred: true, starredAt: message.starredAt || 0 }),
     attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, size, error, readBy }) =>
       ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, ...(size !== undefined && { size }), ...(Array.isArray(readBy) && readBy.length ? { readBy } : {}), error })),
@@ -344,6 +345,7 @@ export async function createMobileGateway(options = {}) {
     runsDir: options.runsDir,
     runLocalCli: options.runLocalCli,
     runHttpApi: options.runHttpApi,
+    autoResumeInterrupted: Boolean(options.autoResumeInterrupted),
     voiceService,
     videoAnalyzer,
     mcpManager,

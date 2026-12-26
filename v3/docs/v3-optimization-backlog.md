@@ -35,9 +35,9 @@
   - **Backend & Frontend**：`GET /v1/chats/:id/messages` 新增 `tail=1` 末尾窗口与 `beforeSeq` 逆向游标分页；Desktop 与 Mobile/iPad 首屏仅加载最新 80 条消息，向上滚动或点击按钮无缝懒加载更早历史并精准锁定滚动锚点（搜索/收藏跳转自动按需回溯）；双端时间线启用 CSS `content-visibility: auto` 离屏渲染跳过。
   - **Benchmark & Stress Test**：新增 `v3-perf-stress.test.mjs` 压测 1,500 条消息无损分页与 FTS5 混合检索 P95 延迟（< 30ms），全量 18 组 Vitest 套件 + 无头 Edge CDP 140 条长聊实测全通过。
 
-- [ ] **Sprint 5（`v3.9.0`）— 移动端/iPad 行内编辑与回复重生对齐 + 冷启动中断恢复加固**
-  - **Mobile/iPad Parity**：为手机/iPad 端补齐「✏️ 编辑已发消息并重问 AI」与「🔄 一键重新生成 AI 回复」交互，保持与桌面端 100% 体验一致。
-  - **Backend Resilience**：加固网关重启时的未完成回复中断恢复与幂等保护，新增 `v3-recovery.test.mjs` 模拟中途崩溃重启 + 语音接口异常降级测试。
+- [x] **Sprint 5（`v3.9.0`）— 移动端/iPad 行内编辑与回复重生对齐 + 冷启动中断恢复加固**
+  - **Mobile/iPad Parity**：手机/iPad 端全面补齐「✏️ 编辑已发消息（仅保存 / 保存并重问 AI）」弹窗与「🔄 一键重新生成 AI 回复」气泡按钮/菜单项，同步透传并展示 `已编辑` 标记。
+  - **Backend Resilience**：加固未完成 `pending` 占位实时单行落盘、重启后孤儿 `pending/sent` 自动恢复为可重试错误气泡、可选 `autoResumeInterrupted` 自动续跑、优雅关闭清理，并新增 `v3-recovery.test.mjs`（含崩溃重启、并发重试去重与语音降级测试），全量 19 组 Vitest 套件 + Edge CDP 多端实测全通过。
 
 - [ ] **Sprint 6（`v3.10.0`）— 全端代码深度审计、快捷键面板（`?`）与终极 A11y/视觉验收**
   - **Desktop & Mobile UX**：新增全局快捷键一览弹窗（按 `?` 或 `Ctrl+/` 呼出）、消息字数/会话统计微面板（总消息数、AI 回复均耗时、SQLite 体积与备份状态一目了然）。

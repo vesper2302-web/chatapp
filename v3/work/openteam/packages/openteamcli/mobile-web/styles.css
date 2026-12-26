@@ -3648,3 +3648,4 @@ html.ipad-layout .sheet-handle {
 .user-star-meta { justify-content: flex-end; }
 .mobile-search-tabs { display: flex; gap: 6px; }
 .msg-wrap { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.msg-edited-tag { font-size: 10px; color: var(--text-muted); font-style: italic; }

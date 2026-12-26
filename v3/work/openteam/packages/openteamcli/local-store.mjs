@@ -201,6 +201,9 @@ export function createLocalChatStore(options = {}) {
   const mcpManager = options.mcpManager || null
   const batchDelayMs = Number.isFinite(options.batchDelayMs) ? Math.max(0, options.batchDelayMs) : 1500
   const batchMaxWaitMs = Number.isFinite(options.batchMaxWaitMs) ? Math.max(batchDelayMs, options.batchMaxWaitMs) : 5500
+  const autoResumeInterrupted = Boolean(options.autoResumeInterrupted)
+  let closed = false
+  let pendingResumes = []
 
   let store = loadFromDisk()
   const activeRuns = new Map() // `${chatId}:${roleId}` -> { controller, messageIds, replyId, superseded }
@@ -234,6 +237,14 @@ export function createLocalChatStore(options = {}) {
     const fromSqlite = sqlite.loadFullStore()
     if (fromSqlite) {
       let dirty = false
+      const resumeSeen = new Set()
+      const recordResume = (chatId, roleId, sourceMessageId) => {
+        if (!chatId || !roleId || !sourceMessageId) return
+        const key = `${chatId}:${roleId}:${sourceMessageId}`
+        if (resumeSeen.has(key)) return
+        resumeSeen.add(key)
+        pendingResumes.push({ chatId, roleId, sourceMessageId })
+      }
       if (Array.isArray(fromSqlite.interruptedReplies) && fromSqlite.interruptedReplies.length) {
         for (const item of fromSqlite.interruptedReplies) {
           const msg = fromSqlite.messagesById[item.replyId]
@@ -241,6 +252,51 @@ export function createLocalChatStore(options = {}) {
             msg.status = 'error'
             msg.content = '⚠️ 上次回复因服务重启被中断，点击重试可继续。'
             dirty = true
+          }
+          const src = item.sourceMessageId ? fromSqlite.messagesById[item.sourceMessageId] : null
+          if (src && item.roleId) {
+            src.deliveryStatus ??= {}
+            if (src.deliveryStatus[item.roleId] !== 'received') {
+              src.deliveryStatus[item.roleId] = 'error'
+              dirty = true
+            }
+          }
+          recordResume(item.chatId, item.roleId, item.sourceMessageId)
+        }
+      }
+      // Also detect orphaned user turns whose deliveryStatus stayed pending/sent without any reply row
+      for (const chat of Object.values(fromSqlite.chatsById || {})) {
+        const msgs = (chat.messageIds || []).map(id => fromSqlite.messagesById[id]).filter(Boolean)
+        for (const um of msgs) {
+          if (um.type !== 'user' || !Array.isArray(um.targetRoleIds) || !um.targetRoleIds.length) continue
+          for (const rid of um.targetRoleIds) {
+            const st = um.deliveryStatus?.[rid]
+            if (st !== 'pending' && st !== 'sent' && st !== 'dispatching') continue
+            const hasReply = msgs.some(m =>
+              m.type === 'assistant' && m.roleId === rid &&
+              (m.sourceMessageId === um.id || (Array.isArray(m.sourceMessageIds) && m.sourceMessageIds.includes(um.id)))
+            )
+            um.deliveryStatus[rid] = 'error'
+            dirty = true
+            if (!hasReply) {
+              const role = fromSqlite.rolesById[rid]
+              const errId = `msg-${randomUUID().slice(0, 12)}`
+              const errMsg = {
+                id: errId,
+                chatId: chat.id,
+                seq: chat.nextMessageSeq++,
+                type: 'assistant',
+                content: '⚠️ 上次回复因服务重启被中断，点击重试可继续。',
+                status: 'error',
+                createdAt: Date.now(),
+                roleId: rid,
+                roleName: role?.name || 'AI',
+                sourceMessageId: um.id,
+              }
+              fromSqlite.messagesById[errId] = errMsg
+              chat.messageIds.push(errId)
+            }
+            recordResume(chat.id, rid, um.id)
           }
         }
       }
@@ -274,10 +330,11 @@ export function createLocalChatStore(options = {}) {
   }
 
   function persist(next = store) {
+    if (closed) return
     try {
       sqlite.saveFullStore(next)
     } catch (err) {
-      console.warn(`[v3-store] sqlite persist error: ${err?.message || err}`)
+      if (!closed) console.warn(`[v3-store] sqlite persist error: ${err?.message || err}`)
     }
   }
 
@@ -1179,6 +1236,9 @@ export function createLocalChatStore(options = {}) {
     }
     store.messagesById[replyId] = replyMessage
     chat.messageIds.push(replyId)
+    if (!closed) {
+      try { sqlite.upsertMessageRow(chat, replyMessage) } catch {}
+    }
 
     let streamedText = ''
     const onChunk = chunk => {
@@ -1493,6 +1553,12 @@ export function createLocalChatStore(options = {}) {
       }
     }
     if (!sourceId || !store.messagesById[sourceId]) {
+      const runKeyCheck = `${chatId}:${roleId}`
+      const activeCheck = activeRuns.get(runKeyCheck)
+      const queuedCheck = queuedRetrySources.get(runKeyCheck)
+      if ((activeCheck && !activeCheck.superseded) || (queuedCheck && queuedCheck.size > 0)) {
+        return { messageId: sourceId || '', deduplicated: true }
+      }
       throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
     }
     const targetIds = sourceIds?.length ? sourceIds : [sourceId]
@@ -1543,6 +1609,29 @@ export function createLocalChatStore(options = {}) {
     return { messageId: sourceId }
   }
 
+  if (autoResumeInterrupted && pendingResumes.length) {
+    const queue = [...pendingResumes]
+    pendingResumes = []
+    setTimeout(() => {
+      if (closed) return
+      for (const item of queue) {
+        try { retryRole(item.chatId, item.roleId, item.sourceMessageId) } catch {}
+      }
+    }, 60).unref?.()
+  }
+
+  function close() {
+    closed = true
+    for (const batch of pendingBatches.values()) clearTimeout(batch.timer)
+    pendingBatches.clear()
+    for (const run of activeRuns.values()) {
+      run.superseded = true
+      try { run.controller.abort() } catch {}
+    }
+    activeRuns.clear()
+    sqlite.close()
+  }
+
   return {
     getStore,
     onChange,
@@ -1576,6 +1665,6 @@ export function createLocalChatStore(options = {}) {
     getRev: () => sqlite.getRev(),
     createBackup: (tag) => sqlite.createHotBackup(tag),
     getStorageStats: () => sqlite.stats(),
-    close: () => sqlite.close(),
+    close,
   }
 }

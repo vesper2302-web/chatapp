@@ -520,6 +520,10 @@
     <span class="bubble-menu-sep" aria-hidden="true"></span>
     <button type="button" id="btnBubbleFork" class="bubble-menu-item" role="menuitem">🔀 分叉</button>
     <span class="bubble-menu-sep" aria-hidden="true"></span>
+    <button type="button" id="btnBubbleEdit" class="bubble-menu-item hidden" role="menuitem">✏️ 编辑</button>
+    <span id="bubbleMenuEditSep" class="bubble-menu-sep hidden" aria-hidden="true"></span>
+    <button type="button" id="btnBubbleRetry" class="bubble-menu-item hidden" role="menuitem">🔄 重生</button>
+    <span id="bubbleMenuRetrySep" class="bubble-menu-sep hidden" aria-hidden="true"></span>
     <button type="button" id="btnBubbleCopy" class="bubble-menu-item" role="menuitem">复制</button>
     <span id="bubbleMenuSep" class="bubble-menu-sep" aria-hidden="true"></span>
     <button type="button" id="btnBubbleQuote" class="bubble-menu-item" role="menuitem">引用</button>
@@ -558,6 +562,19 @@
     </div>
     <input id="mobileSearchInput" type="search" placeholder="输入关键词搜索所有群聊…" autocomplete="off" style="width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text);font-size:14px;" />
     <div id="mobileSearchResults" style="margin-top:10px;max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
+  </dialog>
+
+  <dialog id="mobileEditDialog" class="action-dialog mobile-search-dialog" aria-label="编辑消息">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <h3 style="margin:0">✏️ 编辑已发消息</h3>
+      <button id="btnCloseMobileEdit" class="mini-close" type="button">×</button>
+    </div>
+    <textarea id="mobileEditTextarea" rows="5" placeholder="修改消息内容…" style="width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text);font-size:14px;line-height:1.5;resize:vertical;"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+      <button id="btnCancelMobileEdit" class="pill-btn subtle" type="button">取消</button>
+      <button id="btnSaveMobileEditOnly" class="pill-btn subtle" type="button">仅保存</button>
+      <button id="btnSaveMobileEditRerun" class="primary-btn" type="button" style="padding:8px 14px;font-size:13px;">保存并重问 AI</button>
+    </div>
   </dialog>
 
   <div id="toast" class="toast hidden" role="status"></div>

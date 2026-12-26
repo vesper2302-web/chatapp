@@ -1,6 +1,6 @@
 {
-  "version": "3.8.0",
+  "version": "3.9.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.8 超长对话性能压测与懒加载分页版：GET /v1/chats/:id/messages 新增 tail=1 末尾快取与 beforeSeq 逆向游标分页；Desktop 与 Mobile/iPad 首屏仅拉取最新 80 条消息，向上滚动无缝懒加载更早历史并精准锁定滚动锚点，搜索/收藏直达自动按需补齐历史窗口；双端时间线气泡启用 CSS content-visibility: auto 离屏渲染跳过；新增 1,500 条消息压力与 FTS5 检索延迟基准测试（v3-perf-stress.test.mjs）。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.9 全端编辑重生对齐与崩溃自愈加固版：手机/iPad 端全面补齐「✏️ 编辑已发消息（仅保存/保存并重问 AI）」与「🔄 一键重新生成 AI 回复」交互并透传 editedAt 标记；后端加固冷启动中断恢复（未完成 pending 占位实时落盘、孤儿 pending/sent 自动转为可恢复错误气泡、支持 autoResumeInterrupted 自动续跑、优雅关闭清理防 SQLite finalized 异常）；新增 v3-recovery.test.mjs 崩溃重启与语音降级专项测试。全程与现行 v2（19310）完全隔离。"
 }
