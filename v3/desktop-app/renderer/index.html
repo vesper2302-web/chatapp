@@ -187,19 +187,19 @@
     <!-- Center Chat Stage -->
     <section class="chat-stage">
       <header class="stage-header">
-        <div class="stage-title-group">
-          <h1 id="chatTitle">星语三人群聊</h1>
-          <div id="roleChipBar" class="role-chip-bar"></div>
+        <div class="stage-header-top">
+          <h1 id="chatTitle">星语群聊</h1>
+          <div class="stage-actions">
+            <button id="btnGlobalSearch" class="pill-btn subtle" type="button" title="全文搜索历史消息 (Ctrl+K)">🔍 搜索</button>
+            <button id="btnTopicDivider" class="pill-btn subtle" type="button" title="插入「新话题」分隔线（截断 AI 上下文，保留界面记录）">✂ 新话题</button>
+            <button id="btnExportChat" class="pill-btn subtle" type="button" title="导出当前会话为 Markdown 文档">📥 导出</button>
+            <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
+            <button id="btnRelayMode" class="pill-btn subtle" type="button" title="切换接力/并行回复模式">⇄ 接力模式</button>
+            <button id="btnClearChat" class="pill-btn subtle" type="button" title="清空当前聊天记录">清空</button>
+            <button id="btnRefresh" class="icon-btn" type="button" title="刷新同步">↻</button>
+          </div>
         </div>
-        <div class="stage-actions">
-          <button id="btnGlobalSearch" class="pill-btn subtle" type="button" title="全文搜索历史消息 (Ctrl+K)">🔍 搜索</button>
-          <button id="btnTopicDivider" class="pill-btn subtle" type="button" title="插入「新话题」分隔线（截断 AI 上下文，保留界面记录）">✂ 新话题</button>
-          <button id="btnExportChat" class="pill-btn subtle" type="button" title="导出当前会话为 Markdown 文档">📥 导出</button>
-          <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
-          <button id="btnRelayMode" class="pill-btn subtle" type="button" title="切换接力/并行回复模式">⇄ 接力模式</button>
-          <button id="btnClearChat" class="pill-btn subtle" type="button" title="清空当前聊天记录">清空</button>
-          <button id="btnRefresh" class="icon-btn" type="button" title="刷新同步">↻</button>
-        </div>
+        <div id="roleChipBar" class="role-chip-bar"></div>
       </header>
 
       <div id="updateBanner" class="update-banner hidden" role="status">
@@ -328,8 +328,8 @@
 
         <div class="inspector-card">
           <div class="mcp-card-head">
-            <div class="card-title" style="margin:0">🤖 群聊 AI 角色（可增删与定制人设）</div>
-            <button id="btnAddRoleOpen" class="pill-btn active small" type="button">＋ 添加角色</button>
+            <div class="card-title" style="margin:0">🤖 群聊角色与人设</div>
+            <button id="btnAddRoleOpen" class="pill-btn active small" type="button">＋ 添加</button>
           </div>
         </div>
         <div id="roleCards" class="role-cards"></div>
@@ -542,12 +542,8 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/vendor/marked.js"></script>
-  <script src="/vendor/purify.js"></script>
-  <script src="/vendor/katex.js"></script>
-  <script src="/vendor/highlight.js"></script>
-  <script src="/rich-render.js?v=3.0.0"></script>
-  <script src="/idb-cache.js?v=3.0.0"></script>
-  <script src="/desktop/app.js?v=3.0.0"></script>
+  <script type="module" src="/rich-render.js?v=3.3.0"></script>
+  <script src="/idb-cache.js?v=3.3.0"></script>
+  <script src="/desktop/app.js?v=3.3.0"></script>
 </body>
 </html>

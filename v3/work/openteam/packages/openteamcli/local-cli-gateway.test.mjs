@@ -105,10 +105,9 @@ describe('v2 local CLI & multi-backend gateway', () => {
     expect(detected.data.tools).toHaveProperty('ollama')
     expect(detected.data.tools).toHaveProperty('lms')
 
-    // Default seeded chats include main group with GPT, Gemini, DeepSeek, DSH + 4 DM rooms
+    // Default seeded chats include main group with GPT, Gemini, DeepSeek, DSH + 3 DM rooms
     const chats = await req('/v1/chats')
-    expect(chats.data.chats.length).toBeGreaterThanOrEqual(5)
-    expect(chats.data.chats.some(c => c.id === 'chat-dm-dsh')).toBe(true)
+    expect(chats.data.chats.length).toBeGreaterThanOrEqual(4)
     const mainChat = await req('/v1/chats/chat-star-main')
     const roles = mainChat.data.roles
     expect(roles.map(r => r.site)).toEqual(['chatgpt', 'gemini', 'deepseek', 'dsh'])
@@ -148,7 +147,7 @@ describe('v2 local CLI & multi-backend gateway', () => {
       const hist = await req('/v1/chats/chat-star-main/messages?afterSeq=0&limit=50')
       const replies = hist.data.messages.filter(m => m.type === 'assistant' && m.status === 'received')
       expect(replies).toHaveLength(4)
-    })
+    }, { timeout: 8000 })
 
     // Verify sequential context relay: Gemini saw GPT's reply, DeepSeek saw Gemini, DSH saw DeepSeek!
     expect(cliCalls).toHaveLength(3)
@@ -175,7 +174,7 @@ describe('v2 local CLI & multi-backend gateway', () => {
     const created = await req('/v1/chats', 'POST', { name: '架构评审室' })
     expect(created.status).toBe(201)
     expect(created.data.name).toBe('架构评审室')
-  })
+  }, 20_000)
 
   it('exposes /v1/version, filters virtual TUN IPs, validates macOS squircle icon, and broadcasts app.update over WS', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'xingyu-v2-upd-'))

@@ -27,7 +27,7 @@ namespace Xingyu
 {
     internal static class Program
     {
-        internal const string Title = "星语三人群聊";
+        internal const string Title = "星语 v3";
 
         [STAThread]
         private static void Main()
@@ -36,7 +36,7 @@ namespace Xingyu
             Application.SetCompatibleTextRenderingDefault(false);
 
             bool firstInstance;
-            const string instanceName = @"Local\Xingyu.OpenTeam.Tray.19305.19310";
+            const string instanceName = @"Local\Xingyu.V3.Tray.19305.19330";
             using (var showWindow = new EventWaitHandle(false, EventResetMode.AutoReset, instanceName + ".ShowWindow"))
             using (var instance = new Mutex(true, instanceName, out firstInstance))
             {
@@ -66,9 +66,9 @@ namespace Xingyu
     internal sealed class ChatTray : ApplicationContext
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string RunName = "XingyuGroupChat";
+        private const string RunName = "XingyuV3GroupChat";
         private const int DaemonPort = 19305;
-        private const int GatewayPort = 19310;
+        private const int GatewayPort = 19330;
 
         private readonly ServiceHost services;
         private readonly Icon icon;
@@ -254,7 +254,7 @@ namespace Xingyu
                 }
                 remoteLink = state.RemoteLink;
                 copyRemoteItem.Enabled = remoteLink != null;
-                tray.Text = string.Format("{0} | 19305 {1} · 19310 {2}", Program.Title,
+                tray.Text = string.Format("{0} | 19305 {1} · 19330 {2}", Program.Title,
                     state.Statuses[0].ShortText, state.Statuses[1].ShortText);
                 if (window != null && window.Visible)
                     window.UpdateState(state, services.Log.Read());
@@ -290,11 +290,11 @@ namespace Xingyu
                 if (token.Length == 0)
                 {
                     ShowConnection(sender, args);
-                    ShowMessage("还没读到手机网关的连接令牌，请查看 19310 的状态和运行日志。", MessageBoxIcon.Information);
+                    ShowMessage("还没读到星语 v3 网关的连接令牌，请查看 19330 的状态和运行日志。", MessageBoxIcon.Information);
                     return;
                 }
 
-                string url = MobileLinks.Build("127.0.0.1", token);
+                string url = MobileLinks.BuildDesktop("127.0.0.1", token);
                 try
                 {
                     OpenShell(url, string.Empty);
@@ -565,7 +565,7 @@ namespace Xingyu
     {
         private static readonly string TokenPath = Path.Combine(
             Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".openteam-mobile-token");
+            ".xingyu-v3-token");
 
         internal static string WaitForToken(CancellationToken cancel)
         {
@@ -615,7 +615,12 @@ namespace Xingyu
 
         internal static string Build(string address, string token)
         {
-            return string.Format("http://{0}:19310/#token={1}", address, Uri.EscapeDataString(token));
+            return string.Format("http://{0}:19330/#token={1}", address, Uri.EscapeDataString(token));
+        }
+
+        internal static string BuildDesktop(string address, string token)
+        {
+            return string.Format("http://{0}:19330/desktop/#token={1}", address, Uri.EscapeDataString(token));
         }
 
         internal static string ReadToken()
@@ -967,11 +972,11 @@ namespace Xingyu
 
     internal static class GatewayFirewall
     {
-        private const string RuleName = "XingyuGroupChat-19310";
+        private const string RuleName = "XingyuV3-19330";
         private const string RuleScope = "localsubnet,100.64.0.0/10";
         private const string RuleMatch = "name=" + RuleName;
         private const string RuleAdd = "advfirewall firewall add rule " + RuleMatch +
-            " dir=in action=allow protocol=TCP localport=19310 profile=any remoteip=" + RuleScope;
+            " dir=in action=allow protocol=TCP localport=19330 profile=any remoteip=" + RuleScope;
 
         private static string Netsh { get { return Path.Combine(Environment.SystemDirectory, "netsh.exe"); } }
 
@@ -1018,7 +1023,7 @@ namespace Xingyu
         private static bool IsExactRule(dynamic rule)
         {
             return (bool)rule.Enabled && (int)rule.Direction == 1 && (int)rule.Action == 1 &&
-                (int)rule.Protocol == 6 && (string)rule.LocalPorts == "19310" && ((int)rule.Profiles & 7) == 7 &&
+                (int)rule.Protocol == 6 && (string)rule.LocalPorts == "19330" && ((int)rule.Profiles & 7) == 7 &&
                 (string)rule.LocalAddresses == "*" && (string)rule.RemotePorts == "*" &&
                 string.IsNullOrEmpty((string)rule.ApplicationName) && string.IsNullOrEmpty((string)rule.ServiceName) &&
                 string.Equals((string)rule.InterfaceTypes, "All", StringComparison.OrdinalIgnoreCase) &&
@@ -1048,7 +1053,7 @@ namespace Xingyu
             using (Process process = Process.Start(start))
             {
                 if (process == null || Commands.WaitForExit(process, cancel) != 0)
-                    throw new InvalidOperationException("Windows 未能添加 19310 入站规则。");
+                    throw new InvalidOperationException("Windows 未能添加 19330 入站规则。");
             }
             return "防火墙" + ReadStatus();
         }
@@ -1343,7 +1348,7 @@ namespace Xingyu
                 if (!owned)
                     gateway.Stop();
                 if (!owned && IsPortOccupied(gateway))
-                    throw new InvalidOperationException("19310 正由其他程序占用。请先退出那个网关，再重置密钥。");
+                    throw new InvalidOperationException("19330 正由其他程序占用。请先退出那个网关，再重置密钥。");
 
                 string node = NodeLocator.Find();
                 if (!File.Exists(gateway.Script))
@@ -1353,7 +1358,7 @@ namespace Xingyu
                 gatewayShouldHaveToken = false;
                 cancel.ThrowIfCancellationRequested();
                 if (IsPortOccupied(gateway))
-                    throw new InvalidOperationException("19310 端口还在使用，密钥保持原样，请稍后再试。");
+                    throw new InvalidOperationException("19330 端口还在使用，密钥保持原样，请稍后再试。");
 
                 try
                 {
@@ -2041,7 +2046,7 @@ namespace Xingyu
             statusCards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             statusCards.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             statusCards.Controls.Add(MakeStatusCard("本地控制 · 19305", new Padding(0, 0, 5, 0), out daemonState), 0, 0);
-            statusCards.Controls.Add(MakeStatusCard("手机网关 · 19310", new Padding(5, 0, 0, 0), out gatewayState), 1, 0);
+            statusCards.Controls.Add(MakeStatusCard("星语 v3 网关 · 19330", new Padding(5, 0, 0, 0), out gatewayState), 1, 0);
             content.Controls.Add(statusCards, 0, 0);
 
             var tailscaleRow = new TableLayoutPanel

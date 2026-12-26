@@ -3488,24 +3488,80 @@ html.ipad-layout .sheet-handle {
   }
 }
 
-/* ===== Xingyu v3 Mobile/iPad: Celadon Ink Palette, Rich Code/Math, Topic Divider & Undo ===== */
+/* ===== Xingyu v3 Mobile/iPad: Complete Celadon Ink Palette, Rich Code/Math, Topic Divider, iPad Overflow Fix ===== */
 :root[data-palette="celadon"] {
-  --bg: #f5f8f7;
-  --surface: #ffffff;
-  --surface-soft: #eef4f2;
-  --border: rgba(31, 92, 86, 0.14);
+  --bg: #f3f7f6;
+  --bar-bg: #f3f7f6;
+  --surface: #f3f7f6;
+  --surface-solid: #ffffff;
+  --surface-soft: #e6f0ed;
+  --surface-hover: #d8e9e4;
+  --border: rgba(31, 92, 86, 0.11);
+  --border-strong: rgba(31, 92, 86, 0.22);
+  --brand: #2c7a73;
+  --brand-soft: rgba(44, 122, 115, 0.13);
   --accent: #2c7a73;
   --accent-strong: #1e5b56;
+  --user-bubble: #2c7a73;
   --user-bg: linear-gradient(135deg, #2b7a73 0%, #3d9189 100%);
 }
 :root[data-theme="dark"][data-palette="celadon"] {
-  --bg: #0d1413;
-  --surface: #141f1e;
-  --surface-soft: #1a2927;
-  --border: rgba(114, 212, 198, 0.16);
+  --bg: #0c1413;
+  --bar-bg: #09100f;
+  --surface: #121e1d;
+  --surface-solid: #172625;
+  --surface-soft: #1d302e;
+  --surface-hover: #253d3a;
+  --border: rgba(114, 212, 198, 0.13);
+  --border-strong: rgba(114, 212, 198, 0.24);
+  --text: #eaf4f2;
+  --text-secondary: #a7c2be;
+  --text-muted: #789894;
+  --brand: #4ec4b5;
+  --brand-soft: rgba(78, 196, 181, 0.16);
   --accent: #4ec4b5;
-  --accent-strong: #72ddd0;
-  --user-bg: linear-gradient(135deg, #246862 0%, #2f827a 100%);
+  --accent-strong: #7de5d8;
+  --user-bubble: #256f68;
+  --user-bg: linear-gradient(135deg, #216660 0%, #2d827a 100%);
+  --gpt-bubble-bg: #172928;
+}
+.home-screen, .home-chat-list { overflow-x: hidden !important; }
+.home-chat-item { max-width: 100%; box-sizing: border-box; }
+.xy-ts-pill {
+  display: inline-block; padding: 1px 6px; margin: 0 2px; border-radius: 6px;
+  border: 1px solid var(--border-strong); background: var(--brand-soft);
+  color: var(--brand); font-family: ui-monospace, monospace; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+[data-theme="dark"] .xy-ts-pill { color: #8cf0e4; background: rgba(78, 196, 181, 0.18); border-color: rgba(114, 212, 198, 0.34); }
+[data-theme="dark"] .xy-code-copy { color: var(--text); border-color: var(--border-strong); }
+[data-theme="dark"] .qq-topbar .icon-btn { color: var(--text); }
+/* Complete Mobile & iPad Celadon Ink visual cohesion (eliminate purple leftovers) */
+:root[data-palette="celadon"] .msg-row.user .bubble,
+:root[data-palette="celadon"] .send-btn:not(:disabled) {
+  background: var(--user-bg) !important;
+  color: #fff !important;
+}
+:root[data-palette="celadon"] .send-btn:disabled {
+  background: var(--brand-soft) !important;
+  color: var(--brand) !important;
+}
+:root[data-palette="celadon"] .home-chat-item.active {
+  background: rgba(44, 122, 115, 0.12) !important;
+}
+:root[data-theme="dark"][data-palette="celadon"] .home-chat-item.active {
+  background: rgba(78, 196, 181, 0.16) !important;
+}
+:root[data-palette="celadon"] .home-chat-badge {
+  background: var(--brand-soft) !important;
+  color: var(--brand) !important;
+}
+:root[data-palette="celadon"] .msg-author.gpt {
+  color: var(--brand) !important;
+}
+:root[data-palette="celadon"] .pill-btn.active {
+  background: var(--user-bg) !important;
+  color: #fff !important;
+  border-color: transparent !important;
 }
 .topic-divider-row {
   display: flex; align-items: center; justify-content: center; gap: 10px;

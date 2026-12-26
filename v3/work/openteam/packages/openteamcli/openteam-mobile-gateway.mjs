@@ -588,6 +588,8 @@ export async function createMobileGateway(options = {}) {
 
   async function serveStatic(url, request, response) {
     if (!['GET', 'HEAD'].includes(request.method)) throw apiError(405, 'method_not_allowed')
+    const rawUrlStr = String(request.url || '')
+    if (/(^|\/)(?:\.\.|%2e%2e)(?:\/|$|\?)/i.test(rawUrlStr)) throw apiError(404, 'not_found')
     const rawName = decodeURIComponent(url.pathname)
     if (rawName.includes('\\') || rawName.split('/').some(part => part.startsWith('.'))) throw apiError(404, 'not_found')
     // Shared offline vendor & helper assets (KaTeX, Highlight.js, Marked, DOMPurify, rich-render.js, idb-cache.js)
@@ -604,9 +606,10 @@ export async function createMobileGateway(options = {}) {
       return { file, content: await readFile(file) }
     }
     const requested = '.' + (name === '/' ? '/index.html' : name)
-    const asset = (mime[extname(requested)] ? await readStatic(requested).catch(error => {
+    const reqExt = extname(requested)
+    const asset = (mime[reqExt] ? await readStatic(requested).catch(error => {
       if (error.status) throw error
-    }) : undefined) ?? (isSharedAsset ? (() => { throw apiError(404, 'not_found') })() : await readStatic('index.html').catch(error => {
+    }) : undefined) ?? ((isSharedAsset || reqExt) ? (() => { throw apiError(404, 'not_found') })() : await readStatic('index.html').catch(error => {
       if (error.status) throw error
       throw apiError(404, 'not_found')
     }))
@@ -625,7 +628,7 @@ export async function createMobileGateway(options = {}) {
       const url = new URL(request.url, 'http://localhost')
       const method = request.method
       if (!url.pathname.startsWith('/v1/')) return await serveStatic(url, request, response)
-      if (method === 'GET' && url.pathname === '/v1/health') return json(response, 200, { ok: true, engine: 'sqlite-wal', version: buildInfo.version })
+      if (method === 'GET' && url.pathname === '/v1/health') return json(response, 200, { ok: true })
       if (method === 'GET' && url.pathname === '/v1/version') return json(response, 200, buildInfo)
       if (!authorized(request.headers.authorization, `Bearer ${token}`)) throw apiError(401, 'unauthorized')
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && request.headers.origin && !isAllowedOrigin(request.headers.origin, request.headers.host)) {

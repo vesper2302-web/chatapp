@@ -367,7 +367,7 @@ export async function detectLocalClisAsync({ force = false } = {}) {
   }
 }
 
-export function detectLocalClis({ force = false } = {}) {
+export function detectLocalClis({ force = false, withVersions = false } = {}) {
   if (!force && cachedDetection) {
     if (Date.now() - cachedAt >= DETECT_CACHE_TTL_MS && !inFlightDetection) {
       void detectLocalClisAsync({ force: true }).catch(() => {})
@@ -382,12 +382,17 @@ export function detectLocalClis({ force = false } = {}) {
       command: cmd,
       available: Boolean(binPath),
       path: binPath || '',
-      version: binPath ? probeVersion(binPath, env) : '',
+      version: (withVersions && binPath) ? probeVersion(binPath, env) : '',
     }
   }
-  cachedDetection = buildDetectionResult(tools)
+  const fastResult = buildDetectionResult(tools)
+  cachedDetection = fastResult
   cachedAt = Date.now()
-  return cachedDetection
+  if (!withVersions && !inFlightDetection) {
+    // Warm full version metadata asynchronously without ever blocking cold boot
+    void detectLocalClisAsync({ force: true }).catch(() => {})
+  }
+  return fastResult
 }
 
 export function splitCommandArgs(raw) {

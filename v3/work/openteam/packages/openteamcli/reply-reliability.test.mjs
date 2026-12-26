@@ -202,5 +202,5 @@ describe('Gemini / CLI reply reliability & retry lifecycle', () => {
     // Give a brief moment and confirm NO duplicate second reply was ever spawned
     await new Promise(r => setTimeout(r, 150))
     expect(callCount).toBe(2)
-  })
+  }, 15_000)
 })

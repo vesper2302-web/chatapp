@@ -1872,6 +1872,11 @@
           listEl.innerHTML = `<div class="search-empty-hint">未找到包含「${escapeHtml(q)}」的历史消息</div>`;
           return;
         }
+        const hiSnippet = (snip) => {
+          const esc = escapeHtml(snip || '');
+          const escQ = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return escQ ? esc.replace(new RegExp(escQ, 'gi'), m => `<mark class="xy-search-hit">${m}</mark>`) : esc;
+        };
         listEl.innerHTML = items.map(it => {
           const dt = it.createdAt ? new Date(it.createdAt).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
           return `
@@ -1880,7 +1885,7 @@
                 <span>${escapeHtml(it.chatName)} · ${escapeHtml(it.roleName)}</span>
                 <span>${dt}</span>
               </div>
-              <div class="search-result-snippet">${escapeHtml(it.snippet)}</div>
+              <div class="search-result-snippet">${hiSnippet(it.snippet)}</div>
             </button>
           `;
         }).join('');
@@ -2626,6 +2631,10 @@
       }
     }).catch(() => {});
   }
+
+  window.addEventListener('xingyu:rich-ready', () => {
+    if (state.messages.length) renderMessages(false);
+  });
 
   void bootstrap();
 })();

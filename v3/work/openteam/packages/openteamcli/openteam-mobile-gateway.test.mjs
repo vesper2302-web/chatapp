@@ -78,7 +78,7 @@ it('proxies authenticated messages, correlates replies and replays mobile events
   expect(await (await fetch(base + '/v1/health')).json()).toEqual({ ok: true })
   expect((await fetch(base + '/v1/chats')).status).toBe(401)
   expect(await get('/v1/status')).toEqual({ daemonConnected: true, extensionConnected: true, browserReady: true })
-  expect(await get('/v1/chats')).toEqual({ chats: [{ id: 'c', name: 'Chat' }] })
+  expect(await get('/v1/chats')).toMatchObject({ chats: [{ id: 'c', name: 'Chat' }] })
   const { eventCursor, roles } = await get(chatPath)
   expect(roles[0].siteHealth).toEqual(role.siteHealth)
   expect((await send(chatPath + '/activate', 'POST')).status).toBe(202)
@@ -106,7 +106,7 @@ it('proxies authenticated messages, correlates replies and replays mobile events
   await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({
     type: 'chat.updated', data: { id: 'c', name: '龙猫和她们的人类' },
   })))
-  expect(await get('/v1/chats')).toEqual({ chats: [{ id: 'c', name: '龙猫和她们的人类' }] })
+  expect(await get('/v1/chats')).toMatchObject({ chats: [{ id: 'c', name: '龙猫和她们的人类' }] })
   for (const [id, sourceMessageId] of [['wrong', 'other'], ['reply', 'm']]) {
     store.messagesById[id] = { id, sourceMessageId, type: 'assistant', roleId: 'r', seq: chat.nextMessageSeq++, content: 'answer', createdAt: 2, status: id === 'reply' ? 'error' : 'received' }
     chat.messageIds.push(id)

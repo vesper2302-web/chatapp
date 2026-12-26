@@ -563,15 +563,27 @@
   }
 
   function renderNextVoice() {
-    state.nextVoice = '';
-    nextVoiceButton.classList.add('hidden');
-    nextVoiceButton.classList.remove('active');
-    nextVoiceButton.setAttribute('aria-pressed', 'false');
+    const targets = voiceTargets();
+    const validOptions = ['', ...(targets.length > 1 ? ['all'] : []), ...targets.map(r => r.id)];
+    if (!validOptions.includes(state.nextVoice)) state.nextVoice = '';
+    const hasTargets = targets.length > 0;
+    nextVoiceButton.classList.toggle('hidden', !hasTargets);
+    const active = Boolean(state.nextVoice);
+    nextVoiceButton.classList.toggle('active', active);
+    nextVoiceButton.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (state.nextVoice === 'all') {
+      nextVoiceButton.textContent = '语音 · 全部';
+    } else if (state.nextVoice) {
+      const picked = targets.find(r => r.id === state.nextVoice);
+      nextVoiceButton.textContent = picked ? `语音 · ${picked.name}` : '下条语音';
+    } else {
+      nextVoiceButton.textContent = '下条语音';
+    }
     const audience = $('audience');
     const selected = getSelectedTargetRoleIds();
     const roles = getOrderedRoles().filter(r => selected.includes(r.id));
     audience.innerHTML = roles.slice(0, 2).map(r => '<span>' + renderAvatarInner(r) + '</span>').join('') || '＋';
-    audience.classList.remove('with-voice');
+    audience.classList.toggle('with-voice', active);
     audience.setAttribute('aria-label', '选择回复对象，当前' + roles.map(r => r.name).join(state.sequential ? '接着' : '和'));
   }
 
@@ -1428,17 +1440,25 @@
   }
 
   function renderMessageActions(message) {
-    if (!(message.roleId && isFailedReply(message))) return '';
-    const actions = [
-      ['resync', '重新拉取回复'],
-      ['retry', '重新发送'],
-    ];
-    const pending = state.recoveryActions.get(message.id);
-    return `<div class="message-actions">${actions.map(([action, label]) => `
-      <button type="button" class="message-action recovery" data-message-action="${action}"
-        ${pending ? 'disabled' : ''} ${pending === action ? 'aria-busy="true"' : ''}>${
-        pending === action ? (action === 'resync' ? '正在拉取…' : '正在发送…') : label
-      }</button>`).join('')}</div>`;
+    if (message.roleId && isFailedReply(message)) {
+      const actions = [
+        ['resync', '重新拉取回复'],
+        ['retry', '重新发送'],
+      ];
+      const pending = state.recoveryActions.get(message.id);
+      return `<div class="message-actions">${actions.map(([action, label]) => `
+        <button type="button" class="message-action recovery" data-message-action="${action}"
+          ${pending ? 'disabled' : ''} ${pending === action ? 'aria-busy="true"' : ''}>${
+          pending === action ? (action === 'resync' ? '正在拉取…' : '正在发送…') : label
+        }</button>`).join('')}</div>`;
+    }
+    if (message.canSpeak && !message.voice && message.type === 'assistant') {
+      const id = escapeHtml(message.id);
+      const isPlaying = playingId === message.id;
+      const isLoading = requestingVoiceId === message.id;
+      return `<div class="message-actions"><button type="button" class="message-action" data-voice-play="${id}"${isLoading ? ' disabled' : ''}>${isPlaying ? '⏹ 停止' : (isLoading ? '语音准备中…' : '🔊 朗读')}</button></div>`;
+    }
+    return '';
   }
 
   function formatTimeDivider(ts) {
@@ -4845,6 +4865,10 @@
     bindEvents();
     bootstrap();
   }
+
+  window.addEventListener('xingyu:rich-ready', () => {
+    if (state.messages.length) renderMessages(false);
+  });
 
   init();
 })();
