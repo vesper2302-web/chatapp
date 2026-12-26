@@ -44,6 +44,19 @@ const inFlightReads = new Map() // normalizedUrl -> Promise<result>
 let cachedTools = null
 let cachedToolsAt = 0
 
+function awaitWithSignal(promise, signal) {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(new Error('video_aborted'))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new Error('video_aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      val => { signal.removeEventListener('abort', onAbort); resolve(val) },
+      err => { signal.removeEventListener('abort', onAbort); reject(err) },
+    )
+  })
+}
+
 export function isVideoFile(fileName = '', mimeType = '') {
   const ext = extname(String(fileName || '')).toLowerCase()
   const mime = String(mimeType || '').toLowerCase()
@@ -792,14 +805,16 @@ export async function analyzeVideoUrl(rawUrl, options = {}) {
   if (!skipCache) {
     const hit = videoCache.get(cacheKey)
     if (hit && hit.expiresAt > Date.now()) return hit.result
-    if (inFlightReads.has(cacheKey)) return await inFlightReads.get(cacheKey)
+    if (inFlightReads.has(cacheKey)) return awaitWithSignal(inFlightReads.get(cacheKey), signal)
   }
 
+  // Run shared background job with an independent signal so cancelling one AI never aborts another AI waiting on the same video
+  const sharedSignal = undefined
   const workPromise = (async () => {
     const workDir = join(tmpdir(), `xingyu-video-${randomUUID().slice(0, 10)}`)
     await mkdir(workDir, { recursive: true })
     try {
-      const resolvedUrl = await expandShortUrl(rawUrl, signal)
+      const resolvedUrl = await expandShortUrl(rawUrl, sharedSignal)
       if (isDisallowedHost(resolvedUrl, allowLocalUrls)) {
         return { url: rawUrl, platform: detectPlatform(rawUrl), title: '', transcript: '', keyframes: [], warning: '短链跳转到受限地址，已跳过。' }
       }
@@ -825,16 +840,16 @@ export async function analyzeVideoUrl(rawUrl, options = {}) {
       // Stage 1: Fast native API / page caption extractors
       if (!isDirectStream) {
         if (info.platform === 'Bilibili') {
-          info = mergeVideoInfo(info, await tryNativeBilibili(resolvedUrl, signal))
+          info = mergeVideoInfo(info, await tryNativeBilibili(resolvedUrl, sharedSignal))
         } else if (info.platform === 'YouTube') {
-          info = mergeVideoInfo(info, await tryNativeYouTube(resolvedUrl, signal))
+          info = mergeVideoInfo(info, await tryNativeYouTube(resolvedUrl, sharedSignal))
         }
       }
 
       // Stage 2: yt-dlp metadata + subtitle extraction (if transcript or title still missing)
       if (!isDirectStream && !info.transcript && tools.ytdlp) {
         try {
-          const ytdlpInfo = await tryYtDlpMetadataAndSubs(resolvedUrl, tools, workDir, signal)
+          const ytdlpInfo = await tryYtDlpMetadataAndSubs(resolvedUrl, tools, workDir, sharedSignal)
           info = mergeVideoInfo(info, ytdlpInfo)
         } catch (err) {
           console.warn(`[video-reader] yt-dlp meta/subs failed for ${resolvedUrl}: ${err?.message || err}`)
@@ -845,17 +860,17 @@ export async function analyzeVideoUrl(rawUrl, options = {}) {
       if (!info.transcript && tools.ffmpeg && voiceService?.transcribe) {
         try {
           if (isDirectStream) {
-            const transcript = await transcribeMediaFileWithFfmpegAndAsr(resolvedUrl, tools, workDir, voiceService, signal)
+            const transcript = await transcribeMediaFileWithFfmpegAndAsr(resolvedUrl, tools, workDir, voiceService, sharedSignal)
             if (transcript) {
               info.transcript = transcript
               info.method = info.method ? `${info.method} + 本地语音转写(ASR)` : '直链音频 + 本地语音转写(ASR)'
             }
-            const frames = await extractKeyframesWithFfmpeg(resolvedUrl, tools, workDir, signal)
+            const frames = await extractKeyframesWithFfmpeg(resolvedUrl, tools, workDir, sharedSignal)
             if (frames.length) info.keyframes = frames
           } else if (tools.ytdlp) {
-            const audioPath = await downloadAudioWithYtDlp(resolvedUrl, tools, workDir, signal)
+            const audioPath = await downloadAudioWithYtDlp(resolvedUrl, tools, workDir, sharedSignal)
             if (audioPath) {
-              const transcript = await transcribeMediaFileWithFfmpegAndAsr(audioPath, tools, workDir, voiceService, signal)
+              const transcript = await transcribeMediaFileWithFfmpegAndAsr(audioPath, tools, workDir, voiceService, sharedSignal)
               if (transcript) {
                 info.transcript = transcript
                 info.method = info.method ? `${info.method} + 本地语音转写(ASR)` : 'yt-dlp 音轨 + 本地语音转写(ASR)'
@@ -869,12 +884,12 @@ export async function analyzeVideoUrl(rawUrl, options = {}) {
 
       // Stage 4: Generic HTML metadata fallback if still completely empty
       if (!info.title && !info.transcript && !isDirectStream) {
-        info = mergeVideoInfo(info, await tryGenericPageMetadata(resolvedUrl, signal))
+        info = mergeVideoInfo(info, await tryGenericPageMetadata(resolvedUrl, sharedSignal))
       }
 
       // Attach cover thumbnail for multimodal agents if no keyframes were extracted
       if (!info.keyframes.length && info.thumbnailUrl) {
-        const thumb = await fetchThumbnailImage(info.thumbnailUrl, signal)
+        const thumb = await fetchThumbnailImage(info.thumbnailUrl, sharedSignal)
         if (thumb) info.keyframes = [thumb]
       }
 
@@ -898,11 +913,10 @@ export async function analyzeVideoUrl(rawUrl, options = {}) {
   })()
 
   inFlightReads.set(cacheKey, workPromise)
-  try {
-    return await workPromise
-  } finally {
+  workPromise.finally(() => {
     if (inFlightReads.get(cacheKey) === workPromise) inFlightReads.delete(cacheKey)
-  }
+  })
+  return awaitWithSignal(workPromise, signal)
 }
 
 export async function analyzeUploadedVideoFile(file, options = {}) {
@@ -913,36 +927,45 @@ export async function analyzeUploadedVideoFile(file, options = {}) {
   const cacheKey = `file:${hash}`
   const hit = videoCache.get(cacheKey)
   if (hit && hit.expiresAt > Date.now()) return hit.result
+  if (inFlightReads.has(cacheKey)) return awaitWithSignal(inFlightReads.get(cacheKey), signal)
 
-  const tools = await detectVideoTools()
-  const workDir = join(tmpdir(), `xingyu-vidfile-${randomUUID().slice(0, 10)}`)
-  await mkdir(workDir, { recursive: true })
-  try {
-    const ext = extname(file.fileName || '') || '.mp4'
-    const localPath = join(workDir, `upload${ext}`)
-    await writeFile(localPath, buf)
-    const [transcript, keyframes] = await Promise.all([
-      transcribeMediaFileWithFfmpegAndAsr(localPath, tools, workDir, voiceService, signal).catch(() => ''),
-      extractKeyframesWithFfmpeg(localPath, tools, workDir, signal).catch(() => []),
-    ])
-    const result = {
-      url: '',
-      platform: '用户上传视频',
-      title: file.fileName || '上传的视频',
-      author: '',
-      durationSec: 0,
-      description: '',
-      chapters: '',
-      transcript,
-      keyframes,
-      method: [transcript ? '本地语音转写(ASR)' : '', keyframes.length ? `提取 ${keyframes.length} 张关键帧` : ''].filter(Boolean).join(' + ') || '视频文件',
-      warning: (!transcript && !keyframes.length) ? '未能从该视频提取语音或画面帧（请确认主机已安装 ffmpeg 与本地语音模型）。' : '',
+  const workPromise = (async () => {
+    const tools = await detectVideoTools()
+    const workDir = join(tmpdir(), `xingyu-vidfile-${randomUUID().slice(0, 10)}`)
+    await mkdir(workDir, { recursive: true })
+    try {
+      const ext = extname(file.fileName || '') || '.mp4'
+      const localPath = join(workDir, `upload${ext}`)
+      await writeFile(localPath, buf)
+      const [transcript, keyframes] = await Promise.all([
+        transcribeMediaFileWithFfmpegAndAsr(localPath, tools, workDir, voiceService, undefined).catch(() => ''),
+        extractKeyframesWithFfmpeg(localPath, tools, workDir, undefined).catch(() => []),
+      ])
+      const result = {
+        url: '',
+        platform: '用户上传视频',
+        title: file.fileName || '上传的视频',
+        author: '',
+        durationSec: 0,
+        description: '',
+        chapters: '',
+        transcript,
+        keyframes,
+        method: [transcript ? '本地语音转写(ASR)' : '', keyframes.length ? `提取 ${keyframes.length} 张关键帧` : ''].filter(Boolean).join(' + ') || '视频文件',
+        warning: (!transcript && !keyframes.length) ? '未能从该视频提取语音或画面帧（请确认主机已安装 ffmpeg 与本地语音模型）。' : '',
+      }
+      rememberVideoCache(cacheKey, result)
+      return result
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {})
     }
-    rememberVideoCache(cacheKey, result)
-    return result
-  } finally {
-    await rm(workDir, { recursive: true, force: true }).catch(() => {})
-  }
+  })()
+
+  inFlightReads.set(cacheKey, workPromise)
+  workPromise.finally(() => {
+    if (inFlightReads.get(cacheKey) === workPromise) inFlightReads.delete(cacheKey)
+  })
+  return awaitWithSignal(workPromise, signal)
 }
 
 export async function analyzeMessageVideos({ texts = [], files = [], voiceService, signal, allowLocalUrls = false } = {}) {

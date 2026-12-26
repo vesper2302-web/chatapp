@@ -2,9 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PORT="${XINGYU_PORT:-19310}"
+PORT="${XINGYU_PORT:-19330}"
 LOG_DIR="$SCRIPT_DIR/local-logs"
-CONFIG_PATH="$HOME/.xingyu-desktop-config.json"
+CONFIG_PATH="$HOME/.xingyu-v3-desktop-config.json"
 mkdir -p "$LOG_DIR"
 
 for d in \
@@ -83,8 +83,8 @@ URL="http://127.0.0.1:${PORT}/desktop/"
 if [ "$REMOTE_MODE" -eq 1 ] && [ -f "$CONFIG_PATH" ]; then
   REMOTE_URL=$("$NODE_BIN" -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const u=new URL(c.remoteUrl);console.log(u.origin+'/desktop/'+(u.hash||''));" "$CONFIG_PATH" 2>/dev/null || true)
   [ -n "$REMOTE_URL" ] && URL="$REMOTE_URL"
-elif [ -f "$HOME/.openteam-mobile-token" ]; then
-  TOKEN=$(tr -d '\r\n' < "$HOME/.openteam-mobile-token")
+elif [ -f "$HOME/.xingyu-v3-token" ]; then
+  TOKEN=$(tr -d '\r\n' < "$HOME/.xingyu-v3-token")
   [ -n "$TOKEN" ] && URL="${URL}#token=${TOKEN}"
 fi
 

@@ -939,28 +939,28 @@ export async function createMobileGateway(options = {}) {
       const { store } = await snapshot()
       const chat = id && Object.hasOwn(store.chatsById, id) ? store.chatsById[id] : undefined
       if (!id && method === 'GET' && !action) {
-        return json(response, 200, {
-          chats: store.chatOrder.map(chatId => store.chatsById[chatId]).filter(Boolean).map(c => {
-            const roles = (c.roleIds || [])
-              .map(rid => store.rolesById[rid])
-              .filter(Boolean)
-              .map(r => ({ id: r.id, name: r.name, site: r.site || r.chatSite || 'chatgpt' }))
-            let lastPreview = ''
-            let lastAt = c.updatedAt || c.createdAt || 0
-            for (let i = (c.messageIds?.length || 0) - 1; i >= 0; i--) {
-              const m = store.messagesById[c.messageIds[i]]
-              if (!m || m.status === 'pending' || m.status === 'streaming') continue
-              const raw = String(m.content || '').replace(/\s+/g, ' ').trim()
-              if (raw) {
-                const who = m.type === 'user' ? '我' : (m.roleName || '')
-                lastPreview = (who ? `${who}: ` : '') + raw.slice(0, 42)
-                lastAt = m.createdAt || lastAt
-                break
-              }
+        const chats = store.chatOrder.map(chatId => store.chatsById[chatId]).filter(Boolean).map(c => {
+          const roles = (c.roleIds || [])
+            .map(rid => store.rolesById[rid])
+            .filter(Boolean)
+            .map(r => ({ id: r.id, name: r.name, site: r.site || r.chatSite || 'chatgpt' }))
+          let lastPreview = ''
+          let lastAt = c.updatedAt || c.createdAt || 0
+          for (let i = (c.messageIds?.length || 0) - 1; i >= 0; i--) {
+            const m = store.messagesById[c.messageIds[i]]
+            if (!m || m.status === 'pending' || m.status === 'streaming') continue
+            const raw = String(m.content || '').replace(/\s+/g, ' ').trim()
+            if (raw) {
+              const who = m.type === 'user' ? '我' : (m.roleName || '')
+              lastPreview = (who ? `${who}: ` : '') + raw.slice(0, 42)
+              lastAt = m.createdAt || lastAt
+              break
             }
-            return { id: c.id, name: c.name, ...(c.kind && { kind: c.kind }), roles, lastPreview, lastAt }
-          }),
+          }
+          return { id: c.id, name: c.name, pinned: Boolean(c.pinned), ...(c.kind && { kind: c.kind }), roles, lastPreview, lastAt }
         })
+        chats.sort((a, b) => Number(b.pinned) - Number(a.pinned))
+        return json(response, 200, { chats })
       }
       if (!id && method === 'POST' && !action) {
         const body = await jsonBody(request)
@@ -976,16 +976,36 @@ export async function createMobileGateway(options = {}) {
       const view = views.get(id) ?? updateView(chat, store)
       if (!action && method === 'GET') return json(response, 200, { id, name: chat.name, ...(chat.kind && { kind: chat.kind }), roles: view.roles, lastSeq: chat.nextMessageSeq - 1, historyClearedAt: chat.historyClearedAt, eventCursor: cursor })
       if (!action && !itemId && !tail && method === 'PATCH') {
-        const { name } = await jsonBody(request)
-        if (typeof name !== 'string' || !name.trim()) throw apiError(400, 'invalid_request')
+        const { name, pinned } = await jsonBody(request)
+        const hasName = typeof name === 'string' && name.trim().length > 0
+        const hasPinned = typeof pinned === 'boolean'
+        if (!hasName && !hasPinned) throw apiError(400, 'invalid_request')
         if (usingStandalone) {
-          const updated = localStore.updateChat(id, { name: name.trim() })
+          const updated = localStore.updateChat(id, { ...(hasName ? { name: name.trim() } : {}), ...(hasPinned ? { pinned } : {}) })
           return json(response, 200, updated)
         }
         const updated = await command('chat.update', { chatId: id, name: name.trim() })
         await refreshing?.catch(() => undefined)
         await snapshot().catch(() => undefined)
         return json(response, 200, updated)
+      }
+      if (!action && !itemId && !tail && method === 'DELETE') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const deleted = localStore.deleteChat(id)
+        views.delete(id)
+        return json(response, 200, deleted)
+      }
+      if (action === 'export' && !itemId && !tail && method === 'GET') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const format = url.searchParams.get('format') === 'json' ? 'json' : 'md'
+        const exported = localStore.exportChat(id, format)
+        const encodedName = encodeURIComponent(exported.fileName)
+        response.writeHead(200, {
+          'Content-Type': exported.mimeType,
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
+          'Cache-Control': 'no-store',
+        })
+        return response.end(exported.body)
       }
       if (action === 'activate' && !itemId && !tail && method === 'POST') {
         if (usingStandalone) {
@@ -1080,6 +1100,12 @@ export async function createMobileGateway(options = {}) {
         return json(response, 202, { messageId: message.id, seq: message.seq,
           ...(message.attachments?.length && { attachments: publicMessage(message).attachments }),
           deliveries: message.targetRoleIds.map(roleId => ({ roleId, state: 'queued' })) })
+      }
+      if (action === 'messages' && itemId && !tail && method === 'PATCH') {
+        if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
+        const body = await jsonBody(request)
+        const result = localStore.editMessage(id, itemId, { content: body.content, rerun: Boolean(body.rerun) })
+        return json(response, 200, { ok: true, message: publicMessage(result.message) })
       }
       if (action === 'messages' && itemId && ((!tail && method === 'DELETE') || (tail === 'delete' && method === 'POST'))) {
         if (!usingStandalone) throw apiError(400, 'standalone_mode_only')
@@ -1255,10 +1281,20 @@ export async function createMobileGateway(options = {}) {
     })
   })
 
-  await new Promise((done, fail) => {
-    server.once('error', fail)
-    server.listen(port, host, () => { server.off('error', fail); done() })
-  })
+  const maxAttempts = options.allowPortFallback && port > 0 ? 10 : 1
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const tryPort = port === 0 ? 0 : port + attempt
+    try {
+      await new Promise((done, fail) => {
+        server.once('error', fail)
+        server.listen(tryPort, host, () => { server.off('error', fail); done() })
+      })
+      break
+    } catch (err) {
+      if (err?.code === 'EADDRINUSE' && attempt < maxAttempts - 1) continue
+      throw err
+    }
+  }
   const timer = setInterval(() => {
     const now = Date.now()
     if ([...peers].some(peer => peer.chatId) || now - lastRelayCheck >= 1500) {
@@ -1286,6 +1322,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const args = process.argv.slice(2)
   const options = {
     standaloneMode: 'auto',
+    allowPortFallback: true,
     dbPath: fileURLToPath(new URL('../../../../data/xingyu-v3.db', import.meta.url)),
     traceFile: fileURLToPath(new URL('../../../../local-logs/delivery.jsonl', import.meta.url)),
     voice: { configPath: fileURLToPath(new URL('../../../../voice-preview/preferences.json', import.meta.url)) },

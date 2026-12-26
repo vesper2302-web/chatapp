@@ -101,13 +101,13 @@
     <div id="remotePanel">
       <label>
         <span>Windows 主机地址（含 #token=...）</span>
-        <input id="remoteUrl" type="url" placeholder="例如 http://10.126.219.87:19310/#token=..." autocomplete="off" />
+        <input id="remoteUrl" type="url" placeholder="例如 http://10.126.219.87:19330/#token=..." autocomplete="off" />
       </label>
-      <div class="hint">可填 Windows 主机的局域网 IP（如 192.168.x.x:19310）或 ZeroTier / Tailscale 组网 IP（如 10.126.219.87:19310）。主机更新界面或角色后，本客户端会自动收到推送同步提示。</div>
+      <div class="hint">可填 Windows 主机的局域网 IP（如 192.168.x.x:19330）或 ZeroTier / Tailscale 组网 IP（如 10.126.219.87:19330）。主机更新界面或角色后，本客户端会自动收到推送同步提示。</div>
     </div>
 
     <div id="localPanel" class="hidden">
-      <div class="hint">将在本机 127.0.0.1:19310 启动并使用本地星语网关。</div>
+      <div class="hint">将在本机 127.0.0.1:19330 启动并使用本地星语 v3 网关（与 v2 的 19310 隔离）。</div>
     </div>
 
     <div id="errBox" class="err"></div>

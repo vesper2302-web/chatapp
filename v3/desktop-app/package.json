@@ -1,7 +1,7 @@
 {
   "name": "xingyu-desktop",
-  "version": "2.0.0",
-  "description": "星语桌面端 (XingyuChat v2 Desktop) — 与手机端一致的浅紫星结风格，支持 GPT / Gemini / DeepSeek 本地 CLI、网页接口与 HTTP API 自由切换",
+  "version": "3.1.0",
+  "description": "星语桌面端 (XingyuChat v3 Desktop) — SQLite WAL + DPAPI 加密 + 离线 KaTeX/代码高亮 + 影青墨韵/浅紫星结双配色，支持本地 CLI、网页接口与 HTTP API 自由切换",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",

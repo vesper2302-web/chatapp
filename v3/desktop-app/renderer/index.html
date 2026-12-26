@@ -194,6 +194,7 @@
         <div class="stage-actions">
           <button id="btnGlobalSearch" class="pill-btn subtle" type="button" title="全文搜索历史消息 (Ctrl+K)">🔍 搜索</button>
           <button id="btnTopicDivider" class="pill-btn subtle" type="button" title="插入「新话题」分隔线（截断 AI 上下文，保留界面记录）">✂ 新话题</button>
+          <button id="btnExportChat" class="pill-btn subtle" type="button" title="导出当前会话为 Markdown 文档">📥 导出</button>
           <button id="btnAutoSpeak" class="pill-btn subtle" type="button" title="开启后自动语音播报 AI 回复">🔇 自动播报</button>
           <button id="btnRelayMode" class="pill-btn subtle" type="button" title="切换接力/并行回复模式">⇄ 接力模式</button>
           <button id="btnClearChat" class="pill-btn subtle" type="button" title="清空当前聊天记录">清空</button>
@@ -474,6 +475,22 @@
     <div id="globalSearchResults" class="search-results-list">
       <div class="search-empty-hint">输入关键词即可跨群聊全文检索，点击结果直接跳转定位。</div>
     </div>
+  </dialog>
+
+  <!-- Inline Edit Message Dialog -->
+  <dialog id="editMsgDialog" class="modal-dialog search-dialog">
+    <div class="modal-head">
+      <h3>✏️ 编辑消息</h3>
+      <button id="btnCloseEditMsg" class="mini-close" type="button">×</button>
+    </div>
+    <form id="editMsgForm" class="modal-form">
+      <textarea id="editMsgTextarea" rows="5" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-soft);color:var(--text);font-size:14px;line-height:1.55;resize:vertical;"></textarea>
+      <div class="modal-footer">
+        <button id="btnCancelEditMsg" type="button" class="pill-btn subtle">取消</button>
+        <button id="btnSaveEditOnly" type="submit" class="pill-btn subtle">仅保存修改</button>
+        <button id="btnSaveEditRerun" type="button" class="pill-btn active">保存并重问 AI</button>
+      </div>
+    </form>
   </dialog>
 
   <div id="toast" class="toast hidden"></div>

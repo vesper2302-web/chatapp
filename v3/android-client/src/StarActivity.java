@@ -755,7 +755,7 @@ public final class StarActivity extends Activity {
         });
 
         AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle("连接星语 v2")
+            .setTitle("连接星语 v3")
             .setView(layout)
             .setNegativeButton(endpoint == null ? "退出" : "取消", (d, i) -> { if (endpoint == null) finish(); })
             .setPositiveButton("连接", null)

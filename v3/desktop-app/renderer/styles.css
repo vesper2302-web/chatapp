@@ -1382,6 +1382,28 @@ body.platform-darwin .desktop-shell {
   background: rgba(255, 255, 255, 0.16); color: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .toast-undo-btn:hover { background: rgba(255, 255, 255, 0.28); }
+.chat-item { position: relative; }
+.chat-item-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
+.chat-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-item-ops { display: none; align-items: center; gap: 3px; flex: none; }
+.chat-item:hover .chat-item-ops, .chat-item.pinned .chat-item-ops { display: inline-flex; }
+.chat-op-btn {
+  background: transparent; border: none; color: var(--text-muted); cursor: pointer;
+  padding: 2px 4px; border-radius: 6px; font-size: 11px; line-height: 1;
+}
+.chat-op-btn:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.chat-op-btn.danger:hover { background: rgba(239, 68, 68, 0.14); color: var(--danger); }
+.msg-edited-tag { font-size: 10.5px; color: var(--text-muted); font-style: italic; }
+:root[data-palette="celadon"] .desktop-bg {
+  background: radial-gradient(ellipse 70% 50% at 22% 10%, rgba(44, 122, 115, 0.11), transparent 70%),
+              radial-gradient(ellipse 60% 45% at 82% 85%, rgba(61, 145, 137, 0.08), transparent 72%),
+              var(--bg);
+}
+:root[data-theme="dark"][data-palette="celadon"] .desktop-bg {
+  background: radial-gradient(ellipse 70% 50% at 22% 10%, rgba(78, 196, 181, 0.12), transparent 70%),
+              radial-gradient(ellipse 60% 45% at 82% 85%, rgba(47, 130, 122, 0.10), transparent 72%),
+              var(--bg);
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

@@ -1,7 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { formatFriendlyError, runHttpApi } from './local-cli-runner.mjs'
 import { createMobileGateway } from './openteam-mobile-gateway.mjs'
 import { createSecretVault } from './secret-vault.mjs'
 
@@ -257,5 +259,94 @@ describe('Xingyu v3 core upgrades (Qushui-inspired architecture)', () => {
     expect(stats.json.engine).toBe('sqlite-wal')
     expect(stats.json.vault.encrypted).toBe(true)
     expect(stats.json.backups.length).toBeGreaterThanOrEqual(1)
-  }, 20_000)
+
+    // 9. v3.1: Pin chat, inline edit + rerun, export Markdown & JSON, delete custom chat
+    const pinRes = await apiReq(gw.port, gw.token, `/v1/chats/${chatId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ pinned: true }),
+    })
+    expect(pinRes.status).toBe(200)
+    expect(pinRes.json.pinned).toBe(true)
+    const listAfterPin = await apiReq(gw.port, gw.token, '/v1/chats')
+    expect(listAfterPin.json.chats[0].id).toBe(chatId)
+    expect(listAfterPin.json.chats[0].pinned).toBe(true)
+
+    // Inline edit user message + rerun AI
+    const prevPromptCount = seenPrompts.length
+    const editRes = await apiReq(gw.port, gw.token, `/v1/chats/${chatId}/messages/${msg2.json.messageId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content: '编辑后：请用三点总结这份新话题文档', rerun: true }),
+    })
+    expect(editRes.status).toBe(200)
+    expect(editRes.json.message.content).toBe('编辑后：请用三点总结这份新话题文档')
+    for (let i = 0; i < 40 && seenPrompts.length <= prevPromptCount; i++) await new Promise(r => setTimeout(r, 100))
+    expect(seenPrompts.length).toBeGreaterThan(prevPromptCount)
+
+    // Export Markdown & JSON
+    const mdExp = await apiReq(gw.port, gw.token, `/v1/chats/${chatId}/export?format=md`)
+    expect(mdExp.status).toBe(200)
+    expect(mdExp.text).toContain('编辑后：请用三点总结这份新话题文档')
+    expect(mdExp.text).toContain('### ✦ 新话题')
+    const jsonExp = await apiReq(gw.port, gw.token, `/v1/chats/${chatId}/export?format=json`)
+    expect(jsonExp.status).toBe(200)
+    expect(jsonExp.json.version).toBe(3)
+    expect(jsonExp.json.chat.pinned).toBe(true)
+
+    // Delete custom chat cleanly
+    const delChat = await apiReq(gw.port, gw.token, `/v1/chats/${chatId}`, { method: 'DELETE' })
+    expect(delChat.status).toBe(200)
+    expect(delChat.json.ok).toBe(true)
+    const listAfterDel = await apiReq(gw.port, gw.token, '/v1/chats')
+    expect(listAfterDel.json.chats.some(c => c.id === chatId)).toBe(false)
+  }, 25_000)
+
+  it('retries transient HTTP 429/503 API errors with backoff and translates errors to clear Chinese', async () => {
+    let calls = 0
+    const mockFetch = async () => {
+      calls += 1
+      if (calls === 1) return new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429 })
+      if (calls === 2) return new Response(JSON.stringify({ error: { message: 'overloaded' } }), { status: 503 })
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '重试后成功返回内容' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    const res = await runHttpApi({
+      provider: 'deepseek',
+      apiBaseUrl: 'https://mock.local/v1',
+      apiKey: 'sk-test',
+      apiModel: 'deepseek-chat',
+      prompt: '你好',
+      maxRetries: 2,
+      retryDelayMs: 20,
+      fetchImpl: mockFetch,
+    })
+    expect(calls).toBe(3)
+    expect(res.text).toBe('重试后成功返回内容')
+
+    expect(formatFriendlyError(new Error('401 Unauthorized'), 'GPT')).toContain('身份认证失败')
+    expect(formatFriendlyError(new Error('429 Too Many Requests'), 'Gemini')).toContain('限流')
+    expect(formatFriendlyError(new Error('connect ECONNREFUSED 127.0.0.1:11434'), 'Ollama')).toContain('连接服务失败')
+  })
+
+  it('automatically falls back to next free port when requested port is busy', async () => {
+    const blocker = createServer()
+    await new Promise(resolve => blocker.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise(resolve => blocker.close(resolve)))
+    const busyPort = blocker.address().port
+
+    const gw = await createMobileGateway({
+      host: '127.0.0.1',
+      port: busyPort,
+      allowPortFallback: true,
+      token: 'fallback-tok',
+      standaloneMode: true,
+      disableDpapi: true,
+      skipMcpCliSync: true,
+      skipMcpAutoDiscover: true,
+    })
+    cleanups.push(() => gw.close())
+    expect(gw.port).toBeGreaterThan(busyPort)
+    const health = await fetch(`http://127.0.0.1:${gw.port}/v1/health`).then(r => r.json())
+    expect(health.ok).toBe(true)
+  })
 })

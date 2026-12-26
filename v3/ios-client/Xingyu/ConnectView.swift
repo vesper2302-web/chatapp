@@ -56,7 +56,7 @@ struct ConnectView: View {
                 }
 
                 VStack(spacing: 6) {
-                    Text("连接星语 v2")
+                    Text("连接星语 v3")
                         .font(.title2.bold())
                         .foregroundStyle(Color(red: 0.122, green: 0.133, blue: 0.200))
                     Text("粘贴电脑星语桌面端或终端复制的配对链接，支持局域网 IP、Tailscale 与 HTTPS。")

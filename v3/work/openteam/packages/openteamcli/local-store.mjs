@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { buildRoleTranscriptPrompt, detectLocalClis, PROVIDER_DEFAULTS, runHttpApi, runLocalCli } from './local-cli-runner.mjs'
+import { buildRoleTranscriptPrompt, detectLocalClis, formatFriendlyError, PROVIDER_DEFAULTS, runHttpApi, runLocalCli } from './local-cli-runner.mjs'
 import { createSecretVault } from './secret-vault.mjs'
 import { createSqlitePersistence } from './sqlite-store.mjs'
 import { analyzeMessageVideos, buildVideosPromptSection } from './video-reader.mjs'
@@ -398,14 +398,102 @@ export function createLocalChatStore(options = {}) {
     return chat
   }
 
-  function updateChat(chatId, { name }) {
+  function updateChat(chatId, { name, pinned }) {
     const chat = store.chatsById[chatId]
     if (!chat) return null
-    chat.name = String(name).trim()
+    if (typeof name === 'string' && name.trim()) chat.name = name.trim()
+    if (typeof pinned === 'boolean') chat.pinned = pinned
     chat.updatedAt = Date.now()
+    const ord = store.chatOrder.indexOf(chatId)
+    sqlite.upsertChatMeta(chat, ord >= 0 ? ord : 0)
+    notify(chatId)
+    return { id: chat.id, name: chat.name, pinned: Boolean(chat.pinned) }
+  }
+
+  function deleteChat(chatId) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    if (store.chatOrder.length <= 1) {
+      throw Object.assign(new Error('至少需要保留一个对话房间'), { status: 400, code: 'cannot_delete_last_chat' })
+    }
+    clearChat(chatId)
+    for (const rid of (chat.roleIds || [])) delete store.rolesById[rid]
+    delete store.chatsById[chatId]
+    store.chatOrder = store.chatOrder.filter(id => id !== chatId)
+    if (store.currentChatId === chatId) store.currentChatId = store.chatOrder[0] || ''
+    sqlite.deleteChatRow(chatId)
     persist()
     notify(chatId)
-    return { id: chat.id, name: chat.name }
+    return { ok: true, id: chatId, nextChatId: store.currentChatId }
+  }
+
+  function editMessage(chatId, messageId, { content, rerun = false }) {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    const msg = store.messagesById[messageId]
+    if (!msg || msg.chatId !== chatId) {
+      throw Object.assign(new Error('message_not_found'), { status: 404, code: 'message_not_found' })
+    }
+    if (typeof content !== 'string' || !content.trim()) {
+      throw Object.assign(new Error('消息内容不能为空'), { status: 400, code: 'invalid_request' })
+    }
+    msg.content = content.trim()
+    msg.editedAt = Date.now()
+    chat.updatedAt = msg.editedAt
+    sqlite.upsertMessageRow(chat, msg)
+    notify(chatId)
+    if (rerun && msg.type === 'user' && Array.isArray(msg.targetRoleIds) && msg.targetRoleIds.length) {
+      scheduleBatchDispatch(chatId, msg.id, msg.targetRoleIds, msg.clientMode || 'sequential')
+    }
+    return { ok: true, message: msg }
+  }
+
+  function exportChat(chatId, format = 'md') {
+    const chat = store.chatsById[chatId]
+    if (!chat) throw Object.assign(new Error('chat_not_found'), { status: 404, code: 'chat_not_found' })
+    const roles = (chat.roleIds || []).map(rid => store.rolesById[rid]).filter(Boolean)
+    const messages = (chat.messageIds || []).map(mid => store.messagesById[mid]).filter(Boolean)
+    if (format === 'json') {
+      return {
+        mimeType: 'application/json; charset=utf-8',
+        fileName: `${chat.name || chat.id}.json`,
+        body: JSON.stringify({
+          exportedAt: new Date().toISOString(),
+          version: 3,
+          chat: { id: chat.id, name: chat.name, kind: chat.kind, pinned: Boolean(chat.pinned) },
+          roles: roles.map(r => ({ id: r.id, name: r.name, site: r.site, backendMode: r.backendMode })),
+          messages: messages.map(m => ({
+            id: m.id, seq: m.seq, type: m.type, roleName: m.roleName || (m.type === 'user' ? '我' : '系统'),
+            content: m.content, createdAt: m.createdAt, editedAt: m.editedAt,
+            attachments: (m.attachments || []).map(a => ({ id: a.id, type: a.type, fileName: a.fileName, size: a.size, readBy: a.readBy || [] })),
+          })),
+        }, null, 2),
+      }
+    }
+    const lines = [
+      `# ${chat.name || '星语对话'}`,
+      '',
+      `> 导出时间：${new Date().toLocaleString('zh-CN')} · 成员：${roles.map(r => r.name).join('、') || '我'}`,
+      '',
+    ]
+    for (const m of messages) {
+      if (m.type === 'topic') {
+        lines.push('---', `### ✦ ${m.content || '新话题'}`, '')
+        continue
+      }
+      if (m.type === 'assistant' && m.status === 'pending') continue
+      const who = m.type === 'user' ? '我' : (m.roleName || 'AI')
+      const ts = m.createdAt ? new Date(m.createdAt).toLocaleString('zh-CN') : ''
+      const atts = (m.attachments || []).map(a => `[附件: ${a.fileName || a.id}]`).join(' ')
+      lines.push(`**${who}** _(${ts})_`, '', String(m.content || '').trim() || atts)
+      if (atts && String(m.content || '').trim()) lines.push('', `_${atts}_`)
+      lines.push('')
+    }
+    return {
+      mimeType: 'text/markdown; charset=utf-8',
+      fileName: `${chat.name || chat.id}.md`,
+      body: lines.join('\n'),
+    }
   }
 
   function addRole(chatId, input) {
@@ -806,7 +894,8 @@ export function createLocalChatStore(options = {}) {
         const ids = dispatchEntry.pendingRoles.get(roleId)
         if (!ids) continue
         dispatchEntry.pendingRoles.delete(roleId)
-        await executeRoleReply(chatId, ids, roleId)
+        const hasWaiters = dispatchEntry.pendingRoles.size > 0
+        await executeRoleReply(chatId, ids, roleId, { hasWaiters })
       }
     } finally {
       set.delete(dispatchEntry)
@@ -814,14 +903,14 @@ export function createLocalChatStore(options = {}) {
     }
   }
 
-  function executeRoleReply(chatId, userMessageIds, roleId) {
+  function executeRoleReply(chatId, userMessageIds, roleId, execOpts = {}) {
     const ids = Array.isArray(userMessageIds) ? userMessageIds : [userMessageIds]
     const runKey = `${chatId}:${roleId}`
     const epoch = roleEpochs.get(runKey) || 0
     const prev = roleQueues.get(runKey) || Promise.resolve()
     const next = prev.catch(() => {}).then(async () => {
       if ((roleEpochs.get(runKey) || 0) !== epoch) return
-      await runRoleReplyNow(chatId, ids, roleId, epoch)
+      await runRoleReplyNow(chatId, ids, roleId, epoch, execOpts)
     })
     roleQueues.set(runKey, next)
     next.finally(() => {
@@ -830,7 +919,7 @@ export function createLocalChatStore(options = {}) {
     return next
   }
 
-  async function runRoleReplyNow(chatId, userMessageIds, roleId, epoch) {
+  async function runRoleReplyNow(chatId, userMessageIds, roleId, epoch, execOpts = {}) {
     const chat = store.chatsById[chatId]
     const rawRole = store.rolesById[roleId]
     const batchMessages = userMessageIds.map(id => store.messagesById[id]).filter(Boolean)
@@ -984,6 +1073,7 @@ export function createLocalChatStore(options = {}) {
           images: imageInputs,
           files: fileInputs,
           runsDir,
+          hasWaiters: Boolean(execOpts.hasWaiters),
           signal: controller.signal,
           onChunk,
           mcpManager,
@@ -997,6 +1087,7 @@ export function createLocalChatStore(options = {}) {
           prompt: effectivePrompt,
           images: imageInputs,
           files: fileInputs,
+          hasWaiters: Boolean(execOpts.hasWaiters),
           signal: controller.signal,
           onChunk,
           mcpManager,
@@ -1063,7 +1154,7 @@ export function createLocalChatStore(options = {}) {
         }
         return
       }
-      const msg = error instanceof Error ? error.message : String(error)
+      const msg = formatFriendlyError(error, role.name)
       console.warn(`[local-store] role=${role.name}(${role.backendMode}) failed: ${msg.slice(0, 220)}`)
       replyMessage.content = `⚠️ ${msg}`
       replyMessage.status = 'error'
@@ -1260,6 +1351,7 @@ export function createLocalChatStore(options = {}) {
     setBackendOverride,
     createChat,
     updateChat,
+    deleteChat,
     addRole,
     updateRole,
     clearChat,
@@ -1268,8 +1360,10 @@ export function createLocalChatStore(options = {}) {
     registerExternalAttachment,
     insertTopicDivider,
     postMessage,
+    editMessage,
     deleteMessage,
     restoreMessage,
+    exportChat,
     retryRole,
     executeRoleReply,
     searchMessages: (q, opts) => sqlite.searchMessages(q, opts),

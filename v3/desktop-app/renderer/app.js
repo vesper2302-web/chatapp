@@ -240,12 +240,21 @@
 
   function renderChatList() {
     const q = ($('chatSearch').value || '').trim().toLowerCase();
-    const list = state.chats.filter(c => !q || (c.name || '').toLowerCase().includes(q));
+    const list = state.chats
+      .filter(c => !q || (c.name || '').toLowerCase().includes(q))
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     $('chatList').innerHTML = list.map(c => `
-      <button type="button" class="chat-item ${c.id === state.chatId ? 'active' : ''}" data-chat-id="${escapeHtml(c.id)}">
-        <span>${escapeHtml(c.name || c.id)}</span>
+      <div class="chat-item ${c.id === state.chatId ? 'active' : ''} ${c.pinned ? 'pinned' : ''}" data-chat-id="${escapeHtml(c.id)}" role="button" tabindex="0">
+        <span class="chat-item-main">
+          ${c.pinned ? '<span title="已置顶">📌</span>' : ''}
+          <span class="chat-item-title">${escapeHtml(c.name || c.id)}</span>
+        </span>
+        <span class="chat-item-ops">
+          <button type="button" class="chat-op-btn" data-pin-chat="${escapeHtml(c.id)}" title="${c.pinned ? '取消置顶' : '置顶对话'}">${c.pinned ? '取消置顶' : '📌'}</button>
+          ${state.chats.length > 1 ? `<button type="button" class="chat-op-btn danger" data-del-chat="${escapeHtml(c.id)}" title="删除对话">🗑</button>` : ''}
+        </span>
         <span class="chat-item-tag">${c.kind === 'dm' ? '私聊' : '群聊'}</span>
-      </button>
+      </div>
     `).join('');
   }
 
@@ -640,13 +649,15 @@
                 <span>${escapeHtml(isUser ? '我' : (m.roleName || '伙伴'))}</span>
                 ${providerBadge}
                 <span>${time}</span>
+                ${m.editedAt ? '<span class="msg-edited-tag">已编辑</span>' : ''}
               </div>
               <div class="bubble">${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
               <div class="msg-actions">
                 ${!isUser && m.content ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
                 <button type="button" class="msg-action-btn" data-copy="${escapeHtml(m.id)}">复制</button>
                 <button type="button" class="msg-action-btn" data-quote="${escapeHtml(m.id)}">引用</button>
-                ${!isUser && m.status === 'error' ? `<button type="button" class="msg-action-btn" data-retry="${escapeHtml(m.id)}">重试</button>` : ''}
+                ${isUser ? `<button type="button" class="msg-action-btn" data-edit="${escapeHtml(m.id)}">✏️ 编辑</button>` : ''}
+                ${!isUser ? `<button type="button" class="msg-action-btn" data-retry="${escapeHtml(m.id)}">${m.status === 'error' ? '重试' : '🔄 重生'}</button>` : ''}
                 <button type="button" class="msg-action-btn danger" data-delete="${escapeHtml(m.id)}">${isUser ? '撤回' : '删除'}</button>
               </div>
             </div>
@@ -688,7 +699,13 @@
           scrollToBottom(false);
         }
       } else {
-        updateJumpBottomBtn();
+        // Off-screen new reply pill (inspired by Qushui): point straight to the start of the new reply
+        const jbtn = $('btnJumpBottom');
+        if (jbtn) {
+          jbtn.textContent = `↓ ${replyMsg.roleName || 'AI'} 发来新回复`;
+          jbtn.dataset.jumpMsgId = replyMsg.id;
+          jbtn.classList.remove('hidden');
+        }
       }
     } else if (state.anchorUserMsgId) {
       applyTurnAnchor({ smooth: false });
@@ -1115,6 +1132,15 @@
     state.eventCursor = detail.eventCursor || 0;
     $('chatTitle').textContent = detail.name || '星语群聊';
     $('renameInput').value = detail.name || '';
+    // Restore per-chat saved draft
+    const savedDraft = localStorage.getItem(`xingyu_draft_${chatId}`) || '';
+    const msgInputEl = $('msgInput');
+    if (msgInputEl) {
+      msgInputEl.value = savedDraft;
+      msgInputEl.style.height = 'auto';
+      if (savedDraft) msgInputEl.style.height = Math.min(msgInputEl.scrollHeight, 160) + 'px';
+      updateSendEnabled();
+    }
     renderChatList();
     renderRoles();
     renderRoleCards();
@@ -1252,7 +1278,10 @@
     });
     const chunkSize = init.chunkSize || (4 * 1024 * 1024);
     for (let offset = 0; offset < file.size; offset += chunkSize) {
-      const slice = file.slice(offset, Math.min(file.size, offset + chunkSize));
+      const end = Math.min(file.size, offset + chunkSize);
+      const pct = file.size > 0 ? Math.min(99, Math.round((end / file.size) * 100)) : 100;
+      showToast(`分块上传「${file.name}」${pct}% (${formatFileSize(end)} / ${formatFileSize(file.size)})`, 6000);
+      const slice = file.slice(offset, end);
       const res = await fetch(`/v1/uploads/${encodeURIComponent(init.uploadId)}/chunk?offset=${offset}`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/octet-stream' },
@@ -1301,6 +1330,7 @@
 
     input.value = '';
     input.style.height = 'auto';
+    if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
     updateSendEnabled();
     const images = state.draftImages.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
     const inlineFiles = state.draftFiles.filter(f => !f.chunkedId).map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
@@ -1565,7 +1595,44 @@
     showToast('已清空记录');
   });
   $('chatSearch').addEventListener('input', renderChatList);
-  $('chatList').addEventListener('click', e => {
+  $('chatList').addEventListener('click', async e => {
+    const pinBtn = e.target.closest('[data-pin-chat]');
+    if (pinBtn) {
+      e.stopPropagation();
+      const cid = pinBtn.dataset.pinChat;
+      const target = state.chats.find(c => c.id === cid);
+      if (!target) return;
+      try {
+        const res = await api(`/v1/chats/${encodeURIComponent(cid)}`, {
+          method: 'PATCH', body: JSON.stringify({ pinned: !target.pinned }),
+        });
+        target.pinned = Boolean(res.pinned);
+        renderChatList();
+        showToast(target.pinned ? `已置顶「${target.name}」` : `已取消置顶「${target.name}」`);
+      } catch (err) {
+        showToast(`操作失败：${err.message}`);
+      }
+      return;
+    }
+    const delBtn = e.target.closest('[data-del-chat]');
+    if (delBtn) {
+      e.stopPropagation();
+      const cid = delBtn.dataset.delChat;
+      const target = state.chats.find(c => c.id === cid);
+      if (!target || !confirm(`确定删除对话「${target.name}」及其所有记录吗？`)) return;
+      try {
+        const res = await api(`/v1/chats/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+        state.chats = state.chats.filter(c => c.id !== cid);
+        renderChatList();
+        showToast(`已删除「${target.name}」`);
+        if (state.chatId === cid && state.chats.length) {
+          await selectChat(res.nextChatId || state.chats[0].id);
+        }
+      } catch (err) {
+        showToast(`删除失败：${err.message}`);
+      }
+      return;
+    }
     const btn = e.target.closest('[data-chat-id]');
     if (btn) void selectChat(btn.dataset.chatId);
   });
@@ -1611,6 +1678,7 @@
     const el = $('msgInput');
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+    if (state.chatId) localStorage.setItem(`xingyu_draft_${state.chatId}`, el.value);
     updateSendEnabled();
   });
   $('msgInput').addEventListener('keydown', e => {
@@ -1686,7 +1754,21 @@
     }
     updateJumpBottomBtn();
   }, { passive: true });
-  $('btnJumpBottom')?.addEventListener('click', () => scrollToBottom(true, true));
+  $('btnJumpBottom')?.addEventListener('click', () => {
+    const jbtn = $('btnJumpBottom');
+    const targetMsgId = jbtn?.dataset?.jumpMsgId;
+    if (targetMsgId) {
+      delete jbtn.dataset.jumpMsgId;
+      jbtn.textContent = '↓ 回到底部';
+      const node = $('messageList')?.querySelector(`[data-msg-id="${cssEscape(targetMsgId)}"]`);
+      if (node) {
+        node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        jbtn.classList.add('hidden');
+        return;
+      }
+    }
+    scrollToBottom(true, true);
+  });
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
       if (state.anchorUserMsgId) applyTurnAnchor({ smooth: false });
@@ -1788,6 +1870,51 @@
       showToast(`插入失败：${err.message}`);
     }
   });
+  $('btnExportChat')?.addEventListener('click', async () => {
+    if (!state.chatId) return;
+    try {
+      const res = await fetch(`/v1/chats/${encodeURIComponent(state.chatId)}/export?format=md`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(state.chat?.name || '星语对话').replace(/[\\/:*?"<>|]+/g, '_')}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast('📥 已导出当前对话为 Markdown');
+    } catch (err) {
+      showToast(`导出失败：${err.message}`);
+    }
+  });
+
+  let editingMsgId = null;
+  async function submitEditedMessage(rerun = false) {
+    if (!editingMsgId || !state.chatId) return;
+    const content = $('editMsgTextarea')?.value?.trim() || '';
+    if (!content) { showToast('消息内容不能为空'); return; }
+    try {
+      const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(editingMsgId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ content, rerun }),
+      });
+      if (res?.message) upsertMessage(res.message);
+      $('editMsgDialog')?.close();
+      editingMsgId = null;
+      showToast(rerun ? '已保存并重新提问 AI' : '已保存修改');
+    } catch (err) {
+      showToast(`编辑失败：${err.message}`);
+    }
+  }
+  $('btnCloseEditMsg')?.addEventListener('click', () => $('editMsgDialog')?.close());
+  $('btnCancelEditMsg')?.addEventListener('click', () => $('editMsgDialog')?.close());
+  $('editMsgForm')?.addEventListener('submit', e => { e.preventDefault(); void submitEditedMessage(false); });
+  $('btnSaveEditRerun')?.addEventListener('click', () => void submitEditedMessage(true));
+
   $('btnHotBackup')?.addEventListener('click', async () => {
     try {
       const res = await api('/v1/storage/backup', { method: 'POST', body: '{}' });
@@ -1899,6 +2026,18 @@
         $('replyPreview').textContent = `引用 ${m.type === 'user' ? '我' : (m.roleName || '伙伴')}：${(m.content || '').slice(0, 60)}`;
         $('replyBar').classList.remove('hidden');
         $('msgInput').focus();
+      }
+      return;
+    }
+    const editId = e.target.closest('[data-edit]')?.dataset.edit;
+    if (editId) {
+      const m = state.messages.find(x => x.id === editId);
+      if (m) {
+        editingMsgId = editId;
+        const ta = $('editMsgTextarea');
+        if (ta) ta.value = m.content || '';
+        $('editMsgDialog')?.showModal();
+        ta?.focus();
       }
       return;
     }

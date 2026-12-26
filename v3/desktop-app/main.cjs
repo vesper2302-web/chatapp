@@ -328,7 +328,7 @@ function createWindow() {
     minWidth: 920,
     minHeight: 620,
     show: false,
-    title: '星语 · Xingyu v2',
+    title: '星语 · Xingyu v3',
     backgroundColor: initialBg,
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),

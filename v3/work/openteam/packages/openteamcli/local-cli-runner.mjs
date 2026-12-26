@@ -1180,6 +1180,60 @@ function sanitizeGeminiSchema(schema) {
   return out
 }
 
+export function formatFriendlyError(error, roleName = '') {
+  const raw = error instanceof Error ? error.message : String(error || '未知错误')
+  const lower = raw.toLowerCase()
+  const prefix = roleName ? `「${roleName}」` : ''
+  if (/已停止生成|aborted/i.test(raw)) return `${prefix}已取消本轮生成。`
+  if (/econnrefused|fetch failed|connect econn/i.test(lower)) {
+    return `${prefix}连接服务失败（目标端口未响应或本地服务未启动），请检查网络或 API 地址。`
+  }
+  if (/enotfound|getaddrinfo/i.test(lower)) {
+    return `${prefix}无法解析接口域名，请检查网络连接或代理配置。`
+  }
+  if (/401|unauthorized|invalid api key|incorrect api key/i.test(lower)) {
+    return `${prefix}身份认证失败（401），请在右侧设置检查 API Key 或登录态是否过期。`
+  }
+  if (/403|forbidden|permission denied/i.test(lower)) {
+    return `${prefix}接口拒绝访问（403），可能是额度受限、地区限制或密钥权限不足。`
+  }
+  if (/429|rate limit|too many requests|quota/i.test(lower)) {
+    return `${prefix}触发限流或额度不足（429），稍等几秒再点重试即可。`
+  }
+  if (/500|502|503|504|bad gateway|service unavailable/i.test(lower)) {
+    return `${prefix}模型服务端暂时繁忙（5xx），自动重试后仍未恢复，请稍后重试。`
+  }
+  if (/timeout|超时/i.test(lower)) {
+    return `${prefix}等待响应超时（已跳过以免阻塞后续伙伴），点击「重试」可单独再跑一次。`
+  }
+  return raw
+}
+
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504])
+
+async function fetchWithRetry(url, init, { maxRetries = 2, baseDelayMs = 600, signal, fetchImpl = fetch } = {}) {
+  let lastErr = null
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchImpl(url, init)
+      if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= maxRetries) {
+        return res
+      }
+      const retryAfter = Number(res.headers?.get?.('retry-after'))
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter * 1000, 8000)
+        : Math.round(baseDelayMs * (2 ** attempt) + Math.random() * 180)
+      await sleepAbortable(waitMs, signal)
+    } catch (err) {
+      lastErr = err
+      if (signal?.aborted || attempt >= maxRetries) throw err
+      const waitMs = Math.round(baseDelayMs * (2 ** attempt) + Math.random() * 180)
+      await sleepAbortable(waitMs, signal)
+    }
+  }
+  throw lastErr || new Error('HTTP 请求失败')
+}
+
 export async function runHttpApi({
   provider = 'chatgpt',
   apiBaseUrl = '',
@@ -1188,7 +1242,11 @@ export async function runHttpApi({
   prompt,
   images = [],
   files = [],
-  timeoutMs = 120_000,
+  timeoutMs,
+  hasWaiters = false,
+  maxRetries = 2,
+  retryDelayMs = 600,
+  fetchImpl = fetch,
   signal,
   onChunk,
   providerTag,
@@ -1219,9 +1277,10 @@ export async function runHttpApi({
       for (const t of mcpTools) mcpToolByFqName.set(t.fqName, t)
     } catch {}
   }
+  const baseTimeoutMs = Number.isFinite(timeoutMs) ? timeoutMs : (hasWaiters ? 75_000 : 180_000)
   const effectiveTimeoutMs = mcpActive
-    ? Math.max(timeoutMs, (Number(mcpConfig?.turnTimeoutSec) || 480) * 1000)
-    : timeoutMs
+    ? Math.max(baseTimeoutMs, (Number(mcpConfig?.turnTimeoutSec) || 480) * 1000)
+    : baseTimeoutMs
 
   const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.chatgpt
   const baseUrl = (apiBaseUrl || defaults.apiBaseUrl).trim().replace(/\/+$/, '')
@@ -1264,7 +1323,7 @@ export async function runHttpApi({
           }]
         : undefined
       for (let round = 0; round < 10; round++) {
-        const res = await fetch(url, {
+        const res = await fetchWithRetry(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1272,7 +1331,7 @@ export async function runHttpApi({
             ...(geminiTools ? { tools: geminiTools } : {}),
           }),
           signal: controller.signal,
-        })
+        }, { maxRetries, baseDelayMs: retryDelayMs, signal: controller.signal, fetchImpl })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {
           throw new Error(data?.error?.message || `Gemini API 错误 (HTTP ${res.status})`)
@@ -1341,7 +1400,7 @@ export async function runHttpApi({
       : undefined
 
     for (let round = 0; round < 10; round++) {
-      const res = await fetch(endpoint, {
+      const res = await fetchWithRetry(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1351,7 +1410,7 @@ export async function runHttpApi({
           ...(openaiTools ? { tools: openaiTools, tool_choice: 'auto' } : {}),
         }),
         signal: controller.signal,
-      })
+      }, { maxRetries, baseDelayMs: retryDelayMs, signal: controller.signal, fetchImpl })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         throw new Error(data?.error?.message || data?.message || `HTTP API 错误 (${res.status})`)

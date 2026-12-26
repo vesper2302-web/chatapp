@@ -4744,6 +4744,29 @@
       }
     });
 
+    $('btnMobileExportChat')?.addEventListener('click', async () => {
+      if (!state.chatId) return;
+      try {
+        const origin = getApiOrigin();
+        const res = await fetch(`${origin}/v1/chats/${encodeURIComponent(state.chatId)}/export?format=md`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${(state.chatName || '星语对话').replace(/[\\/:*?"<>|]+/g, '_')}.md`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast('已导出当前会话为 Markdown');
+      } catch (err) {
+        showToast(`导出失败：${err.message}`);
+      }
+    });
+
     // Code copy click handler on rich-rendered code blocks
     el.messageList?.addEventListener('click', async (e) => {
       const copyBtn = e.target.closest('.xy-code-copy');

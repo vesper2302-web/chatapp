@@ -37,6 +37,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       name TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'group',
       ord INTEGER NOT NULL DEFAULT 0,
+      pinned INTEGER NOT NULL DEFAULT 0,
       next_seq INTEGER NOT NULL DEFAULT 1,
       history_cleared_at INTEGER NOT NULL DEFAULT 0,
       auto_titled INTEGER NOT NULL DEFAULT 0,
@@ -90,6 +91,34 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
       rev INTEGER NOT NULL DEFAULT 1
     );
   `)
+
+  // Safe schema evolution for existing v3 databases
+  try { db.exec('ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0') } catch {}
+
+  let ftsEnabled = false
+  try {
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+        msg_id UNINDEXED,
+        chat_id UNINDEXED,
+        content,
+        tokenize = 'unicode61'
+      );
+    `)
+    ftsEnabled = true
+  } catch {
+    ftsEnabled = false
+  }
+
+  function syncFtsRow(msgId, chatId, content, gone) {
+    if (!ftsEnabled) return
+    try {
+      db.prepare('DELETE FROM messages_fts WHERE msg_id = ?').run(msgId)
+      if (!gone && content) {
+        db.prepare('INSERT INTO messages_fts(msg_id, chat_id, content) VALUES (?, ?, ?)').run(msgId, chatId, String(content))
+      }
+    } catch {}
+  }
 
   const stmtGetMeta = db.prepare('SELECT v FROM meta WHERE k = ?')
   const stmtSetMeta = db.prepare('INSERT INTO meta(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
@@ -151,16 +180,20 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
           db.prepare('DELETE FROM chats WHERE id = ?').run(oldId)
           db.prepare('DELETE FROM roles WHERE chat_id = ?').run(oldId)
           db.prepare('DELETE FROM messages WHERE chat_id = ?').run(oldId)
+          if (ftsEnabled) {
+            try { db.prepare('DELETE FROM messages_fts WHERE chat_id = ?').run(oldId) } catch {}
+          }
         }
       }
 
       const upsertChat = db.prepare(`
-        INSERT INTO chats(id, name, kind, ord, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chats(id, name, kind, ord, pinned, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           kind = excluded.kind,
           ord = excluded.ord,
+          pinned = excluded.pinned,
           next_seq = excluded.next_seq,
           history_cleared_at = excluded.history_cleared_at,
           auto_titled = excluded.auto_titled,
@@ -206,6 +239,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
           c.name || '星语对话',
           c.kind || 'group',
           idx,
+          c.pinned ? 1 : 0,
           Number(c.nextMessageSeq) || 1,
           Number(c.historyClearedAt) || 0,
           c.autoTitled ? 1 : 0,
@@ -245,6 +279,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
             JSON.stringify(m),
             rev,
           )
+          syncFtsRow(m.id, c.id, m.content || '', m.gone ? 1 : 0)
         }
       })
 
@@ -281,6 +316,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
         id: c.id,
         name: c.name,
         kind: c.kind,
+        ...(c.pinned ? { pinned: true } : {}),
         roleIds: [],
         messageIds: [],
         nextMessageSeq: Number(c.next_seq) || 1,
@@ -345,13 +381,111 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     }
   }
 
+  function upsertChatMeta(chat, ord = 0) {
+    if (!chat?.id) return getRev()
+    const rev = bumpRev()
+    db.prepare(`
+      INSERT INTO chats(id, name, kind, ord, pinned, next_seq, history_cleared_at, auto_titled, created_at, updated_at, rev)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        kind = excluded.kind,
+        ord = excluded.ord,
+        pinned = excluded.pinned,
+        next_seq = excluded.next_seq,
+        history_cleared_at = excluded.history_cleared_at,
+        auto_titled = excluded.auto_titled,
+        updated_at = excluded.updated_at,
+        rev = excluded.rev
+    `).run(
+      chat.id,
+      chat.name || '星语对话',
+      chat.kind || 'group',
+      Number(ord) || 0,
+      chat.pinned ? 1 : 0,
+      Number(chat.nextMessageSeq) || 1,
+      Number(chat.historyClearedAt) || 0,
+      chat.autoTitled ? 1 : 0,
+      Number(chat.createdAt) || Date.now(),
+      Number(chat.updatedAt) || Date.now(),
+      rev,
+    )
+    return rev
+  }
+
+  function upsertMessageRow(chat, msg) {
+    if (!chat?.id || !msg?.id) return getRev()
+    const rev = bumpRev()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.prepare('UPDATE chats SET next_seq = ?, updated_at = ?, rev = ? WHERE id = ?')
+        .run(Number(chat.nextMessageSeq) || 1, Number(chat.updatedAt) || Date.now(), rev, chat.id)
+      db.prepare(`
+        INSERT INTO messages(id, chat_id, seq, type, content, status, role_id, role_name, created_at, gone, deleted_at, data_json, rev)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          seq = excluded.seq,
+          type = excluded.type,
+          content = excluded.content,
+          status = excluded.status,
+          role_id = excluded.role_id,
+          role_name = excluded.role_name,
+          gone = excluded.gone,
+          deleted_at = excluded.deleted_at,
+          data_json = excluded.data_json,
+          rev = excluded.rev
+      `).run(
+        msg.id,
+        chat.id,
+        Number(msg.seq) || 0,
+        msg.type || 'user',
+        String(msg.content || ''),
+        msg.status || 'received',
+        msg.roleId || null,
+        msg.roleName || null,
+        Number(msg.createdAt) || Date.now(),
+        msg.gone ? 1 : 0,
+        Number(msg.deletedAt) || 0,
+        JSON.stringify(msg),
+        rev,
+      )
+      syncFtsRow(msg.id, chat.id, msg.content || '', msg.gone ? 1 : 0)
+      db.exec('COMMIT')
+    } catch (err) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw err
+    }
+    return rev
+  }
+
+  function deleteChatRow(chatId) {
+    const rev = bumpRev()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.prepare('DELETE FROM chats WHERE id = ?').run(chatId)
+      db.prepare('DELETE FROM roles WHERE chat_id = ?').run(chatId)
+      db.prepare('DELETE FROM messages WHERE chat_id = ?').run(chatId)
+      if (ftsEnabled) {
+        try { db.prepare('DELETE FROM messages_fts WHERE chat_id = ?').run(chatId) } catch {}
+      }
+      db.exec('COMMIT')
+    } catch (err) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw err
+    }
+    return rev
+  }
+
   function markTombstones(messageIds, deletedAt = Date.now()) {
     if (!Array.isArray(messageIds) || !messageIds.length) return getRev()
     const rev = bumpRev()
     const stmt = db.prepare('UPDATE messages SET gone = 1, deleted_at = ?, rev = ? WHERE id = ?')
     db.exec('BEGIN IMMEDIATE')
     try {
-      for (const id of messageIds) stmt.run(deletedAt, rev, id)
+      for (const id of messageIds) {
+        stmt.run(deletedAt, rev, id)
+        syncFtsRow(id, '', '', 1)
+      }
       db.exec('COMMIT')
     } catch (err) {
       try { db.exec('ROLLBACK') } catch {}
@@ -370,38 +504,111 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     const msg = JSON.parse(row.data_json)
     delete msg.gone
     delete msg.deletedAt
+    syncFtsRow(msg.id, chatId, msg.content || '', 0)
     return { message: msg, rev }
   }
 
   function purgeExpiredTombstones() {
     const cutoff = Date.now() - TOMBSTONE_TTL_MS
-    const rows = db.prepare('SELECT id FROM messages WHERE gone = 1 AND deleted_at > 0 AND deleted_at < ?').all(cutoff)
+    const rows = db.prepare('SELECT id, data_json FROM messages WHERE gone = 1 AND deleted_at > 0 AND deleted_at < ?').all(cutoff)
     if (!rows.length) return 0
+    const candidateAttIds = new Set()
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.data_json || '{}')
+        for (const a of (parsed.attachments || [])) {
+          if (a?.id) candidateAttIds.add(a.id)
+        }
+      } catch {}
+      syncFtsRow(r.id, '', '', 1)
+    }
     db.prepare('DELETE FROM messages WHERE gone = 1 AND deleted_at > 0 AND deleted_at < ?').run(cutoff)
+    if (candidateAttIds.size) {
+      const liveRows = db.prepare('SELECT data_json FROM messages WHERE gone = 0').all()
+      const stillReferenced = new Set()
+      for (const lr of liveRows) {
+        if (!lr.data_json || !lr.data_json.includes('att-')) continue
+        for (const aid of candidateAttIds) {
+          if (lr.data_json.includes(aid)) stillReferenced.add(aid)
+        }
+      }
+      for (const aid of candidateAttIds) {
+        if (stillReferenced.has(aid)) continue
+        const attRow = db.prepare('SELECT disk_path FROM attachments WHERE id = ?').get(aid)
+        if (attRow?.disk_path) {
+          try { rmSync(attRow.disk_path, { force: true }) } catch {}
+          try { rmSync(attRow.disk_path.replace(/\.bin$/, '.json'), { force: true }) } catch {}
+        }
+        db.prepare('DELETE FROM attachments WHERE id = ?').run(aid)
+      }
+    }
     return rows.length
   }
 
   function searchMessages(query, { chatId = '', limit = 40 } = {}) {
     const q = String(query || '').trim()
     if (!q) return []
-    const like = `%${q.replace(/[%_]/g, '\\$&')}%`
     const cap = Math.max(1, Math.min(100, Number(limit) || 40))
-    const rows = chatId
-      ? db.prepare(`
-          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
-          FROM messages m JOIN chats c ON c.id = m.chat_id
-          WHERE m.gone = 0 AND m.chat_id = ? AND m.content LIKE ? ESCAPE '\\'
-          ORDER BY m.created_at DESC LIMIT ?
-        `).all(chatId, like, cap)
-      : db.prepare(`
-          SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
-          FROM messages m JOIN chats c ON c.id = m.chat_id
-          WHERE m.gone = 0 AND m.content LIKE ? ESCAPE '\\'
-          ORDER BY m.created_at DESC LIMIT ?
-        `).all(like, cap)
+    const seenIds = new Set()
+    const combinedRows = []
+
+    if (ftsEnabled) {
+      const ftsTokens = q.split(/\s+/).filter(Boolean).map(t => `"${t.replace(/"/g, '""')}"*`).join(' AND ')
+      if (ftsTokens) {
+        try {
+          const ftsRows = chatId
+            ? db.prepare(`
+                SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
+                FROM messages_fts f
+                JOIN messages m ON m.id = f.msg_id
+                JOIN chats c ON c.id = m.chat_id
+                WHERE m.gone = 0 AND m.chat_id = ? AND messages_fts MATCH ?
+                ORDER BY bm25(messages_fts), m.created_at DESC LIMIT ?
+              `).all(chatId, ftsTokens, cap)
+            : db.prepare(`
+                SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
+                FROM messages_fts f
+                JOIN messages m ON m.id = f.msg_id
+                JOIN chats c ON c.id = m.chat_id
+                WHERE m.gone = 0 AND messages_fts MATCH ?
+                ORDER BY bm25(messages_fts), m.created_at DESC LIMIT ?
+              `).all(ftsTokens, cap)
+          for (const r of ftsRows) {
+            if (!seenIds.has(r.id)) {
+              seenIds.add(r.id)
+              combinedRows.push(r)
+            }
+          }
+        } catch {}
+      }
+    }
+
+    if (combinedRows.length < cap) {
+      const like = `%${q.replace(/[%_]/g, '\\$&')}%`
+      const likeRows = chatId
+        ? db.prepare(`
+            SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
+            FROM messages m JOIN chats c ON c.id = m.chat_id
+            WHERE m.gone = 0 AND m.chat_id = ? AND m.content LIKE ? ESCAPE '\\'
+            ORDER BY m.created_at DESC LIMIT ?
+          `).all(chatId, like, cap)
+        : db.prepare(`
+            SELECT m.id, m.chat_id, c.name AS chat_name, m.seq, m.type, m.role_name, m.content, m.created_at
+            FROM messages m JOIN chats c ON c.id = m.chat_id
+            WHERE m.gone = 0 AND m.content LIKE ? ESCAPE '\\'
+            ORDER BY m.created_at DESC LIMIT ?
+          `).all(like, cap)
+      for (const r of likeRows) {
+        if (combinedRows.length >= cap) break
+        if (!seenIds.has(r.id)) {
+          seenIds.add(r.id)
+          combinedRows.push(r)
+        }
+      }
+    }
 
     const lowerQ = q.toLowerCase()
-    return rows.map(r => {
+    return combinedRows.map(r => {
       const content = String(r.content || '')
       const idx = content.toLowerCase().indexOf(lowerQ)
       const start = Math.max(0, idx - 32)
@@ -530,6 +737,7 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     const tombstones = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE gone = 1').get()?.c || 0
     return {
       engine: 'sqlite-wal',
+      fts5: ftsEnabled,
       rev: getRev(),
       chats,
       messages: msgs,
@@ -550,6 +758,9 @@ export function createSqlitePersistence({ dbPath, backupsDir, vault } = {}) {
     hasAnyData,
     saveFullStore,
     loadFullStore,
+    upsertChatMeta,
+    upsertMessageRow,
+    deleteChatRow,
     markTombstones,
     restoreTombstone,
     purgeExpiredTombstones,
