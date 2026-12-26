@@ -1,6 +1,6 @@
 {
-  "version": "3.11.0",
+  "version": "3.12.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.11 会话 JSON 无损导入导出闭环版：增强 JSON 导出保留 roleId/systemPrompt/provider/model/elapsedMs/charCount 全量元数据；新增 POST /v1/chats/import（20MB 上限、严格 Schema 校验、自动剥离外部恶意 apiKey、事务原子写入 SQLite WAL 并立即可搜/可收藏）；Desktop（统计面板与 /import 指令）与 Mobile/iPad（设置页）同步上线一键导入 `.json` 会话备份；新增 v3-import-export.test.mjs 无损往返与畸形载荷专项测试。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.12 多模型同题横向并排对比版：当同一提问收到 >=2 位 AI 角色回复时，桌面端自动在用户提问与同轮 AI 操作栏浮现「⚖️ 对比(N)」按钮（并支持 /compare 指令），弹出宽屏并排对比卡片（含「⚡ 最快」徽章、耗时/字数胶囊、富文本 KaTeX/代码高亮渲染、卡片内直接收藏/复制/从获胜回答一键分叉）；手机/iPad 端同步上线横向滑动对齐（iPad 多列并排）的同题对比抽屉。全程与现行 v2（19310）完全隔离。"
 }

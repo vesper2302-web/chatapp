@@ -1477,6 +1477,12 @@
       if (message.roleId) {
         btns.push(`<button type="button" class="message-action" data-mobile-retry="${id}" title="让该角色重新生成回复">🔄 重生</button>`);
       }
+      if (message.sourceMessageId) {
+        const siblings = state.messages.filter(x => x.type === 'assistant' && x.status === 'received' && x.sourceMessageId === message.sourceMessageId);
+        if (siblings.length >= 2 && siblings.at(-1)?.id === message.id) {
+          btns.push(`<button type="button" class="message-action" data-mobile-compare="${escapeHtml(message.sourceMessageId)}">⚖️ 对比(${siblings.length})</button>`);
+        }
+      }
       if (btns.length) return `<div class="message-actions">${btns.join('')}</div>`;
     }
     return '';
@@ -4829,8 +4835,31 @@
         const mid = retryBtn.getAttribute('data-mobile-retry');
         const msg = mid ? state.messagesById.get(mid) : null;
         if (msg) void regenerateMobileReply(msg);
+        return;
+      }
+      const cmpBtn = e.target.closest('[data-mobile-compare]');
+      if (cmpBtn) {
+        e.stopPropagation();
+        const srcId = cmpBtn.getAttribute('data-mobile-compare');
+        const replies = state.messages.filter(x => x.type === 'assistant' && x.status === 'received' && x.sourceMessageId === srcId);
+        const dlg = $('mobileCompareDialog');
+        const cols = $('mobileCompareColumns');
+        if (dlg && cols && replies.length >= 2) {
+          if ($('mobileCompareTitle')) $('mobileCompareTitle').textContent = `⚖️ 同题对比（${replies.length} 位 AI）`;
+          cols.innerHTML = replies.map(r => {
+            const ms = typeof r.elapsedMs === 'number' && r.elapsedMs > 0 ? (r.elapsedMs >= 1000 ? `${(r.elapsedMs / 1000).toFixed(1)}s` : `${r.elapsedMs}ms`) : '';
+            return `
+              <article class="mobile-compare-card">
+                <div class="mobile-compare-head"><strong>${escapeHtml(r.roleName || 'AI')}</strong>${ms ? `<span class="msg-metric-tag">${escapeHtml(ms)}</span>` : ''}</div>
+                <div class="mobile-compare-body bubble-body">${renderMarkdown(r.content || '')}</div>
+              </article>
+            `;
+          }).join('');
+          if (!dlg.open) dlg.showModal();
+        }
       }
     });
+    $('btnCloseMobileCompare')?.addEventListener('click', () => $('mobileCompareDialog')?.close());
     if (btnBubbleEdit) {
       btnBubbleEdit.addEventListener('click', () => {
         const target = menuMessage;

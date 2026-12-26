@@ -1501,6 +1501,46 @@ body.platform-darwin .desktop-shell {
 }
 .stat-value { font-size: 13.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 .stat-label { font-size: 11px; color: var(--text-muted); }
+.compare-dialog { width: min(1160px, 94vw); max-height: 88vh; }
+.compare-prompt-box {
+  padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-soft); font-size: 13px; color: var(--text);
+  margin-bottom: 12px; line-height: 1.5; max-height: 76px; overflow-y: auto;
+}
+.compare-prompt-label { font-weight: 700; color: var(--accent-strong); margin-right: 4px; }
+.compare-columns {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px; max-height: calc(88vh - 175px); overflow-y: auto; padding-bottom: 4px;
+}
+.compare-card {
+  display: flex; flex-direction: column; min-width: 0; border-radius: 14px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  overflow: hidden;
+}
+.compare-card-head {
+  padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface-soft);
+}
+.compare-card-who { display: flex; align-items: center; gap: 9px; }
+.compare-avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; }
+.compare-who-meta { min-width: 0; flex: 1; }
+.compare-name-line { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text); }
+.compare-sub-line { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; color: var(--text-muted); flex-wrap: wrap; }
+.compare-fast-badge {
+  font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  background: rgba(34, 168, 118, 0.16); color: var(--ok, #16a34a);
+}
+.compare-card-body {
+  flex: 1; padding: 12px; max-height: 46vh; overflow-y: auto;
+  border: none !important; box-shadow: none !important; background: transparent !important;
+  font-size: 13.5px; line-height: 1.62;
+}
+.compare-card-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+  padding: 8px 10px; border-top: 1px solid var(--border); background: var(--surface-soft);
+}
+.msg-action-btn.compare-btn {
+  color: var(--accent-strong); border-color: var(--border-strong); background: var(--accent-soft); font-weight: 600;
+}
 :root[data-palette="celadon"] .desktop-bg {
   background: radial-gradient(ellipse 70% 50% at 22% 10%, rgba(44, 122, 115, 0.11), transparent 70%),
               radial-gradient(ellipse 60% 45% at 82% 85%, rgba(61, 145, 137, 0.08), transparent 72%),

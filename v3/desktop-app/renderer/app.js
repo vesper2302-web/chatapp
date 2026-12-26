@@ -613,6 +613,21 @@
       else child.remove();
     }
 
+    // Precompute multi-AI turn reply counts by source user message ID (v3.12)
+    const turnRepliesMap = new Map();
+    for (const msg of visibleMessages) {
+      if (msg.type !== 'assistant' || msg.status !== 'received') continue;
+      const srcIds = Array.isArray(msg.sourceMessageIds) && msg.sourceMessageIds.length
+        ? msg.sourceMessageIds
+        : (msg.sourceMessageId ? [msg.sourceMessageId] : []);
+      for (const sid of srcIds) {
+        if (!sid) continue;
+        const arr = turnRepliesMap.get(sid) || [];
+        arr.push(msg);
+        turnRepliesMap.set(sid, arr);
+      }
+    }
+
     const tpl = document.createElement('template');
     visibleMessages.forEach((m, index) => {
       let html;
@@ -659,6 +674,10 @@
               `).join('')}</div>`
             : '');
         const isSpeaking = state.speakingMsgId === m.id;
+        const compareSourceId = isUser
+          ? (turnRepliesMap.get(m.id)?.length >= 2 ? m.id : '')
+          : ((m.sourceMessageId && turnRepliesMap.get(m.sourceMessageId)?.length >= 2) ? m.sourceMessageId : '');
+        const compareCount = compareSourceId ? (turnRepliesMap.get(compareSourceId)?.length || 0) : 0;
         html = `
           <div class="msg-row ${isUser ? 'user' : `assistant ${kind}`} ${m.status === 'error' ? 'error' : ''} ${isSpeaking ? 'speaking' : ''} ${m.starred ? 'starred' : ''}" data-msg-id="${escapeHtml(m.id)}">
             ${isUser ? '' : `<img class="msg-avatar" src="${avatarFor(role || m.roleName)}" alt="" />`}
@@ -673,6 +692,7 @@
               </div>
               <div class="bubble">${renderMarkdown(m.content || '')}${attachmentsHtml}</div>
               <div class="msg-actions">
+                ${compareSourceId ? `<button type="button" class="msg-action-btn compare-btn" data-compare="${escapeHtml(compareSourceId)}" title="将同轮 ${compareCount} 位 AI 回答横向并排对照">⚖️ 对比(${compareCount})</button>` : ''}
                 ${!isUser && m.content ? `<button type="button" class="msg-action-btn ${isSpeaking ? 'speaking' : ''}" data-speak="${escapeHtml(m.id)}">${isSpeaking ? '⏹ 停止' : '🔊 朗读'}</button>` : ''}
                 <button type="button" class="msg-action-btn ${m.starred ? 'starred' : ''}" data-star="${escapeHtml(m.id)}">${m.starred ? '★ 已收藏' : '☆ 收藏'}</button>
                 <button type="button" class="msg-action-btn" data-fork="${escapeHtml(m.id)}" title="从此消息分叉出新会话，保留截至此处的上下文">🔀 分叉</button>
@@ -1360,7 +1380,7 @@
       const [cmd, ...restParts] = text.split(/\s+/);
       const arg = restParts.join(' ').trim();
       const lower = cmd.toLowerCase();
-      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
+      if (['/topic', '/memo', '/search', '/bookmarks', '/star', '/fork', '/compare', '/export', '/import', '/stop', '/clear', '/stats', '/help'].includes(lower)) {
         input.value = '';
         input.style.height = 'auto';
         if (state.chatId) localStorage.removeItem(`xingyu_draft_${state.chatId}`);
@@ -1383,6 +1403,8 @@
           await openBookmarks('all');
         } else if (lower === '/fork') {
           await forkCurrentChat('', arg);
+        } else if (lower === '/compare') {
+          openLatestCompareModal();
         } else if (lower === '/stats' || lower === '/help') {
           await openHelpStats(lower === '/stats' ? 'stats' : 'shortcuts');
         } else if (lower === '/import') {
@@ -2132,6 +2154,111 @@
     }
   }
 
+  // v3.12 Multi-Model Side-by-Side Comparison Modal
+  let activeCompareSourceId = '';
+  function getTurnReplies(sourceId) {
+    if (!sourceId) return [];
+    return (state.messages || []).filter(m =>
+      m.type === 'assistant' && m.status === 'received' &&
+      (m.sourceMessageId === sourceId || (Array.isArray(m.sourceMessageIds) && m.sourceMessageIds.includes(sourceId)))
+    );
+  }
+  function renderCompareModal(sourceId) {
+    const dlg = $('compareDialog');
+    const promptBox = $('comparePromptBox');
+    const colsEl = $('compareColumns');
+    if (!dlg || !promptBox || !colsEl) return;
+    const replies = getTurnReplies(sourceId);
+    if (replies.length < 2) {
+      showToast('当前轮次少于 2 位 AI 回复，无法横向对比');
+      return;
+    }
+    activeCompareSourceId = sourceId;
+    const promptMsg = state.messages.find(m => m.id === sourceId);
+    const titleEl = $('compareTitle');
+    if (titleEl) titleEl.textContent = `⚖️ 多模型同题并排对比（${replies.length} 位 AI）`;
+    promptBox.innerHTML = `<span class="compare-prompt-label">提问：</span><span>${escapeHtml((promptMsg?.content || '（附件提问）').slice(0, 260))}</span>`;
+
+    const validElapsed = replies.map(r => r.elapsedMs).filter(v => typeof v === 'number' && v > 0);
+    const minElapsed = validElapsed.length >= 2 ? Math.min(...validElapsed) : null;
+
+    colsEl.innerHTML = replies.map(r => {
+      const role = state.roles.find(x => x.id === r.roleId);
+      const kind = siteKind(role?.site || r.roleName);
+      const isFastest = minElapsed !== null && r.elapsedMs === minElapsed;
+      const msLabel = typeof r.elapsedMs === 'number' && r.elapsedMs > 0
+        ? (r.elapsedMs >= 1000 ? `${(r.elapsedMs / 1000).toFixed(1)}s` : `${r.elapsedMs}ms`)
+        : '';
+      const chars = typeof r.charCount === 'number' ? r.charCount : String(r.content || '').length;
+      const metric = [msLabel, chars ? `${chars} 字` : ''].filter(Boolean).join(' · ');
+      return `
+        <article class="compare-card ${kind}">
+          <header class="compare-card-head">
+            <div class="compare-card-who">
+              <img class="compare-avatar" src="${avatarFor(role || r.roleName)}" alt="" />
+              <div class="compare-who-meta">
+                <div class="compare-name-line">
+                  <strong>${escapeHtml(r.roleName || 'AI')}</strong>
+                  ${isFastest ? '<span class="compare-fast-badge">⚡ 最快</span>' : ''}
+                </div>
+                <div class="compare-sub-line">
+                  ${r.provider ? `<span>${escapeHtml(r.provider)}</span>` : ''}
+                  ${metric ? `<span class="msg-metric-tag">${escapeHtml(metric)}</span>` : ''}
+                </div>
+              </div>
+            </div>
+          </header>
+          <div class="compare-card-body bubble">${renderMarkdown(r.content || '')}</div>
+          <footer class="compare-card-foot">
+            <button type="button" class="pill-btn subtle small ${r.starred ? 'starred' : ''}" data-cmp-star="${escapeHtml(r.id)}">${r.starred ? '★ 已收藏' : '☆ 收藏'}</button>
+            <button type="button" class="pill-btn subtle small" data-cmp-copy="${escapeHtml(r.id)}">复制</button>
+            <button type="button" class="pill-btn active small" data-cmp-fork="${escapeHtml(r.id)}">🔀 从此回答分叉</button>
+          </footer>
+        </article>
+      `;
+    }).join('');
+    if (!dlg.open) dlg.showModal();
+  }
+  function openLatestCompareModal() {
+    const msgs = state.messages || [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.type === 'user' && getTurnReplies(m.id).length >= 2) {
+        renderCompareModal(m.id);
+        return;
+      }
+    }
+    showToast('当前会话暂无同一提问下 >=2 位 AI 回复的轮次');
+  }
+  $('btnCloseCompare')?.addEventListener('click', () => $('compareDialog')?.close());
+  $('compareColumns')?.addEventListener('click', async e => {
+    const starBtn = e.target.closest('[data-cmp-star]');
+    if (starBtn && state.chatId) {
+      const mid = starBtn.dataset.cmpStar;
+      try {
+        const res = await api(`/v1/chats/${encodeURIComponent(state.chatId)}/messages/${encodeURIComponent(mid)}/star`, {
+          method: 'POST', body: '{}',
+        });
+        if (res?.message) upsertMessage(res.message);
+        if (activeCompareSourceId) renderCompareModal(activeCompareSourceId);
+        showToast(res?.starred ? '⭐ 已加入收藏夹' : '已取消收藏', 1800);
+      } catch (err) { showToast(`收藏失败：${err.message}`); }
+      return;
+    }
+    const copyBtn = e.target.closest('[data-cmp-copy]');
+    if (copyBtn) {
+      const m = state.messages.find(x => x.id === copyBtn.dataset.cmpCopy);
+      if (m) { await navigator.clipboard?.writeText(m.content || ''); showToast('已复制该模型回答'); }
+      return;
+    }
+    const forkBtn = e.target.closest('[data-cmp-fork]');
+    if (forkBtn) {
+      const mid = forkBtn.dataset.cmpFork;
+      $('compareDialog')?.close();
+      await forkCurrentChat(mid);
+    }
+  });
+
   // v3.10 Shortcuts & Session Telemetry Dashboard
   async function renderSessionAndStorageStats() {
     const sessGrid = $('sessionStatsGrid');
@@ -2530,6 +2657,11 @@
     const speakId = e.target.closest('[data-speak]')?.dataset.speak;
     if (speakId) {
       void speakMessage(speakId, false);
+      return;
+    }
+    const compareId = e.target.closest('[data-compare]')?.dataset.compare;
+    if (compareId) {
+      renderCompareModal(compareId);
       return;
     }
     const starId = e.target.closest('[data-star]')?.dataset.star;

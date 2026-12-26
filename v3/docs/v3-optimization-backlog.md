@@ -52,9 +52,9 @@
   - **Backend**：增强 JSON 导出保留完整角色人设与遥测元数据；新增 `POST /v1/chats/import`（最高 20MB，严格 Schema 校验、自动剥离外部 `apiKey`、原子落盘 SQLite WAL + FTS5 实时索引）。
   - **Desktop & Mobile/iPad UI**：桌面端仪表盘与 `/import` 指令、手机/iPad 设置页均支持一键导入 `.json` 会话备份并自动切入；新增 `v3-import-export.test.mjs` 验证无损往返与畸形 JSON 400 防护，全量 20 组 Vitest 套件 + Edge CDP 多端实测全通过。
 
-- [ ] **Sprint 8（`v3.12.0`）— 多模型回复横向对比视图（⚖️ 同题并排对照）**
-  - **Desktop UI**：当同一条用户提问收到 >=2 位 AI 角色（如 GPT / Gemini / DeepSeek）回复时，在气泡操作栏提供「⚖️ 对比同轮回复」弹窗，将同一 `sourceMessageId` 下的多位 AI 回答以多列并排卡片展示（含耗时/字数/一键复制/一键收藏），方便高密度横向决策。
-  - **验证**：无头 Edge CDP 多角色回复并排对比实测 + 只读子代理视觉审查。
+- [x] **Sprint 8（`v3.12.0`）— 多模型回复横向对比视图（⚖️ 同题并排对照）**
+  - **Desktop & Mobile/iPad UI**：同一提问收到 >=2 位 AI 角色回复时自动提供「⚖️ 对比(N)」按钮与 `/compare` 指令；桌面端弹出多列自适应并排对比卡片（含「⚡ 最快」徽章、耗时/字数、完整 KaTeX/代码高亮渲染、卡片内直接收藏/复制/一键从此回答分叉）；手机/iPad 端同步上线横向滑动对齐对比弹窗。
+  - **验证**：全量 20 组 Vitest 套件 + 无头 Edge CDP 真实双 AI（GPT + Gemini）并行回答并排对比实测 + 独立视觉审查通过。
 
 - [ ] **Sprint 9（`v3.13.0`）— 高级搜索过滤器（按角色 / 仅收藏 / 仅含附件）与高亮上下文预览**
   - **Backend & SQLite**：增强 `GET /v1/search` 支持 `roleName`、`starredOnly=1`、`hasAttachment=1` 复合条件过滤，保持 FTS5 毫秒级检索速度。

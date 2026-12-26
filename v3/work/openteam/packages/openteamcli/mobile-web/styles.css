@@ -3649,3 +3649,18 @@ html.ipad-layout .sheet-handle {
 .mobile-search-tabs { display: flex; gap: 6px; }
 .msg-wrap { content-visibility: auto; contain-intrinsic-size: auto 96px; }
 .msg-edited-tag { font-size: 10px; color: var(--text-muted); font-style: italic; }
+.mobile-compare-dialog { width: min(920px, 94vw) !important; max-width: 94vw !important; }
+.mobile-compare-columns {
+  display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory;
+  padding-bottom: 6px; max-height: 68vh;
+}
+.mobile-compare-card {
+  flex: 0 0 min(320px, 82vw); scroll-snap-align: start;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.mobile-compare-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 13px;
+}
+.mobile-compare-body { padding: 10px; overflow-y: auto; max-height: 54vh; font-size: 13px; line-height: 1.55; }

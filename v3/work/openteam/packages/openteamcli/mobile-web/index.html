@@ -575,6 +575,14 @@
     <div id="mobileSearchResults" style="margin-top:10px;max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
   </dialog>
 
+  <dialog id="mobileCompareDialog" class="action-dialog mobile-compare-dialog" aria-label="多模型并排对比">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <h3 id="mobileCompareTitle" style="margin:0">⚖️ 多模型并排对比</h3>
+      <button id="btnCloseMobileCompare" class="mini-close" type="button">×</button>
+    </div>
+    <div id="mobileCompareColumns" class="mobile-compare-columns"></div>
+  </dialog>
+
   <dialog id="mobileEditDialog" class="action-dialog mobile-search-dialog" aria-label="编辑消息">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
       <h3 style="margin:0">✏️ 编辑已发消息</h3>
