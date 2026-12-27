@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -122,5 +123,96 @@ describe('Xingyu v3.25 TFT Post-Game Self-Learning Review & Evolution Loop', () 
     })
     expect(pruneRes.result.structuredContent.removed).toBe(1)
     expect(pruneRes.result.structuredContent.remaining).toBe(4)
+  })
+
+  it('waits a natural 1.2-2.2s human-like delay before accepting ready-check instead of instant sub-300ms accept', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'xingyu-tft-accept-'))
+    dirs.push(tmpDir)
+    const mcpScript = fileURLToPath(new URL('./xingyu-live-mcp.mjs', import.meta.url))
+
+    let popupShownAt = 0
+    let acceptedAt = 0
+    let phase = 'ReadyCheck'
+    let playerResponse = 'None'
+
+    const mockLcu = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'GET' && req.url === '/lol-matchmaking/v1/ready-check') {
+        if (!popupShownAt) popupShownAt = Date.now()
+        res.end(JSON.stringify({
+          state: phase === 'ReadyCheck' ? 'InProgress' : 'Invalid',
+          playerResponse,
+          timer: (Date.now() - popupShownAt) / 1000,
+        }))
+        return
+      }
+      if (req.method === 'POST' && req.url === '/lol-matchmaking/v1/ready-check/accept') {
+        acceptedAt = Date.now()
+        playerResponse = 'Accepted'
+        phase = 'GameStart'
+        res.statusCode = 204
+        res.end()
+        return
+      }
+      if (req.method === 'GET' && req.url === '/lol-gameflow/v1/gameflow-phase') {
+        res.end(JSON.stringify(phase))
+        return
+      }
+      res.statusCode = 404
+      res.end('{}')
+    })
+    await new Promise(resolve => mockLcu.listen(0, '127.0.0.1', resolve))
+    const lcuPort = mockLcu.address().port
+
+    try {
+      const child = spawn(process.execPath, [mcpScript], {
+        env: {
+          ...process.env,
+          XINGYU_TFT_MEMORY_DIR: tmpDir,
+          XINGYU_LCU_URL: `http://127.0.0.1:${lcuPort}`,
+          XINGYU_LCU_TOKEN: 'mock-lcu-token',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      procs.push(child)
+      const rl = createInterface({ input: child.stdout })
+      const pending = new Map()
+      rl.on('line', line => {
+        try {
+          const msg = JSON.parse(line)
+          if (msg.id && pending.has(msg.id)) {
+            const fn = pending.get(msg.id)
+            pending.delete(msg.id)
+            fn(msg)
+          }
+        } catch {}
+      })
+      let rpcId = 0
+      const rpc = (method, params = {}) => new Promise((resolve, reject) => {
+        const id = ++rpcId
+        const t = setTimeout(() => reject(new Error(`RPC timeout: ${method}`)), 8000)
+        pending.set(id, (res) => { clearTimeout(t); resolve(res) })
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+      })
+
+      await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test-accept', version: '1.0' } })
+      const res = await rpc('tools/call', {
+        name: 'xingyu_wait_and_accept_match',
+        arguments: { timeoutSec: 10, pollMs: 120 },
+      })
+      expect(res.result.isError).not.toBe(true)
+      const data = res.result.structuredContent
+      expect(data.ok).toBe(true)
+      expect(data.acceptedCount).toBe(1)
+      expect(data.phase).toBe('GameStart')
+      // Verify default natural 1.2s ~ 2.2s delay (never instant sub-300ms!)
+      const actualWait = acceptedAt - popupShownAt
+      expect(actualWait).toBeGreaterThanOrEqual(1150)
+      expect(actualWait).toBeLessThanOrEqual(2700)
+      expect(data.waitedBeforeAcceptMs).toBeGreaterThanOrEqual(1150)
+      expect(res.result.content[0].text).toContain('自然等待')
+    } finally {
+      await new Promise(resolve => mockLcu.close(resolve))
+    }
   })
 })

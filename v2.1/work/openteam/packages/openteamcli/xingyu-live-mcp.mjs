@@ -8,6 +8,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
 import https from 'node:https'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -77,12 +78,14 @@ const TOOLS = [
   },
   {
     name: 'xingyu_wait_and_accept_match',
-    description: '【秒接对局神器】点击《英雄联盟》/《云顶之弈》「寻找对局」后立刻调用本工具！本地每 200ms 轮询 LCU 接口，在「找到对局/接受」弹窗出现的 0.25 秒内自动秒点接受（若其他玩家拒绝则继续自动等待下一波），彻底解决截屏识别过慢导致超时错过对局的问题。',
+    description: '【自然延迟自动接局】点击《英雄联盟》/《云顶之弈》「寻找对局」后立刻调用本工具！本地轮询 LCU 接口，检测到「找到对局/接受」弹窗出现后，自然等待 1.2–2.2 秒（随机模拟真人反应，绝不瞬间秒接）再自动接受；若其他玩家拒绝则继续自动等待下一波，既不漏接又自然。',
     inputSchema: {
       type: 'object',
       properties: {
         timeoutSec: { type: 'number', description: '最长等待秒数，默认 180 秒（上限 600 秒）' },
         pollMs: { type: 'number', description: '本地轮询间隔毫秒数，默认 200ms（100-1000）' },
+        acceptDelayMinMs: { type: 'number', description: '弹窗出现后最少等待毫秒数，默认 1200ms（约 1.2 秒，防秒接）' },
+        acceptDelayMaxMs: { type: 'number', description: '弹窗出现后最多等待毫秒数，默认 2200ms（约 2.2 秒，在 min~max 间随机等待）' },
       },
     },
   },
@@ -404,12 +407,13 @@ async function discoverLcuCredentials() {
 function lcuRequest(creds, method, path) {
   return new Promise((resolve, reject) => {
     const auth = Buffer.from(`riot:${creds.password || ''}`).toString('base64')
-    const req = https.request({
+    const client = creds.protocol === 'http' ? http : https
+    const req = client.request({
       hostname: creds.host || '127.0.0.1',
       port: creds.port,
       path,
       method,
-      rejectUnauthorized: false,
+      ...(creds.protocol === 'http' ? {} : { rejectUnauthorized: false }),
       timeout: 3000,
       headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
     }, res => {
@@ -427,9 +431,16 @@ function lcuRequest(creds, method, path) {
   })
 }
 
-async function waitAndAcceptMatch({ timeoutSec = 180, pollMs = 200 } = {}) {
+async function waitAndAcceptMatch({
+  timeoutSec = 180,
+  pollMs = 200,
+  acceptDelayMinMs = 1200,
+  acceptDelayMaxMs = 2200,
+} = {}) {
   const capTimeout = Math.max(5, Math.min(600, Number(timeoutSec) || 180))
   const stepMs = Math.max(100, Math.min(1000, Number(pollMs) || 200))
+  const minDelay = Math.max(0, Math.min(5000, Number.isFinite(Number(acceptDelayMinMs)) ? Number(acceptDelayMinMs) : 1200))
+  const maxDelay = Math.max(minDelay, Math.min(6000, Number.isFinite(Number(acceptDelayMaxMs)) ? Number(acceptDelayMaxMs) : 2200))
   const creds = await discoverLcuCredentials()
   if (!creds) {
     return {
@@ -443,20 +454,41 @@ async function waitAndAcceptMatch({ timeoutSec = 180, pollMs = 200 } = {}) {
   const deadline = startedAt + capTimeout * 1000
   let acceptedCount = 0
   let lastAcceptLatencyMs = 0
+  let lastWaitedBeforeAcceptMs = 0
   let lastPhase = ''
+  let readyCheckDetectedAt = 0
+  let plannedDelayMs = 0
 
   while (Date.now() < deadline) {
     try {
       const rc = await lcuRequest(creds, 'GET', '/lol-matchmaking/v1/ready-check')
       if (rc.status === 200 && rc.data && rc.data.state === 'InProgress') {
         if (rc.data.playerResponse === 'None') {
-          const t0 = Date.now()
-          const acc = await lcuRequest(creds, 'POST', '/lol-matchmaking/v1/ready-check/accept')
-          lastAcceptLatencyMs = Date.now() - t0
-          if (acc.status >= 200 && acc.status < 300) {
-            acceptedCount++
+          if (!readyCheckDetectedAt) {
+            readyCheckDetectedAt = Date.now()
+            const rawDelay = minDelay + Math.floor(Math.random() * (maxDelay - minDelay + 1))
+            const lcuElapsedMs = Number.isFinite(Number(rc.data.timer)) ? Math.max(0, Number(rc.data.timer) * 1000) : 0
+            plannedDelayMs = lcuElapsedMs >= 6000 ? Math.min(rawDelay, 600) : rawDelay
           }
+          const waited = Date.now() - readyCheckDetectedAt
+          if (waited >= plannedDelayMs) {
+            const t0 = Date.now()
+            const acc = await lcuRequest(creds, 'POST', '/lol-matchmaking/v1/ready-check/accept')
+            lastAcceptLatencyMs = Date.now() - t0
+            lastWaitedBeforeAcceptMs = waited
+            readyCheckDetectedAt = 0
+            plannedDelayMs = 0
+            if (acc.status >= 200 && acc.status < 300) {
+              acceptedCount++
+            }
+          }
+        } else {
+          readyCheckDetectedAt = 0
+          plannedDelayMs = 0
         }
+      } else {
+        readyCheckDetectedAt = 0
+        plannedDelayMs = 0
       }
       const pf = await lcuRequest(creds, 'GET', '/lol-gameflow/v1/gameflow-phase')
       const phase = typeof pf.data === 'string' ? pf.data : ''
@@ -466,6 +498,7 @@ async function waitAndAcceptMatch({ timeoutSec = 180, pollMs = 200 } = {}) {
           ok: true,
           accepted: acceptedCount > 0 || phase === 'InProgress' || phase === 'GameStart',
           acceptedCount,
+          waitedBeforeAcceptMs: lastWaitedBeforeAcceptMs,
           acceptLatencyMs: lastAcceptLatencyMs,
           elapsedMs: Date.now() - startedAt,
           phase,
@@ -477,6 +510,7 @@ async function waitAndAcceptMatch({ timeoutSec = 180, pollMs = 200 } = {}) {
           ok: true,
           accepted: true,
           acceptedCount,
+          waitedBeforeAcceptMs: lastWaitedBeforeAcceptMs,
           acceptLatencyMs: lastAcceptLatencyMs,
           elapsedMs: Date.now() - startedAt,
           phase,
@@ -490,6 +524,7 @@ async function waitAndAcceptMatch({ timeoutSec = 180, pollMs = 200 } = {}) {
     ok: false,
     accepted: acceptedCount > 0,
     acceptedCount,
+    waitedBeforeAcceptMs: lastWaitedBeforeAcceptMs,
     elapsedMs: Date.now() - startedAt,
     phase: lastPhase,
     reason: 'wait_timeout',
@@ -564,9 +599,12 @@ async function handleRequest(msg) {
         const res = await waitAndAcceptMatch({
           timeoutSec: args.timeoutSec,
           pollMs: args.pollMs,
+          acceptDelayMinMs: args.acceptDelayMinMs,
+          acceptDelayMaxMs: args.acceptDelayMaxMs,
         })
+        const waitSec = ((Number(res.waitedBeforeAcceptMs) || 0) / 1000).toFixed(2)
         const msg = res.ok
-          ? `✅ 已毫秒级秒接对局（接受耗时 ${res.acceptLatencyMs}ms，累计接受 ${res.acceptedCount} 次，当前阶段：${res.phase}）。`
+          ? `✅ 已自动接受对局（弹窗出现后自然等待 ${waitSec}s，接口耗时 ${res.acceptLatencyMs}ms，累计接受 ${res.acceptedCount} 次，当前阶段：${res.phase}）。`
           : `⚠️ 自动接局未完成（原因：${res.reason}，当前阶段：${res.phase || '未知'}）。${res.hint || ''}`
         return sendJson({
           jsonrpc: '2.0',

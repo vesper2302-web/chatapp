@@ -1,5 +1,5 @@
 {
-  "version": "2.8.0",
+  "version": "2.8.1",
   "channel": "main",
-  "notes": "新增「云顶之弈赛后自动学习复盘与自进化记忆库」（xingyu-live MCP 升级至 6 工具）：支持每局结算后结构化归档战绩与生涯均名/前四率统计（xingyu_record_tft_review）、自动分类去重强化键鼠操控补丁/运营心得/用户偏好至永久经验库（data/tft-memory/）、经验治理与 LCU 结算拉取（xingyu_manage_tft_lessons），以及开局读取攻略时自动置顶注入历史教训（xingyu_get_tft_playbook）。"
+  "notes": "优化云顶之弈自动接局体验（xingyu_wait_and_accept_match）：将弹窗出现后的瞬间秒接调整为自然随机等待 1.2–2.2 秒（支持自定义 acceptDelayMinMs/acceptDelayMaxMs，且若弹窗已过 6 秒则自动缩短兜底防超时），模拟真人反应节奏；保持 6 工具自进化复盘记忆库全功能在线。"
 }
