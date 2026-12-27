@@ -1685,7 +1685,7 @@ export async function createMobileGateway(options = {}) {
   if (!options.skipMcpAutoDiscover && mcpManager?.ensureBuiltInLiveServer) {
     mcpManager.ensureBuiltInLiveServer({
       url: `http://127.0.0.1:${boundPort}`,
-      tokenFile: options.tokenPath || DEFAULT_TOKEN_PATH,
+      tokenFile: options.tokenPath || resolve(homedir(), '.xingyu-v3-token'),
       scriptPath: fileURLToPath(new URL('./xingyu-live-mcp.mjs', import.meta.url)),
     })
   }

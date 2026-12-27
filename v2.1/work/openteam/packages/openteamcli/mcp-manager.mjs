@@ -930,15 +930,54 @@ export function createGlobalMcpManager(options = {}) {
     return filePath
   }
 
+  function ensureBuiltInLiveServer({ url = '', tokenFile = '', scriptPath = '' } = {}) {
+    if (!url || !scriptPath || !existsSync(scriptPath)) return false
+    const env = { XINGYU_LIVE_URL: url }
+    if (tokenFile) env.XINGYU_LIVE_TOKEN_FILE = tokenFile
+    const existing = config.servers.find(s => s.id === 'xingyu-live' || s.name === 'xingyu-live')
+    if (existing) {
+      const same = existing.command === process.execPath
+        && JSON.stringify(existing.args || []) === JSON.stringify([scriptPath])
+        && existing.env?.XINGYU_LIVE_URL === env.XINGYU_LIVE_URL
+        && (existing.env?.XINGYU_LIVE_TOKEN_FILE || '') === (env.XINGYU_LIVE_TOKEN_FILE || '')
+      if (same) return false
+      existing.command = process.execPath
+      existing.args = [scriptPath]
+      existing.env = env
+      existing.updatedAt = Date.now()
+      persist()
+      if (!skipCliSync) void syncToAgyCli().catch(() => {})
+      return true
+    }
+    config.servers.push(normalizeMcpServer({
+      id: 'xingyu-live',
+      name: 'xingyu-live',
+      transport: 'stdio',
+      command: process.execPath,
+      args: [scriptPath],
+      env,
+      enabled: true,
+      description: '星语实时双向通道 MCP（边打游戏实时播报、中途热指挥收件箱、LCU 毫秒级秒接对局、云顶之弈实战攻略知识库）',
+      source: 'builtin',
+    }))
+    persist()
+    if (!skipCliSync) void syncToAgyCli().catch(() => {})
+    return true
+  }
+
   function buildGlobalMcpPromptNote() {
     const enabled = getEnabledServers()
     if (!enabled.length) return ''
     const hasCua = enabled.some(s => s.name.toLowerCase().includes('cua'))
+    const hasLive = enabled.some(s => s.name.toLowerCase().includes('xingyu-live'))
     const lines = enabled.map(s => `- **${s.name}** (${s.transport})${s.description ? `：${s.description}` : ''}`)
     const extraHint = hasCua
       ? '\n提示：当用户请你查看桌面、操控软件或协助游玩游戏（如云顶之弈）时，可直接调用 `cua-driver` MCP 工具（如 `list_windows`、`get_desktop_state`、`click`、`drag`、`hotkey` 等）观察画面并执行操作；操作后请重新截屏确认结果。如果游戏窗口因管理员权限或反作弊拦截模拟输入导致点击无效，请立即如实告知用户并提供实时读屏决策建议。'
       : ''
-    return `\n\n【全局 MCP 工具已启用（所有 Agent 共享）】\n当前主机已为你挂载以下全局 MCP 服务，需要时可直接调用对应工具完成任务：\n${lines.join('\n')}${extraHint}`
+    const liveHint = hasLive
+      ? '\n【实时边打边聊 + 云顶秒接对局协议（xingyu-live）】执行多步桌面/游戏长任务（如云顶之弈）期间，请遵循：\n1. 开打云顶之弈前先调用 `xingyu_get_tft_playbook` 温习内置教学与实时版本攻略（50利息/拉人口节奏/海克斯/装备/站位/热键）；\n2. 在大厅点击「寻找对局」后，**立刻调用 `xingyu_wait_and_accept_match`**，本地 200ms 轮询 LCU 实现 <0.3s 毫秒级秒接对局（严禁慢速截屏等接受弹窗）；\n3. 每回合动手操作前调用 `xingyu_check_user_messages` 读取用户在星语里发来的实时新指挥（换阵容/D牌/留利息/给装备），收到后立即照办；\n4. 每回合或关键节点（选秀/海克斯/升人口/追三星/血量变化）调用 `xingyu_post_update` 发送 1–2 句简短实时战报，全程无需结束本轮！'
+      : ''
+    return `\n\n【全局 MCP 工具已启用（所有 Agent 共享）】\n当前主机已为你挂载以下全局 MCP 服务，需要时可直接调用对应工具完成任务：\n${lines.join('\n')}${extraHint}${liveHint}`
   }
 
   // Idle reaper (close unused stdio MCP processes after 10 min)
@@ -980,6 +1019,7 @@ export function createGlobalMcpManager(options = {}) {
     listEnabledTools,
     callTool,
     syncToAgyCli,
+    ensureBuiltInLiveServer,
     buildCodexOverrideArgs,
     writeClaudeMcpConfigFile,
     buildGlobalMcpPromptNote,

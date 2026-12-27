@@ -689,14 +689,118 @@ export function createLocalChatStore(options = {}) {
     return carried
   }
 
+  function isHardStopCommand(text = '') {
+    const clean = String(text || '').trim().toLowerCase()
+    return /^(停止|别打了|停下|退出|不打了|stop|cancel|abort)$/.test(clean)
+  }
+
+  function findActiveLiveRun({ chatId = '', roleId = '' } = {}) {
+    if (chatId && roleId) {
+      const exact = activeRuns.get(`${chatId}:${roleId}`)
+      if (exact && !exact.superseded) return exact
+    }
+    let latest = null
+    for (const entry of activeRuns.values()) {
+      if (!entry || entry.superseded) continue
+      if (chatId && entry.chatId !== chatId) continue
+      if (roleId && entry.roleId !== roleId) continue
+      if (!latest || (entry.startedAt || 0) > (latest.startedAt || 0)) latest = entry
+    }
+    return latest
+  }
+
+  function postLiveUpdate({ chatId = '', roleId = '', text = '' } = {}) {
+    const cleanText = String(text || '').trim()
+    if (!cleanText) throw Object.assign(new Error('播报内容不能为空'), { status: 400, code: 'empty_live_update' })
+    const active = findActiveLiveRun({ chatId, roleId })
+    const targetChatId = active?.chatId || chatId
+    const targetRoleId = active?.roleId || roleId
+    const chat = targetChatId ? store.chatsById[targetChatId] : null
+    if (!chat) throw Object.assign(new Error('没有正在运行中的会话'), { status: 404, code: 'no_active_run' })
+    const role = targetRoleId ? store.rolesById[targetRoleId] : null
+    if (active) {
+      active.liveCoopActive = true
+      active.liveUpdatesSent = (active.liveUpdatesSent || 0) + 1
+    }
+    const now = Date.now()
+    const msg = {
+      id: `msg-${randomUUID().slice(0, 12)}`,
+      chatId: chat.id,
+      seq: chat.nextMessageSeq++,
+      type: 'assistant',
+      roleId: role?.id || targetRoleId || '',
+      roleName: role?.name || 'AI',
+      content: cleanText.slice(0, 4000),
+      status: 'received',
+      liveUpdate: true,
+      createdAt: now,
+    }
+    store.messagesById[msg.id] = msg
+    chat.messageIds.push(msg.id)
+    chat.updatedAt = now
+    persist()
+    notify(chat.id)
+    return { ok: true, message: msg, chatId: chat.id, roleId: msg.roleId }
+  }
+
+  function consumeLiveInbox({ chatId = '', roleId = '' } = {}) {
+    const active = findActiveLiveRun({ chatId, roleId })
+    if (!active) return { ok: true, active: false, count: 0, messages: [] }
+    active.liveCoopActive = true
+    const drained = active.liveInbox.splice(0, active.liveInbox.length)
+    return {
+      ok: true,
+      active: true,
+      chatId: active.chatId,
+      roleId: active.roleId,
+      count: drained.length,
+      messages: drained,
+    }
+  }
+
+  function shouldRouteToLiveInbox(active, userMessage) {
+    if (!active || active.superseded) return false
+    if (isHardStopCommand(userMessage?.content)) return false
+    if (active.liveCoopActive) return true
+    const mcpCfg = mcpManager?.getConfig?.()
+    const mcpDesktop = Boolean(mcpCfg?.enabled && mcpCfg?.allowDesktopControl !== false && (mcpManager?.getEnabledServers?.()?.length || 0) > 0)
+    return mcpDesktop && (Date.now() - (active.startedAt || 0)) >= 8_000
+  }
+
   function scheduleBatchDispatch(chatId, userMessageId, targetRoleIds, mode) {
+    const userMessage = store.messagesById[userMessageId]
+    const remainingTargets = []
+    let routedAny = false
+    for (const rid of targetRoleIds) {
+      const active = activeRuns.get(`${chatId}:${rid}`)
+      if (shouldRouteToLiveInbox(active, userMessage)) {
+        active.liveCoopActive = true
+        active.liveInbox.push({
+          id: userMessage.id,
+          seq: userMessage.seq,
+          text: String(userMessage.content || ''),
+          createdAt: userMessage.createdAt || Date.now(),
+        })
+        userMessage.deliveryStatus ??= {}
+        userMessage.deliveryStatus[rid] = 'live_queued'
+        routedAny = true
+      } else {
+        remainingTargets.push(rid)
+      }
+    }
+    if (routedAny) {
+      persist()
+      notify(chatId)
+    }
+    if (!remainingTargets.length) return
+
     let batch = pendingBatches.get(chatId)
     const now = Date.now()
     if (!batch) {
       batch = { roleMessageIds: new Map(), mode, timer: null, firstAt: now }
       pendingBatches.set(chatId, batch)
     }
-    for (const rid of targetRoleIds) {
+    for (const rid of remainingTargets) {
       let msgSet = batch.roleMessageIds.get(rid)
       if (!msgSet) {
         msgSet = new Set()
@@ -792,7 +896,18 @@ export function createLocalChatStore(options = {}) {
     if ((roleEpochs.get(runKey) || 0) !== epoch) return
     const controller = new AbortController()
     const replyId = `msg-${randomUUID().slice(0, 12)}`
-    const runEntry = { controller, messageIds: batchMessages.map(m => m.id), replyId, superseded: false }
+    const runEntry = {
+      controller,
+      chatId,
+      roleId,
+      messageIds: batchMessages.map(m => m.id),
+      replyId,
+      superseded: false,
+      startedAt: Date.now(),
+      liveInbox: [],
+      liveUpdatesSent: 0,
+      liveCoopActive: false,
+    }
     activeRuns.set(runKey, runEntry)
 
     const batchIdSet = new Set(batchMessages.map(m => m.id))
@@ -1165,6 +1280,8 @@ export function createLocalChatStore(options = {}) {
     resetRole,
     getAttachment,
     postMessage,
+    postLiveUpdate,
+    consumeLiveInbox,
     deleteMessage,
     retryRole,
     executeRoleReply,

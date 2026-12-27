@@ -1,5 +1,5 @@
 {
-  "version": "2.6.4",
+  "version": "2.7.0",
   "channel": "main",
-  "notes": "修复 Mac 客户端在 Windows 主机离线时长时间黑屏的问题（启动前增加 2.8 秒快速连通探测，不可达时立刻进入主机连接页而非卡在黑底），并将 Windows 高权限后台服务升级为无黑窗、常驻不掉线的任务计划程序服务（XingyuV2WinHostAdmin）"
+  "notes": "升级星语实时边打边聊双向通道（xingyu-live MCP）：支持 Gemini 打云顶之弈时边打边发实时战报气泡（xingyu_post_update）、非中断式读取用户中途语音/文字指挥（xingyu_check_user_messages）、基于官方客户端 LCU 本地接口 200ms 轮询实现 <0.3s 毫秒级秒接对局（xingyu_wait_and_accept_match），并内置 B 站云顶从入门到精通教学与 2026 实时版本攻略知识库（xingyu_get_tft_playbook）。"
 }

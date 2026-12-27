@@ -266,6 +266,7 @@ function publicMessage(message) {
     ...(message.backendMode && { backendMode: message.backendMode }),
     ...(message.provider && { provider: message.provider }),
     ...(message.model && { model: message.model }),
+    ...(message.liveUpdate && { liveUpdate: true }),
     attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, size, error }) =>
       ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, ...(size !== undefined && { size }), error })),
   }
@@ -717,6 +718,23 @@ export async function createMobileGateway(options = {}) {
         const [tools, voiceSt] = await Promise.all([detectVideoTools(), voiceService.status()])
         return json(response, 200, { ok: true, tools: tools.ready, asr: voiceSt.asr })
       }
+      if (method === 'POST' && url.pathname === '/v1/live/update') {
+        const body = await jsonBody(request)
+        const res = localStore.postLiveUpdate({
+          chatId: body?.chatId || '',
+          roleId: body?.roleId || '',
+          text: body?.text || '',
+        })
+        return json(response, 200, res)
+      }
+      if (method === 'POST' && url.pathname === '/v1/live/inbox') {
+        const body = await jsonBody(request)
+        const res = localStore.consumeLiveInbox({
+          chatId: body?.chatId || '',
+          roleId: body?.roleId || '',
+        })
+        return json(response, 200, res)
+      }
       if (url.pathname === '/v1/mcp' && method === 'GET') {
         return json(response, 200, {
           ok: true,
@@ -1153,6 +1171,14 @@ export async function createMobileGateway(options = {}) {
     server.once('error', fail)
     server.listen(port, host, () => { server.off('error', fail); done() })
   })
+  const boundPort = server.address().port
+  if (!options.skipMcpAutoDiscover && mcpManager?.ensureBuiltInLiveServer) {
+    mcpManager.ensureBuiltInLiveServer({
+      url: `http://127.0.0.1:${boundPort}`,
+      tokenFile: options.tokenPath || resolve(homedir(), '.openteam-mobile-token'),
+      scriptPath: fileURLToPath(new URL('./xingyu-live-mcp.mjs', import.meta.url)),
+    })
+  }
   const timer = setInterval(() => {
     const now = Date.now()
     if ([...peers].some(peer => peer.chatId) || now - lastRelayCheck >= 1500) {

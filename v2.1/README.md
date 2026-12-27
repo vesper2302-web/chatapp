@@ -1,7 +1,4 @@
-# 星语 v2.1 版本（Xingyu v2.1 · 桌面端 + iPhone + iPad + Android + 网页）
-
-> **版本标注：`v2.1` 完整里程碑归档（对应内部构建 `2.5.0`，基于 commit `ebbe29d`）**
-> 本目录为当前已验证稳定运行版本的独立完整快照，包含 Windows 主机多接口网关、Mac 纯远程桌面端、iPhone/iPad 通用 120Hz 原生客户端、QQ 风格星结 Logo 开屏隐去动效、多模态识图、语音转文字与回复可靠性修复。
+# 星语 v2（Xingyu v2）· 多接口 AI 协作聊天平台（桌面端 + iPhone + iPad + Android + 网页）
 
 基于 `lottechar045-blip/xingyu` 深度审查与二次开发升级，在保留原有 **浅紫星结（Star-Violet）美学、群聊接力、浏览器扩展网页复用与 Android 原生壳** 的基础上，全面新增：
 
@@ -26,7 +23,6 @@
 - **前台终端启动网关**：双击 `Start-Xingyu-v2.cmd`（默认端口 `19310`，终端输出桌面端与局域网/ZeroTier 连接链接）
 - **一键拉取更新并推送到 Mac 与手机**：双击 `Update-Xingyu-v2.cmd`（或在桌面端左下角点「🔄 更新与推送」）
 - **一键打开星语桌面端窗口**：双击 `Start-Desktop.cmd`
-- **一键下载离线语音识别模型**：双击 `Download-Voice-Models.cmd`（macOS/Linux 运行 `bash Download-Voice-Models.sh`，默认下载 `SenseVoice-Small` 约 158 MB 并自动检查 `sherpa-onnx`/`edge-tts`，也支持 `--model qwen3` / `--model all` 与断点续传）
 - **停止服务**：双击 `Stop-Xingyu-v2.cmd`
 
 ### macOS 纯客户端连接 Windows 主机（不运行本机 Agent）
