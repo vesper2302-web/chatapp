@@ -1,6 +1,6 @@
 {
-  "version": "3.23.0",
+  "version": "3.24.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.23 终极收官版：新增 GET /v1/system/diagnostics 严格零密钥脱敏系统诊断引擎（汇总运行环境、SQLite WAL 完整性、FTS5/保险箱状态、会话与 MCP 摘要及即用 Markdown 诊断报告）；桌面端统计面板（支持 /diag 指令）与手机/iPad 端设置页同步上线「📋 复制脱敏诊断」一键按钮；全面升级 v3/README.md 功能矩阵覆盖 v3.0–v3.23 全部 19 轮冲刺成果，并通过 31 组全量 Vitest、Edge CDP 全端回归与 C# 托盘编译验收。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.24 实时边打边聊双向通道版（Live Co-op Channel）：新增内置零依赖 stdio MCP 服务 xingyu-live-mcp.mjs（提供 xingyu_post_update 实时战报播报与 xingyu_check_user_messages 读取用户中途指挥），配合 local-store.mjs 非中断式热指令路由（游戏/桌面操控长任务期间用户发新消息直接注入实时收件箱而不打断正在进行的对局），实现 Gemini 边打云顶之弈、边实时播报进度、边即时接收用户中途语音/文字指挥。全程与现行 v2（19310）完全隔离。"
 }

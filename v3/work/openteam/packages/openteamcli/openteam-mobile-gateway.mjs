@@ -289,6 +289,7 @@ function publicMessage(message) {
     ...(typeof message.charCount === 'number' && { charCount: message.charCount }),
     ...(message.editedAt && { editedAt: message.editedAt }),
     ...(message.starred && { starred: true, starredAt: message.starredAt || 0 }),
+    ...(message.liveUpdate && { liveUpdate: true }),
     attachments: (message.attachments ?? []).map(({ id, source, type, status, alt, width, height, mimeType, fileName, size, error, readBy }) =>
       ({ id, ...(source && { source }), type, status, alt, width, height, mimeType, fileName, ...(size !== undefined && { size }), ...(Array.isArray(readBy) && readBy.length ? { readBy } : {}), error })),
   }
@@ -853,6 +854,23 @@ export async function createMobileGateway(options = {}) {
           if (!res.deleted) throw apiError(404, 'template_not_found', '模板不存在')
           return json(response, 200, { ok: true, deleted: true, templates: localStore.listPromptTemplates() })
         }
+      }
+      if (method === 'POST' && url.pathname === '/v1/live/update') {
+        const body = await jsonBody(request)
+        const res = localStore.postLiveUpdate({
+          chatId: body?.chatId || '',
+          roleId: body?.roleId || '',
+          text: body?.text || '',
+        })
+        return json(response, 200, res)
+      }
+      if (method === 'POST' && url.pathname === '/v1/live/inbox') {
+        const body = await jsonBody(request)
+        const res = localStore.consumeLiveInbox({
+          chatId: body?.chatId || '',
+          roleId: body?.roleId || '',
+        })
+        return json(response, 200, res)
       }
       if (method === 'GET' && url.pathname === '/v1/storage/stats') {
         return json(response, 200, { ok: true, ...localStore.getStorageStats() })
@@ -1662,6 +1680,14 @@ export async function createMobileGateway(options = {}) {
       if (err?.code === 'EADDRINUSE' && attempt < maxAttempts - 1) continue
       throw err
     }
+  }
+  const boundPort = server.address().port
+  if (!options.skipMcpAutoDiscover && mcpManager?.ensureBuiltInLiveServer) {
+    mcpManager.ensureBuiltInLiveServer({
+      url: `http://127.0.0.1:${boundPort}`,
+      tokenFile: options.tokenPath || DEFAULT_TOKEN_PATH,
+      scriptPath: fileURLToPath(new URL('./xingyu-live-mcp.mjs', import.meta.url)),
+    })
   }
   const timer = setInterval(() => {
     const now = Date.now()
