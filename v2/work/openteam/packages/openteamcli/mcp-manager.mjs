@@ -957,7 +957,7 @@ export function createGlobalMcpManager(options = {}) {
       args: [scriptPath],
       env,
       enabled: true,
-      description: '星语实时双向通道 MCP（边打游戏实时播报、中途热指挥收件箱、LCU 毫秒级秒接对局、云顶之弈实战攻略知识库）',
+      description: '星语实时双向通道 MCP（边打游戏实时播报、中途热指挥收件箱、LCU 毫秒级秒接对局、云顶实战攻略与赛后自进化复盘记忆库）',
       source: 'builtin',
     }))
     persist()
@@ -975,7 +975,7 @@ export function createGlobalMcpManager(options = {}) {
       ? '\n提示：当用户请你查看桌面、操控软件或协助游玩游戏（如云顶之弈）时，可直接调用 `cua-driver` MCP 工具（如 `list_windows`、`get_desktop_state`、`click`、`drag`、`hotkey` 等）观察画面并执行操作；操作后请重新截屏确认结果。如果游戏窗口因管理员权限或反作弊拦截模拟输入导致点击无效，请立即如实告知用户并提供实时读屏决策建议。'
       : ''
     const liveHint = hasLive
-      ? '\n【实时边打边聊 + 云顶秒接对局协议（xingyu-live）】执行多步桌面/游戏长任务（如云顶之弈）期间，请遵循：\n1. 开打云顶之弈前先调用 `xingyu_get_tft_playbook` 温习内置教学与实时版本攻略（50利息/拉人口节奏/海克斯/装备/站位/热键）；\n2. 在大厅点击「寻找对局」后，**立刻调用 `xingyu_wait_and_accept_match`**，本地 200ms 轮询 LCU 实现 <0.3s 毫秒级秒接对局（严禁慢速截屏等接受弹窗）；\n3. 每回合动手操作前调用 `xingyu_check_user_messages` 读取用户在星语里发来的实时新指挥（换阵容/D牌/留利息/给装备），收到后立即照办；\n4. 每回合或关键节点（选秀/海克斯/升人口/追三星/血量变化）调用 `xingyu_post_update` 发送 1–2 句简短实时战报，全程无需结束本轮！'
+      ? '\n【实时边打边聊 + 云顶秒接对局 + 赛后自进化复盘协议（xingyu-live）】执行多步桌面/游戏长任务（如云顶之弈）期间，请遵循：\n1. 开打云顶之弈前必须先调用 `xingyu_get_tft_playbook` 读取置顶的「实战自进化经验库（过往踩坑补丁与用户偏好）」+ 教学攻略，绝不重复踩同一个坑；\n2. 在大厅点击「寻找对局」后，**立刻调用 `xingyu_wait_and_accept_match`**，本地 200ms 轮询 LCU 实现 <0.3s 毫秒级秒接对局（严禁慢速截屏等接受弹窗）；\n3. 每回合动手操作前调用 `xingyu_check_user_messages` 读取用户在星语里发来的实时新指挥（换阵容/D牌/留利息/给装备），收到后立即照办；\n4. 每回合或关键节点（选秀/海克斯/升人口/追三星/血量变化）调用 `xingyu_post_update` 发送 1–2 句简短实时战报，全程无需结束本轮；\n5. **每局结算回到大厅后，必须调用 `xingyu_record_tft_review`** 记录名次、阵容、亮点、翻车失误、用户反馈，并提炼 1–3 条永久优化规则（操控补丁 / 运营心得 / 用户偏好）沉淀到经验库，然后向用户汇报本局复盘、生涯均名趋势与下把改进承诺！'
       : ''
     return `\n\n【全局 MCP 工具已启用（所有 Agent 共享）】\n当前主机已为你挂载以下全局 MCP 服务，需要时可直接调用对应工具完成任务：\n${lines.join('\n')}${extraHint}${liveHint}`
   }

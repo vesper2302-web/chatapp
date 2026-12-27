@@ -6,8 +6,10 @@
  * without terminating or restarting their active game session.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -17,8 +19,10 @@ const LIVE_URL = (process.env.XINGYU_LIVE_URL || 'http://127.0.0.1:19330').repla
 const TOKEN_FILE = process.env.XINGYU_LIVE_TOKEN_FILE || ''
 const DIRECT_TOKEN = process.env.XINGYU_LIVE_TOKEN || ''
 const PLAYBOOK_PATH = process.env.XINGYU_TFT_PLAYBOOK_PATH || fileURLToPath(new URL('./tft-playbook.md', import.meta.url))
+const MEMORY_DIR = process.env.XINGYU_TFT_MEMORY_DIR || join(dirname(PLAYBOOK_PATH), '../../../../data/tft-memory')
 const LCU_OVERRIDE_URL = (process.env.XINGYU_LCU_URL || '').replace(/\/+$/, '')
 const LCU_OVERRIDE_TOKEN = process.env.XINGYU_LCU_TOKEN || ''
+const MAX_LESSONS = 40
 
 function readToken() {
   if (DIRECT_TOKEN) return DIRECT_TOKEN.trim()
@@ -84,15 +88,263 @@ const TOOLS = [
   },
   {
     name: 'xingyu_get_tft_playbook',
-    description: '读取内置的《云顶之弈》完整入门到精通实战知识库（已提炼自 B 站高分教学与当前实时版本强势阵容、经济利息、海克斯、装备、站位及 AI 极速热键 SOP）。开始打云顶之弈前建议调用一次温习要点。',
+    description: '读取内置的《云顶之弈》完整实战知识库——自动置顶汇总你的历史战绩统计、过往每局沉淀下来的「实战自进化经验与防失误补丁」，并附带 B 站高分教学与实时版本攻略手册。每局开打前必须先调用一次，确保不犯历史老错！',
     inputSchema: {
       type: 'object',
       properties: {
-        section: { type: 'string', description: '可选筛选关键词（如 经济 / 海克斯 / 装备 / 站位 / 阵容 / 热键），留空返回完整手册' },
+        section: { type: 'string', description: '可选筛选关键词（如 经验 / 经济 / 海克斯 / 装备 / 站位 / 阵容 / 热键），留空返回完整手册+自进化经验' },
       },
     },
   },
+  {
+    name: 'xingyu_record_tft_review',
+    description: '【赛后复盘与自我进化引擎】每局《云顶之弈》结算退出后必须调用！结构化归档本局名次、阵容、海克斯、高光、翻车失误与用户反馈，并自动将提炼出的可复用操控/运营优化规则去重沉淀进永久经验库，自动更新生涯平均名次与吃分率统计。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        placement: { type: 'number', description: '本局最终名次（1-8）' },
+        finalStage: { type: 'string', description: '结算阶段，例如 4-3 / 5-5 / 6-2' },
+        compName: { type: 'string', description: '本局最终阵容名称，例如 4重装五费九五 / 编舞师铁男' },
+        augments: { type: 'array', items: { type: 'string' }, description: '本局选择的海克斯列表' },
+        keyCarries: { type: 'array', items: { type: 'string' }, description: '核心主C/主坦及装备' },
+        whatWorked: { type: 'array', items: { type: 'string' }, description: '本局做得好的亮点' },
+        mistakes: { type: 'array', items: { type: 'string' }, description: '本局失误、翻车点或操作问题' },
+        optimizations: {
+          type: 'array',
+          description: '提炼出的永久可复用优化规则（每条可以是字符串，或 { category: "operation"|"strategy"|"user_preference", rule: "..." }）',
+          items: {
+            oneOf: [
+              { type: 'string' },
+              {
+                type: 'object',
+                properties: {
+                  category: { type: 'string', enum: ['operation', 'strategy', 'user_preference'] },
+                  rule: { type: 'string' },
+                },
+                required: ['rule'],
+              },
+            ],
+          },
+        },
+        userFeedback: { type: 'string', description: '用户本局中途或赛后给出的建议/吐槽' },
+      },
+      required: ['placement', 'compName'],
+    },
+  },
+  {
+    name: 'xingyu_manage_tft_lessons',
+    description: '查看、补充或精炼《云顶之弈》永久实战经验库与历史战绩（支持 list 查看生涯战绩与全部规则、add 追加新规则或用户偏好、prune 按 ID/关键词删除过时规则、fetch_lcu_result 尝试拉取 LCU 刚结束对局的结算数据）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'add', 'prune', 'fetch_lcu_result'], description: '操作类型' },
+        category: { type: 'string', enum: ['operation', 'strategy', 'user_preference'], description: 'add 时的分类' },
+        rule: { type: 'string', description: 'add 时的规则内容' },
+        lessonId: { type: 'string', description: 'prune 时要删除的规则 ID' },
+        keyword: { type: 'string', description: 'prune 时按关键词匹配删除' },
+        limit: { type: 'number', description: 'list 时返回最近几场战绩，默认 10' },
+      },
+      required: ['action'],
+    },
+  },
 ]
+
+function ensureMemoryDir() {
+  mkdirSync(MEMORY_DIR, { recursive: true })
+  return {
+    matchesPath: join(MEMORY_DIR, 'matches.jsonl'),
+    lessonsPath: join(MEMORY_DIR, 'lessons.json'),
+  }
+}
+
+function loadMatchHistory() {
+  const { matchesPath } = ensureMemoryDir()
+  if (!existsSync(matchesPath)) return []
+  try {
+    return readFileSync(matchesPath, 'utf8')
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean)
+      .map(l => { try { return JSON.parse(l) } catch { return null } })
+      .filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+function computeCareerStats(matches) {
+  const valid = matches.filter(m => Number.isFinite(Number(m.placement)) && Number(m.placement) >= 1 && Number(m.placement) <= 8)
+  const totalGames = valid.length
+  if (!totalGames) {
+    return { totalGames: 0, avgPlacement: null, top4Count: 0, top4Rate: 0, winCount: 0, winRate: 0, recentPlacements: [] }
+  }
+  const sum = valid.reduce((acc, m) => acc + Number(m.placement), 0)
+  const top4Count = valid.filter(m => Number(m.placement) <= 4).length
+  const winCount = valid.filter(m => Number(m.placement) === 1).length
+  return {
+    totalGames,
+    avgPlacement: Number((sum / totalGames).toFixed(2)),
+    top4Count,
+    top4Rate: Math.round((top4Count / totalGames) * 100),
+    winCount,
+    winRate: Math.round((winCount / totalGames) * 100),
+    recentPlacements: valid.slice(-5).map(m => Number(m.placement)),
+  }
+}
+
+function loadLessons() {
+  const { lessonsPath } = ensureMemoryDir()
+  if (!existsSync(lessonsPath)) return []
+  try {
+    const parsed = JSON.parse(readFileSync(lessonsPath, 'utf8'))
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function saveLessons(lessons) {
+  const { lessonsPath } = ensureMemoryDir()
+  const trimmed = lessons.slice(-MAX_LESSONS)
+  writeFileSync(lessonsPath, JSON.stringify(trimmed, null, 2), 'utf8')
+  return trimmed
+}
+
+function inferLessonCategory(ruleText = '') {
+  const t = String(ruleText || '')
+  if (/拖|悬停|点击|热键|坐标|截屏|卡点|倒计时|秒接|鼠标|按键|装备栏|备战席/.test(t)) return 'operation'
+  if (/用户|Qian|偏好|喜欢|要求|播报|指挥/.test(t)) return 'user_preference'
+  return 'strategy'
+}
+
+function normalizeRuleKey(text = '') {
+  return String(text || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '').slice(0, 64)
+}
+
+function mergeLessons(existing, incoming, sourceMatch = '') {
+  const list = [...existing]
+  let added = 0
+  let reinforced = 0
+  const now = Date.now()
+  for (const raw of (incoming || [])) {
+    const ruleText = typeof raw === 'string' ? raw.trim() : String(raw?.rule || '').trim()
+    if (!ruleText) continue
+    const cat = (typeof raw === 'object' && ['operation', 'strategy', 'user_preference'].includes(raw.category))
+      ? raw.category
+      : inferLessonCategory(ruleText)
+    const key = normalizeRuleKey(ruleText)
+    const dup = list.find(it => normalizeRuleKey(it.rule) === key || (key.length >= 10 && normalizeRuleKey(it.rule).includes(key)))
+    if (dup) {
+      dup.hits = (Number(dup.hits) || 1) + 1
+      dup.updatedAt = now
+      if (ruleText.length > dup.rule.length) dup.rule = ruleText
+      reinforced++
+    } else {
+      list.push({
+        id: `lsn-${randomUUID().slice(0, 8)}`,
+        category: cat,
+        rule: ruleText.slice(0, 320),
+        sourceMatch: sourceMatch || '',
+        hits: 1,
+        createdAt: now,
+        updatedAt: now,
+      })
+      added++
+    }
+  }
+  const saved = saveLessons(list)
+  return { lessons: saved, added, reinforced }
+}
+
+function formatEvolutionHeader() {
+  const matches = loadMatchHistory()
+  const stats = computeCareerStats(matches)
+  const lessons = loadLessons()
+  if (!matches.length && !lessons.length) return ''
+  const lines = ['## 🧬 实战自进化经验库与生涯战绩（置顶优先遵守！）']
+  if (stats.totalGames > 0) {
+    lines.push(`- **生涯统计**：共复盘 **${stats.totalGames}** 局 · 平均名次 **#${stats.avgPlacement}** · 前四吃分率 **${stats.top4Rate}%** · 吃鸡率 **${stats.winRate}%** · 近 5 场名次：` + stats.recentPlacements.map(p => `#${p}`).join(' → '))
+    const latest = matches.at(-1)
+    if (latest) {
+      lines.push(`- **上一局复盘**：第 ${latest.placement} 名（${latest.finalStage || '?'} · ${latest.compName || '未命名阵容'}）${latest.mistakes?.length ? '｜主要教训：' + latest.mistakes.slice(0, 2).join('；') : ''}`)
+    }
+  }
+  const groups = [
+    ['operation', '🛠️ 键鼠操控与防失误补丁'],
+    ['strategy', '🧠 运营与阵容实战心得'],
+    ['user_preference', '👤 Qian 专属偏好与指挥习惯'],
+  ]
+  for (const [cat, title] of groups) {
+    const items = lessons.filter(l => l.category === cat)
+    if (!items.length) continue
+    lines.push(`\n### ${title}`)
+    for (const it of items) {
+      const freq = it.hits > 1 ? ` *(重复验证 ×${it.hits})*` : ''
+      lines.push(`- [${it.id}] ${it.rule}${freq}`)
+    }
+  }
+  return lines.join('\n') + '\n\n---\n\n'
+}
+
+function recordTftReview(args = {}) {
+  const placement = Math.max(1, Math.min(8, Math.round(Number(args.placement) || 8)))
+  const { matchesPath } = ensureMemoryDir()
+  const existingMatches = loadMatchHistory()
+  const matchNumber = existingMatches.length + 1
+  const cleanArr = v => Array.isArray(v) ? v.map(x => String(x || '').trim()).filter(Boolean).slice(0, 12) : []
+  const record = {
+    id: `tft-${randomUUID().slice(0, 8)}`,
+    matchNumber,
+    recordedAt: new Date().toISOString(),
+    placement,
+    finalStage: String(args.finalStage || '').trim().slice(0, 24),
+    compName: String(args.compName || '未知阵容').trim().slice(0, 80),
+    augments: cleanArr(args.augments),
+    keyCarries: cleanArr(args.keyCarries),
+    whatWorked: cleanArr(args.whatWorked),
+    mistakes: cleanArr(args.mistakes),
+    userFeedback: String(args.userFeedback || '').trim().slice(0, 500),
+    optimizations: Array.isArray(args.optimizations) ? args.optimizations.slice(0, 10) : [],
+  }
+  appendFileSync(matchesPath, JSON.stringify(record) + '\n', 'utf8')
+  const allMatches = [...existingMatches, record]
+  const stats = computeCareerStats(allMatches)
+  const merged = mergeLessons(loadLessons(), record.optimizations, `#${matchNumber} (${record.compName} 第${placement}名)`)
+  return {
+    ok: true,
+    matchNumber,
+    record,
+    stats,
+    lessonsAdded: merged.added,
+    lessonsReinforced: merged.reinforced,
+    totalLessons: merged.lessons.length,
+  }
+}
+
+async function fetchLcuEndOfGameSnapshot() {
+  const creds = await discoverLcuCredentials()
+  if (!creds) return { ok: false, reason: 'lcu_not_found' }
+  try {
+    const eog = await lcuRequest(creds, 'GET', '/lol-end-of-game/v1/eog-stats-block')
+    if (eog.status === 200 && eog.data && typeof eog.data === 'object') {
+      return {
+        ok: true,
+        source: 'eog-stats-block',
+        gameId: eog.data.gameId || null,
+        gameLengthSec: eog.data.gameLength || 0,
+        queueType: eog.data.queueType || '',
+        localPlayer: eog.data.localPlayer ? {
+          summonerName: eog.data.localPlayer.summonerName || '',
+          stats: eog.data.localPlayer.stats || {},
+        } : null,
+      }
+    }
+    const phase = await lcuRequest(creds, 'GET', '/lol-gameflow/v1/gameflow-phase')
+    return { ok: false, reason: 'no_eog_block', phase: phase.data || '' }
+  } catch (err) {
+    return { ok: false, reason: String(err?.message || err) }
+  }
+}
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -326,11 +578,13 @@ async function handleRequest(msg) {
         })
       }
       if (name === 'xingyu_get_tft_playbook') {
+        const evo = formatEvolutionHeader()
         const raw = existsSync(PLAYBOOK_PATH) ? readFileSync(PLAYBOOK_PATH, 'utf8') : '暂无内置云顶之弈攻略手册。'
+        const combined = `${evo}${raw}`
         const section = String(args.section || '').trim()
-        let out = raw
+        let out = combined
         if (section) {
-          const blocks = raw.split(/\n(?=##\s+)/)
+          const blocks = combined.split(/\n(?=##\s+)/)
           const hits = blocks.filter(b => b.includes(section))
           if (hits.length) out = hits.join('\n\n')
         }
@@ -341,6 +595,84 @@ async function handleRequest(msg) {
             content: [{ type: 'text', text: out }],
           },
         })
+      }
+      if (name === 'xingyu_record_tft_review') {
+        const res = recordTftReview(args)
+        const msg = `✅ 已完成第 ${res.matchNumber} 局赛后复盘归档（第 ${res.record.placement} 名 · ${res.record.compName}）。\n`
+          + `📊 生涯统计：共 ${res.stats.totalGames} 局｜均名 #${res.stats.avgPlacement}｜前四率 ${res.stats.top4Rate}%｜吃鸡率 ${res.stats.winRate}%｜近 5 场：${res.stats.recentPlacements.map(p => `#${p}`).join(' → ')}\n`
+          + `🧬 经验进化：新增 ${res.lessonsAdded} 条永久优化规则，强化 ${res.lessonsReinforced} 条已有规则（当前总计 ${res.totalLessons} 条）。`
+        return sendJson({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: msg }],
+            structuredContent: res,
+          },
+        })
+      }
+      if (name === 'xingyu_manage_tft_lessons') {
+        const action = String(args.action || 'list')
+        if (action === 'list') {
+          const matches = loadMatchHistory()
+          const stats = computeCareerStats(matches)
+          const lessons = loadLessons()
+          const cap = Math.max(1, Math.min(30, Number(args.limit) || 10))
+          const recentMatches = matches.slice(-cap)
+          const summary = formatEvolutionHeader() || '当前尚无复盘记录与自定义经验规则。'
+          return sendJson({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: summary }],
+              structuredContent: { ok: true, stats, totalLessons: lessons.length, lessons, recentMatches },
+            },
+          })
+        }
+        if (action === 'add') {
+          const ruleText = String(args.rule || '').trim()
+          if (!ruleText) throw new Error('rule 不能为空')
+          const merged = mergeLessons(loadLessons(), [{ category: args.category, rule: ruleText }], 'manual')
+          return sendJson({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: `✅ 已写入经验库（新增 ${merged.added} / 强化 ${merged.reinforced}，总计 ${merged.lessons.length} 条）。` }],
+              structuredContent: { ok: true, added: merged.added, reinforced: merged.reinforced, totalLessons: merged.lessons.length },
+            },
+          })
+        }
+        if (action === 'prune') {
+          const lessons = loadLessons()
+          const lid = String(args.lessonId || '').trim()
+          const kw = String(args.keyword || '').trim().toLowerCase()
+          const kept = lessons.filter(l => {
+            if (lid && l.id === lid) return false
+            if (kw && String(l.rule || '').toLowerCase().includes(kw)) return false
+            return true
+          })
+          const removed = lessons.length - kept.length
+          saveLessons(kept)
+          return sendJson({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: `🧹 已清理 ${removed} 条过期/重复规则，剩余 ${kept.length} 条。` }],
+              structuredContent: { ok: true, removed, remaining: kept.length },
+            },
+          })
+        }
+        if (action === 'fetch_lcu_result') {
+          const snap = await fetchLcuEndOfGameSnapshot()
+          return sendJson({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: snap.ok ? `已拉取 LCU 结算数据（gameId=${snap.gameId}）` : `暂未获取到 LCU 结算面板（${snap.reason}），请直接依据本局观战记录调用 xingyu_record_tft_review。` }],
+              structuredContent: snap,
+            },
+          })
+        }
+        throw new Error(`Unsupported action: ${action}`)
       }
       throw new Error(`Unknown tool: ${name}`)
     }
