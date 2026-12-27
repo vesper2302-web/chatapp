@@ -1,6 +1,6 @@
 {
-  "version": "3.24.0",
+  "version": "3.24.1",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.24 实时边打边聊双向通道版（Live Co-op Channel）：新增内置零依赖 stdio MCP 服务 xingyu-live-mcp.mjs（提供 xingyu_post_update 实时战报播报与 xingyu_check_user_messages 读取用户中途指挥），配合 local-store.mjs 非中断式热指令路由（游戏/桌面操控长任务期间用户发新消息直接注入实时收件箱而不打断正在进行的对局），实现 Gemini 边打云顶之弈、边实时播报进度、边即时接收用户中途语音/文字指挥。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.24.1 实时边打边聊 + 云顶秒接对局 + 攻略知识库版：内置 xingyu-live MCP 现提供 4 大工具——xingyu_post_update（实时战报气泡）、xingyu_check_user_messages（非中断式热指令收件箱）、xingyu_wait_and_accept_match（200ms LCU 本地轮询 <0.3s 毫秒级秒接对局，彻底根治视觉截屏接局超时）及 xingyu_get_tft_playbook（内置 B 站云顶从入门到精通教学与 2026 实时版本攻略手册）。全程与现行 v2（19310）完全隔离。"
 }

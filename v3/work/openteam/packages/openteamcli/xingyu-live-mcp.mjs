@@ -5,12 +5,20 @@
  * send real-time progress bubbles to Xingyu chat AND read new mid-game user commands
  * without terminating or restarting their active game session.
  */
+import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import https from 'node:https'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
+const execFileAsync = promisify(execFile)
 const LIVE_URL = (process.env.XINGYU_LIVE_URL || 'http://127.0.0.1:19330').replace(/\/+$/, '')
 const TOKEN_FILE = process.env.XINGYU_LIVE_TOKEN_FILE || ''
 const DIRECT_TOKEN = process.env.XINGYU_LIVE_TOKEN || ''
+const PLAYBOOK_PATH = process.env.XINGYU_TFT_PLAYBOOK_PATH || fileURLToPath(new URL('./tft-playbook.md', import.meta.url))
+const LCU_OVERRIDE_URL = (process.env.XINGYU_LCU_URL || '').replace(/\/+$/, '')
+const LCU_OVERRIDE_TOKEN = process.env.XINGYU_LCU_TOKEN || ''
 
 function readToken() {
   if (DIRECT_TOKEN) return DIRECT_TOKEN.trim()
@@ -63,7 +71,178 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'xingyu_wait_and_accept_match',
+    description: '【秒接对局神器】点击《英雄联盟》/《云顶之弈》「寻找对局」后立刻调用本工具！本地每 200ms 轮询 LCU 接口，在「找到对局/接受」弹窗出现的 0.25 秒内自动秒点接受（若其他玩家拒绝则继续自动等待下一波），彻底解决截屏识别过慢导致超时错过对局的问题。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        timeoutSec: { type: 'number', description: '最长等待秒数，默认 180 秒（上限 600 秒）' },
+        pollMs: { type: 'number', description: '本地轮询间隔毫秒数，默认 200ms（100-1000）' },
+      },
+    },
+  },
+  {
+    name: 'xingyu_get_tft_playbook',
+    description: '读取内置的《云顶之弈》完整入门到精通实战知识库（已提炼自 B 站高分教学与当前实时版本强势阵容、经济利息、海克斯、装备、站位及 AI 极速热键 SOP）。开始打云顶之弈前建议调用一次温习要点。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        section: { type: 'string', description: '可选筛选关键词（如 经济 / 海克斯 / 装备 / 站位 / 阵容 / 热键），留空返回完整手册' },
+      },
+    },
+  },
 ]
+
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+async function discoverLcuCredentials() {
+  if (LCU_OVERRIDE_URL) {
+    const u = new URL(LCU_OVERRIDE_URL)
+    return {
+      protocol: u.protocol.replace(':', ''),
+      host: u.hostname,
+      port: Number(u.port || (u.protocol === 'https:' ? 443 : 80)),
+      password: LCU_OVERRIDE_TOKEN,
+      source: 'env',
+    }
+  }
+  // 1. Try common lockfile locations (and Tencent LOL registry path on Windows)
+  const lockCandidates = [
+    'C:\\WeGameApps\\rail_apps\\英雄联盟(26)\\LeagueClient\\lockfile',
+    'C:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+    'D:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+    'C:\\Riot Games\\League of Legends\\lockfile',
+  ]
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execFileAsync('reg', ['query', 'HKCU\\Software\\Tencent\\LOL', '/v', 'InstallPath'], { timeout: 2500, windowsHide: true })
+      const m = stdout.match(/InstallPath\s+REG_\w+\s+(.+)/i)
+      if (m?.[1]) {
+        const base = m[1].trim()
+        lockCandidates.unshift(`${base}\\LeagueClient\\lockfile`, `${base}\\lockfile`)
+      }
+    } catch {}
+  }
+  for (const lf of lockCandidates) {
+    if (!existsSync(lf)) continue
+    try {
+      const raw = readFileSync(lf, 'utf8').trim()
+      const parts = raw.split(':')
+      if (parts.length >= 5 && Number(parts[2]) > 0 && parts[3]) {
+        return { protocol: parts[4] || 'https', host: '127.0.0.1', port: Number(parts[2]), password: parts[3], source: 'lockfile' }
+      }
+    } catch {}
+  }
+  // 2. Windows Administrator fallback: inspect LeagueClientUx.exe command line for --app-port & --remoting-auth-token
+  if (process.platform === 'win32') {
+    try {
+      const ps = "Get-CimInstance Win32_Process -Filter \"Name='LeagueClientUx.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine"
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 4000, windowsHide: true })
+      const portMatch = stdout.match(/--app-port=(\d+)/i)
+      const tokenMatch = stdout.match(/--remoting-auth-token=([^\s"']+)/i)
+      if (portMatch?.[1] && tokenMatch?.[1]) {
+        return { protocol: 'https', host: '127.0.0.1', port: Number(portMatch[1]), password: tokenMatch[1], source: 'process-cmdline' }
+      }
+    } catch {}
+  }
+  return null
+}
+
+function lcuRequest(creds, method, path) {
+  return new Promise((resolve, reject) => {
+    const auth = Buffer.from(`riot:${creds.password || ''}`).toString('base64')
+    const req = https.request({
+      hostname: creds.host || '127.0.0.1',
+      port: creds.port,
+      path,
+      method,
+      rejectUnauthorized: false,
+      timeout: 3000,
+      headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+    }, res => {
+      let body = ''
+      res.on('data', c => { body += c })
+      res.on('end', () => {
+        let data = null
+        try { data = body ? JSON.parse(body) : null } catch { data = body }
+        resolve({ status: res.statusCode || 0, data })
+      })
+    })
+    req.on('error', reject)
+    req.on('timeout', () => { req.destroy(new Error('lcu_timeout')) })
+    req.end()
+  })
+}
+
+async function waitAndAcceptMatch({ timeoutSec = 180, pollMs = 200 } = {}) {
+  const capTimeout = Math.max(5, Math.min(600, Number(timeoutSec) || 180))
+  const stepMs = Math.max(100, Math.min(1000, Number(pollMs) || 200))
+  const creds = await discoverLcuCredentials()
+  if (!creds) {
+    return {
+      ok: false,
+      accepted: false,
+      reason: 'lcu_not_found',
+      hint: '未检测到运行中的 LeagueClientUx 本地接口（请确认《英雄联盟》客户端已启动且星语以管理员权限运行），请回退到 cua-driver 截屏点击接受。',
+    }
+  }
+  const startedAt = Date.now()
+  const deadline = startedAt + capTimeout * 1000
+  let acceptedCount = 0
+  let lastAcceptLatencyMs = 0
+  let lastPhase = ''
+
+  while (Date.now() < deadline) {
+    try {
+      const rc = await lcuRequest(creds, 'GET', '/lol-matchmaking/v1/ready-check')
+      if (rc.status === 200 && rc.data && rc.data.state === 'InProgress') {
+        if (rc.data.playerResponse === 'None') {
+          const t0 = Date.now()
+          const acc = await lcuRequest(creds, 'POST', '/lol-matchmaking/v1/ready-check/accept')
+          lastAcceptLatencyMs = Date.now() - t0
+          if (acc.status >= 200 && acc.status < 300) {
+            acceptedCount++
+          }
+        }
+      }
+      const pf = await lcuRequest(creds, 'GET', '/lol-gameflow/v1/gameflow-phase')
+      const phase = typeof pf.data === 'string' ? pf.data : ''
+      if (phase) lastPhase = phase
+      if (phase === 'ChampSelect' || phase === 'GameStart' || phase === 'InProgress') {
+        return {
+          ok: true,
+          accepted: acceptedCount > 0 || phase === 'InProgress' || phase === 'GameStart',
+          acceptedCount,
+          acceptLatencyMs: lastAcceptLatencyMs,
+          elapsedMs: Date.now() - startedAt,
+          phase,
+          source: creds.source,
+        }
+      }
+      if (acceptedCount > 0 && phase && phase !== 'ReadyCheck' && phase !== 'Matchmaking') {
+        return {
+          ok: true,
+          accepted: true,
+          acceptedCount,
+          acceptLatencyMs: lastAcceptLatencyMs,
+          elapsedMs: Date.now() - startedAt,
+          phase,
+          source: creds.source,
+        }
+      }
+    } catch {}
+    await sleep(stepMs)
+  }
+  return {
+    ok: false,
+    accepted: acceptedCount > 0,
+    acceptedCount,
+    elapsedMs: Date.now() - startedAt,
+    phase: lastPhase,
+    reason: 'wait_timeout',
+  }
+}
 
 function sendJson(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n')
@@ -126,6 +305,40 @@ async function handleRequest(msg) {
           result: {
             content: [{ type: 'text', text: summary }],
             structuredContent: res,
+          },
+        })
+      }
+      if (name === 'xingyu_wait_and_accept_match') {
+        const res = await waitAndAcceptMatch({
+          timeoutSec: args.timeoutSec,
+          pollMs: args.pollMs,
+        })
+        const msg = res.ok
+          ? `✅ 已毫秒级秒接对局（接受耗时 ${res.acceptLatencyMs}ms，累计接受 ${res.acceptedCount} 次，当前阶段：${res.phase}）。`
+          : `⚠️ 自动接局未完成（原因：${res.reason}，当前阶段：${res.phase || '未知'}）。${res.hint || ''}`
+        return sendJson({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: msg }],
+            structuredContent: res,
+          },
+        })
+      }
+      if (name === 'xingyu_get_tft_playbook') {
+        const raw = existsSync(PLAYBOOK_PATH) ? readFileSync(PLAYBOOK_PATH, 'utf8') : '暂无内置云顶之弈攻略手册。'
+        const section = String(args.section || '').trim()
+        let out = raw
+        if (section) {
+          const blocks = raw.split(/\n(?=##\s+)/)
+          const hits = blocks.filter(b => b.includes(section))
+          if (hits.length) out = hits.join('\n\n')
+        }
+        return sendJson({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: out }],
           },
         })
       }

@@ -112,7 +112,20 @@ describe('Xingyu v3.24 Live Co-op Channel (Mid-Run Real-Time Steering & Progress
     const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } })
     expect(init.result.serverInfo.name).toBe('xingyu-live')
     const tools = await rpc('tools/list')
-    expect(tools.result.tools.map(t => t.name)).toEqual(['xingyu_post_update', 'xingyu_check_user_messages'])
+    expect(tools.result.tools.map(t => t.name)).toEqual([
+      'xingyu_post_update',
+      'xingyu_check_user_messages',
+      'xingyu_wait_and_accept_match',
+      'xingyu_get_tft_playbook',
+    ])
+
+    // Verify TFT playbook tool returns distilled Bilibili + live patch curriculum
+    const pb = await rpc('tools/call', { name: 'xingyu_get_tft_playbook', arguments: { section: '经济' } })
+    expect(pb.result.content[0].text).toContain('50 金币吃满利息')
+    const pbFull = await rpc('tools/call', { name: 'xingyu_get_tft_playbook', arguments: {} })
+    expect(pbFull.result.content[0].text).toContain('BV1VjLL6rEU7')
+    expect(pbFull.result.content[0].text).toContain('BV1Z9Y9zDEm8')
+    expect(pbFull.result.content[0].text).toContain('xingyu_wait_and_accept_match')
 
     // 3. Agent posts a real-time mid-game progress bubble (activates liveCoopActive!)
     const up1 = await rpc('tools/call', { name: 'xingyu_post_update', arguments: { text: '2-1 刚选了潘朵拉的装备，准备走法师连胜！' } })
