@@ -1,6 +1,6 @@
 {
-  "version": "3.24.1",
+  "version": "3.25.0",
   "channel": "v3",
   "defaultPort": 19330,
-  "notes": "星语 v3.24.1 实时边打边聊 + 云顶秒接对局 + 攻略知识库版：内置 xingyu-live MCP 现提供 4 大工具——xingyu_post_update（实时战报气泡）、xingyu_check_user_messages（非中断式热指令收件箱）、xingyu_wait_and_accept_match（200ms LCU 本地轮询 <0.3s 毫秒级秒接对局，彻底根治视觉截屏接局超时）及 xingyu_get_tft_playbook（内置 B 站云顶从入门到精通教学与 2026 实时版本攻略手册）。全程与现行 v2（19310）完全隔离。"
+  "notes": "星语 v3.25 云顶之弈赛后自动学习复盘与自进化优化系统版：为内置 xingyu-live MCP 新增 xingyu_record_tft_review（结构化战绩归档、生涯平均名次/吃分率/吃鸡率/近5场趋势计算、操控补丁与运营心得自动去重沉淀）及 xingyu_manage_tft_lessons（经验库查看/手动追加用户偏好/精炼淘汰过期规则/LCU 结算数据拉取）；xingyu_get_tft_playbook 自动置顶注入历史战绩与自进化防失误补丁，让 Gemini 每打完一把都能自动复盘、越打越强。全程与现行 v2（19310）完全隔离。"
 }

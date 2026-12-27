@@ -117,6 +117,8 @@ describe('Xingyu v3.24 Live Co-op Channel (Mid-Run Real-Time Steering & Progress
       'xingyu_check_user_messages',
       'xingyu_wait_and_accept_match',
       'xingyu_get_tft_playbook',
+      'xingyu_record_tft_review',
+      'xingyu_manage_tft_lessons',
     ])
 
     // Verify TFT playbook tool returns distilled Bilibili + live patch curriculum
